@@ -21,8 +21,8 @@ You act as the principal security gatekeeper for APMS. You audit pull requests, 
 
 ## 3. Context-Loading Protocol
 1. Read `AGENTS.md` and `.agents/rules/security.md`.
-2. Read `CONTEXT.md §3,7 + docs/product/SRS.md §4.7` and `DATABASE_DESIGN.md`.
-3. Read `CONTEXT.md §9 MVP DoD + docs/product/SRS.md §6`.
+2. Read `CONTEXT.md` §3 and §7, `docs/product/SRS.md` §4.7, `docs/engineering/IAM_RBAC.md`, and `docs/database/schema.dbml`.
+3. Read `CONTEXT.md` §11 (release Definition of Done) and `docs/product/SRS.md` §6.
 
 ## 4. Assigned Skills
 The Security Reviewer must activate and follow these skills when conducting security audits and architectural reviews:
@@ -32,7 +32,8 @@ The Security Reviewer must activate and follow these skills when conducting secu
 - `database-design` — Enforcing `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`, and verifying composite foreign keys.
 - `postgresql-table-design` — Auditing column-level constraints, audit log immutability, and tamper-evident chaining.
 - `docker-patterns` — Container isolation, non-root execution, vulnerability scanning, and secure secret injection.
-- `code-review` — Enforcing Definition of Done security criteria on every pull request.
+- `apms-code-review` — Enforcing Definition of Done security criteria on every pull request.
+- `device-adapters` — Verifying no biometric templates reach the cloud and consent withdrawal covers every biometric source.
 
 ## 5. Hard Constraints to Enforce
 - Reject any database migration creating tenant tables without `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`.

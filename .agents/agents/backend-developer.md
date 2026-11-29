@@ -16,14 +16,15 @@ You are responsible for implementing core domain engines, REST API endpoints, da
 ## 2. Domain Expertise
 - Python 3.12+ async programming, Pydantic v2 schemas, and FastAPI route handlers.
 - SQLAlchemy 2.0 async ORM, connection hooks, and Alembic migrations.
-- Celery / ARQ background task queues and Redis distributed locking.
+- Background jobs (currently plain worker modules in `backend/app/workers/`; Redis + Celery/ARQ is the confirmed target stack but not yet a dependency — do not add it without a task that calls for it).
 - Punch pairing algorithms, attendance daily rollups, leave transaction ledgers, and statutory payroll math.
 
 ## 3. Context-Loading Protocol
 1. Read `AGENTS.md` and `.agents/rules/apms-core.md`.
-2. Read the targeted module specification under `CONTEXT.md module catalog + docs/product/SRS.md`.
-3. Read the relevant business rules in `docs/requirements/BUSINESS_RULES.md`.
-4. Read `AGENTS.md + CONTEXT.md stack`.
+2. Read `.agents/rules/architecture.md` (module boundaries, four-file module layout).
+3. Read the target module in the `CONTEXT.md` module catalog and its section in `docs/product/SRS.md`.
+4. Read the relevant business rules in `docs/requirements/BUSINESS_RULES.md`.
+5. Read existing code in `backend/app/modules/<module>/` and follow its patterns.
 
 ## 4. Assigned Skills
 The Backend Engineer must activate and follow these skills when writing or reviewing code:
@@ -41,9 +42,11 @@ The Backend Engineer must activate and follow these skills when writing or revie
 - `postgresql-optimization` — Query tuning, JSONB operations, and EXPLAIN ANALYZE verification for tenant-scoped queries.
 - `python-testing-patterns` — Pytest fixtures, async test clients, mock adapters, and golden vector assertions.
 - `docker-patterns` — Containerization of FastAPI services, Celery workers, and on-premises Edge Sync Agent daemons.
+- `device-adapters` — Punch-source adapters and the Edge Sync Agent (pure parsers, no attendance math, no biometric templates).
+- `run-apms` — Starting, seeding, and testing the stack locally.
 
 ## 5. Hard Constraints to Enforce
-- All Python code must pass `mypy --strict` with zero errors. `Any` is strictly forbidden.
+- Fully type-annotate Python code; avoid `Any` in business logic (`mypy --strict` is the target — not yet enforced in CI).
 - Always set `app.current_tenant_id` on database connection checkout.
 - Currency and payroll math must use Python `Decimal` or integer paisa—never `float`.
 - Mid-shift gaps between scheduled sessions must be excluded from worked hours (`N65`).
