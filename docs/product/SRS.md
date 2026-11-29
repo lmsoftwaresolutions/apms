@@ -9,22 +9,31 @@
 ## 1. Purpose & scope
 
 ### 1.1 Purpose
-APMS shall provide multi-tenant workforce attendance, shift/roster management, leave accounting, India statutory payroll, and analytics, with vendor-agnostic punch capture.
+APMS shall provide a multi-tenant workforce platform — attendance, shift/roster management, leave accounting, India statutory payroll, analytics, and later full HRMS — with vendor-agnostic punch capture, presented to each tenant through an **industry edition** and controlled by a **platform admin console** (`CONTEXT.md` §1, `Q24`–`Q26`).
 
-### 1.2 In scope (V1)
+### 1.2 In scope for the current release
 - Multi-tenant org, shifts/rosters, and an explainable paid day with muster export
 - Device adapters: eSSL, ZKTeco, CSV, CCTV frames, an Android face-and-geo terminal, RFID, kiosk, and further brands on the same SPI
-- Geofence, live GPS, and field tracking
+- Branch geofence on the mobile punch. Live GPS and field tracking are later releases
 - Overnight, split-session, and hospital 24/36-hour duties
 - Coaching timetables and student attendance
 - Leave ledger, sandwich rule, and comp-off; weekly off and holiday as calendar flags
 - Immutable punches and missed-punch correction with recalculation
 
-### 1.3 Out of scope for V1
-- Payroll, PF/ESI/PT/TDS, payslips, and bank files (V2)
-- Full HRMS H01–H10 (ATS, PMS, LMS, and the rest)
-- Non-India statutory engines
-- SSO, WhatsApp, and analytics beyond the muster
+### 1.2a Scope by release
+Release order and status live in `CONTEXT.md` §11. Summary:
+
+| Release | Requirement areas |
+| :--- | :--- |
+| R1 Attendance Core | §4.1 CAP-01–07 and CAP-11, including the Android face terminal and branch geofence, §4.2, §4.3, §4.4, §4.6 ANA-01, §4.7, §4.8 |
+| R2 Platform Foundation | §4.9 PLT-08–14, §4.10 EDN-01–06, NFR-06 |
+| R3 Mobile App | §4.11 MOB-01–07 |
+| R4 Payroll | §4.5 PAY-01–07 |
+| R5–R8 | CAP-08–10, M20 field tracking, M23 student attendance, H01–H10 HRMS (requirements written when the release is planned) |
+
+### 1.3 Out of scope (all releases unless a later decision changes it)
+- Industry ERP functions: hospital patient records, OPD, billing; school fees, exams, admissions (`Q24`)
+- Non-India statutory engines (`Q20`, DEFERRED)
 - Using Aadhaar or other national ID numbers as punch credentials
 
 ---
@@ -38,7 +47,9 @@ APMS shall provide multi-tenant workforce attendance, shift/roster management, l
 | Supervisor | Roster, swaps, OT approve, live headcount |
 | Employee | Fair punch, leave, payslip, regularization |
 | Device Admin | Adapter health, clock drift, mapping |
-| Platform Admin | Tenant lifecycle, impersonation audit |
+| Platform Admin | Create/suspend tenants, pick edition, assign plan, override feature flags, audited support access (R2) |
+| Field / Sales Staff | Mobile selfie + geo punch, visit logs, live tracking during duty only (R3, R5) |
+| Student / Guardian | Student attendance and guardian notifications — Education edition only (R7) |
 
 ---
 
@@ -146,6 +157,41 @@ APMS shall provide multi-tenant workforce attendance, shift/roster management, l
 | IAM-03 | System shall allow assigning multiple roles to a user; effective permissions shall evaluate as the union of all granted keys | P0 |
 | IAM-04 | Default system roles (`TENANT_ADMIN`, `SUPERVISOR`, `EMPLOYEE`) shall be protected against deletion; custom roles can be deleted only when unassigned | P0 |
 
+### 4.9 Platform administration (M01, M02 — Release 2, `Q26`)
+
+| ID | Requirement | Priority |
+| :--- | :--- | :--- |
+| PLT-08 | System shall provide a platform admin console (web) with its own sign-in, separate from tenant users; platform staff shall never hold tenant roles | P0 |
+| PLT-09 | Platform admin shall create a tenant with name, subdomain, edition, plan, and first tenant admin user in one flow | P0 |
+| PLT-10 | System shall track tenant lifecycle `TRIAL → ACTIVE → SUSPENDED → CLOSED`; a suspended tenant's users cannot sign in; its punches are still accepted and stored, and recalculation resumes on reactivation (`Q32`) | P0 |
+| PLT-11 | System shall define plans (packs, `CONTEXT.md` §6.3) as bundles of module/feature keys; a tenant's enabled features = plan features ± per-tenant overrides | P0 |
+| PLT-12 | Every API route of a flag-controlled module shall refuse calls when the feature is disabled for the tenant; UI hiding alone is not enforcement | P0 |
+| PLT-13 | System shall expose the tenant's effective configuration (edition, enabled features, terminology, branding) to web and mobile clients at sign-in | P0 |
+| PLT-14 | Platform staff access to tenant data (support / impersonation) shall require a stated reason, be time-limited, and be written to an immutable audit log visible to the tenant admin (`SEC-03`) | P0 |
+
+### 4.10 Industry editions (M22 — Release 2, `Q24`)
+
+| ID | Requirement | Priority |
+| :--- | :--- | :--- |
+| EDN-01 | Each tenant shall have exactly one edition: `FACTORY`, `HOSPITAL`, `EDUCATION`, `OFFICE` proposed for launch (final set `Q30`); more editions shall be addable without code changes to the engines | P0 |
+| EDN-02 | Each edition shall supply a terminology dictionary (e.g. Employee → Staff / Teacher; Branch → Plant / Ward / Campus; Shift → Duty); web and mobile shall render user-facing labels from it, not hardcoded words | P0 |
+| EDN-03 | Each edition shall define default navigation, home dashboard widgets, and default enabled modules | P0 |
+| EDN-04 | Each edition should supply default policy and shift templates applied at tenant creation (e.g. hospital 24/36-hour duty, factory overnight + OT) | P1 |
+| EDN-05 | Editions shall not change attendance, leave, or payroll engine behaviour; any rule difference shall come from policies (M06) | P0 |
+| EDN-06 | Changing a live tenant's edition shall be a platform-admin action, audited, and shall not alter historical attendance, leave, or payroll records | P0 |
+
+### 4.11 Mobile app (M19 — Release 3, `Q29`)
+
+| ID | Requirement | Priority |
+| :--- | :--- | :--- |
+| MOB-01 | System shall provide a React Native app for Android and iOS using the same API and tenant configuration (PLT-13) as the web app | P0 |
+| MOB-02 | App shall provide ESS: today, attendance calendar with explanation, leave apply/balance, regularization, approvals for managers | P0 |
+| MOB-03 | App shall match on the device and submit one punch with geo and the match outcome. The punch shall not carry the face image or the template (`Q28`, `BR-BIO-02`) | P0 |
+| MOB-04 | App shall enforce branch geofences for mobile punches and flag mock-location / rooted-device signals (`CAP-06`) | P0 |
+| MOB-05 | App shall queue punches offline with the device timestamp and upload them idempotently when online | P0 |
+| MOB-06 | System shall send push notifications for approvals, missed punches, and roster changes | P1 |
+| MOB-07 | Mobile punches shall enter through `adapter.mobile_geo` like any other source; the app shall contain no attendance math | P0 |
+
 ---
 
 ## 5. Non-functional requirements
@@ -157,10 +203,11 @@ APMS shall provide multi-tenant workforce attendance, shift/roster management, l
 | NFR-03 | Zero cross-tenant leakage in automated RLS tests |
 | NFR-04 | Infrastructure cost target ≤ ₹80 / active employee / month |
 | NFR-05 | Edge Agent shall survive network outages without punch loss (buffer + retry) |
+| NFR-06 | Punch ingest shall accept and store the punch, then recalculate attendance in a background job, so ingest latency does not depend on attendance recalculation (`ADR-11`, Release 2) |
 
 ---
 
-## 6. Acceptance criteria (MVP)
+## 6. Acceptance criteria (Release 1 core; payroll item applies from Release 4)
 
 1. Two tenants cannot read each other’s punches under RLS fail-closed tests.  
 2. Identical punch sets + policies → identical attendance & payroll outputs.  

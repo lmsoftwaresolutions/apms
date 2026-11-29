@@ -1,5 +1,7 @@
 # Attendance MVP implementation plan
 
+> **Historical (Release 1).** Kept for issue traceability. The status below may be out of date; current roadmap and status: [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md) and `CONTEXT.md` §10–§11. "V2 payroll" here = Release 4.
+
 Engineering sequence only. Product truth stays in [`CONTEXT.md`](../../CONTEXT.md). Payroll, payslips, and statutory wage math stay in V2. This plan does not confirm any `OPEN` decision.
 
 `main` at `8775696` contains IAM, org, employees, shifts, roster, punch ingest, and the attendance engine (`#30`). It does not contain leave, muster, ESS, regularization, the cutoff worker, or the operator UI. Those remain open issues. Wave A on `feat/attendance-mvp-foundation` implements #26, #40, and #41 behind migration `011`, and is not merged.

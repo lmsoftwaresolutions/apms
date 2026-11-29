@@ -1,6 +1,6 @@
 # Dynamic IAM and RBAC
 
-Access control for V1. Decision record: [`ADR-31`](../decisions/adr/ADR-31-permission-keyed-rbac.md).
+Access control from Release 1 onward (platform staff and feature flags from Release 2). Decision record: [`ADR-31`](../decisions/adr/ADR-31-permission-keyed-rbac.md).
 
 ## Core Principles
 
@@ -13,7 +13,8 @@ Access control for V1. Decision record: [`ADR-31`](../decisions/adr/ADR-31-permi
 - **System vs. Custom Roles**:
   - **System Roles (`is_system = true`)**: Pre-seeded per tenant (`TENANT_ADMIN`, `SUPERVISOR`, `EMPLOYEE`). Protected against deletion.
   - **Custom Dynamic Roles (`is_system = false`)**: Created, modified, and deleted dynamically by Tenant Admins. Cannot be deleted while actively assigned to users.
-- **Platform Superuser**: Migrations and system-level administration are out-of-band and not tenant roles in the tenant UI.
+- **Platform Staff (R2, `ADR-32`)**: Platform admins sign in to the separate platform console with their own accounts and JWT audience. They are never tenant users and never hold tenant roles; tenant permission keys do not apply to them. Their access to tenant data happens only through audited, time-limited support sessions (`PLT-14`). Migrations remain out-of-band.
+- **Feature Flags (R2)**: From Release 2 a route needs both its permission key and its module's feature enabled for the tenant (`require_feature`, `PLT-12`). Permission answers *who*; the flag answers *whether the tenant has the module*.
 
 ## Tenant Admin Role Management Workflow
 
