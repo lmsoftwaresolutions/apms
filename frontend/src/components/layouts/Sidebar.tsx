@@ -35,7 +35,7 @@ interface NavItem {
   label: string;
   to: string;
   icon: LucideIcon;
-  permission?: string;
+  permission?: string | string[];
   badge?: string;
   badgeType?: "live" | "count" | "neutral";
 }
@@ -51,54 +51,54 @@ const NAV_GROUPS: NavGroup[] = [
     group: "Self Service",
     icon: UserIcon,
     items: [
-      { label: "My Portal (ESS)", to: "/ess", icon: UserCheck },
+      { label: "My Dashboard", to: "/ess", icon: UserCheck, permission: "ess.calendar.read" },
     ],
   },
   {
     group: "Operations",
     icon: Activity,
     items: [
-      { label: "Attendance", to: "/attendance", icon: CalendarCheck },
-      { label: "Live Punches", to: "/punches", icon: Zap, badge: "Live", badgeType: "live" },
-      { label: "Muster Roll", to: "/muster", icon: FileSpreadsheet },
-      { label: "Anomalies", to: "/anomalies", icon: AlertTriangle },
-      { label: "Devices", to: "/devices", icon: Cpu },
+      { label: "Attendance", to: "/attendance", icon: CalendarCheck, permission: ["attendance.rollup.read", "attendance.day.read"] },
+      { label: "Live Punches", to: "/punches", icon: Zap, badge: "Live", badgeType: "live", permission: ["capture.punch.read", "attendance.rollup.read"] },
+      { label: "Muster Roll", to: "/muster", icon: FileSpreadsheet, permission: "muster.export.read" },
+      { label: "Anomalies", to: "/anomalies", icon: AlertTriangle, permission: ["attendance.rollup.read", "attendance.exception.update"] },
+      { label: "Devices", to: "/devices", icon: Cpu, permission: ["capture.device.read", "iam.role.read"] },
     ],
   },
   {
     group: "Scheduling",
     icon: Calendar,
     items: [
-      { label: "Shifts", to: "/shifts", icon: CalendarRange },
-      { label: "Roster Matrix", to: "/roster", icon: CalendarDays },
-      { label: "Policies", to: "/policies", icon: Sliders },
+      { label: "Shifts", to: "/shifts", icon: CalendarRange, permission: ["shift.template.read", "shift.pattern.read", "roster.assignment.read"] },
+      { label: "Roster Matrix", to: "/roster", icon: CalendarDays, permission: ["roster.assignment.read", "attendance.rollup.read"] },
+      { label: "Policies", to: "/policies", icon: Sliders, permission: "policy.master.read" },
     ],
   },
   {
     group: "Approvals",
     icon: ClipboardCheck,
     items: [
-      { label: "Overtime", to: "/overtime", icon: Timer },
-      { label: "Leaves & Regularization", to: "/requests", icon: FileCheck },
+      { label: "Overtime", to: "/overtime", icon: Timer, permission: ["overtime.record.update", "overtime_record:update", "overtime.record.approve"] },
+      { label: "Leaves & Regularization", to: "/requests", icon: FileCheck, permission: ["leave.request.review", "attendance.regularization.review"] },
     ],
   },
   {
     group: "People",
     icon: Users,
     items: [
-      { label: "Action Center", to: "/admin/pending-actions", icon: AlertTriangle, permission: "pending_action:read" },
-      { label: "Employees", to: "/employees", icon: Users },
-      { label: "Departments", to: "/org/departments", icon: Network, permission: "org.department.read" },
-      { label: "Designations", to: "/org/designations", icon: Briefcase, permission: "org.designation.read" },
+      { label: "Action Center", to: "/admin/pending-actions", icon: AlertTriangle, permission: ["pending_action:read", "pending_action.read"] },
+      { label: "Employees", to: "/employees", icon: Users, permission: "employee.employee.read" },
+      { label: "Departments", to: "/org/departments", icon: Network, permission: ["org.department.update", "org.department.create", "iam.role.read"] },
+      { label: "Designations", to: "/org/designations", icon: Briefcase, permission: ["org.designation.update", "org.designation.create", "iam.role.read"] },
     ],
   },
   {
     group: "Administration",
     icon: Settings,
     items: [
-      { label: "Locations", to: "/admin/branches", icon: Building2 },
+      { label: "Locations", to: "/admin/branches", icon: Building2, permission: ["org.branch.update", "org.branch.create", "iam.role.read"] },
       { label: "Roles", to: "/admin/roles", icon: Shield, permission: "iam.role.read" },
-      { label: "Users", to: "/admin/users", icon: UserCheck, permission: "iam.role.read" },
+      { label: "Users", to: "/admin/users", icon: UserCheck, permission: ["iam.assignment.read", "iam.role.read"] },
     ],
   },
 ];
@@ -111,13 +111,17 @@ export interface SidebarProps {
 }
 
 export function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile }: SidebarProps) {
-  const { me, can, logout } = useAuth();
+  const { me, canAny, logout } = useAuth();
   const initial = me?.tenant.display_name?.slice(0, 1).toUpperCase() || "A";
   const location = useLocation();
 
   const [pendingCount, setPendingCount] = useState<number>(0);
 
   useEffect(() => {
+    if (!canAny("pending_action:read", "pending_action.read")) {
+      setPendingCount(0);
+      return;
+    }
     let mounted = true;
     void api
       .pendingActionsCount()
@@ -128,7 +132,7 @@ export function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile
     return () => {
       mounted = false;
     };
-  }, [location.pathname]);
+  }, [location.pathname, canAny]);
 
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => {
     try {
@@ -290,9 +294,10 @@ export function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile
         {NAV_GROUPS.map((group) => {
           const GroupIcon = group.icon;
           // Filter items based on permissions
-          const visibleItems = group.items.filter(
-            (item) => !item.permission || can(item.permission),
-          );
+          const visibleItems = group.items.filter((item) => {
+            if (!item.permission) return true;
+            return Array.isArray(item.permission) ? canAny(...item.permission) : canAny(item.permission);
+          });
 
           if (visibleItems.length === 0) return null;
 

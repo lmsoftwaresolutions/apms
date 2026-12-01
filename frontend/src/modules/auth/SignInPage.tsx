@@ -1,16 +1,21 @@
 import { FormEvent, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { ShieldCheck, LogIn } from "lucide-react";
+import { ShieldCheck, LogIn, Mail, BadgeCheck } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { Button } from "../../components/common/Button";
 import { Field } from "../../components/common/Field";
 
+type LoginMode = "email" | "employee";
+
 export function SignInPage() {
+  const [mode, setMode] = useState<LoginMode>("email");
   const [email, setEmail] = useState("");
+  const [subdomain, setSubdomain] = useState("");
+  const [employeeCode, setEmployeeCode] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const { login } = useAuth();
+  const { login, loginEmployee } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -22,10 +27,14 @@ export function SignInPage() {
     setError("");
 
     try {
-      await login(email, password);
+      if (mode === "email") {
+        await login(email, password);
+      } else {
+        await loginEmployee(subdomain, employeeCode, password);
+      }
       navigate(from, { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Invalid email or password");
+      setError(err instanceof Error ? err.message : "Invalid credentials");
     } finally {
       setLoading(false);
     }
@@ -106,18 +115,109 @@ export function SignInPage() {
           </div>
         ) : null}
 
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr",
+            gap: "0.375rem",
+            padding: "0.25rem",
+            backgroundColor: "var(--bg-subtle)",
+            borderRadius: "0.5rem",
+            border: "1px solid var(--border-default)",
+            marginBottom: "1.25rem",
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setMode("email");
+              setError("");
+            }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "0.4rem",
+              padding: "0.5rem 0.75rem",
+              borderRadius: "0.375rem",
+              border: "none",
+              cursor: "pointer",
+              fontSize: "0.8125rem",
+              fontWeight: 600,
+              backgroundColor: mode === "email" ? "var(--bg-surface)" : "transparent",
+              color: mode === "email" ? "var(--text-primary)" : "var(--text-muted)",
+              boxShadow: mode === "email" ? "var(--shadow-sm)" : "none",
+            }}
+          >
+            <Mail size={14} />
+            <span>Email</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode("employee");
+              setError("");
+            }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "0.4rem",
+              padding: "0.5rem 0.75rem",
+              borderRadius: "0.375rem",
+              border: "none",
+              cursor: "pointer",
+              fontSize: "0.8125rem",
+              fontWeight: 600,
+              backgroundColor: mode === "employee" ? "var(--bg-surface)" : "transparent",
+              color: mode === "employee" ? "var(--text-primary)" : "var(--text-muted)",
+              boxShadow: mode === "employee" ? "var(--shadow-sm)" : "none",
+            }}
+          >
+            <BadgeCheck size={14} />
+            <span>Employee ID</span>
+          </button>
+        </div>
+
         <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-          <Field label="Email Address" required>
-            <input
-              type="email"
-              className="input"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="admin@example.com"
-              autoComplete="username"
-              required
-            />
-          </Field>
+          {mode === "email" ? (
+            <Field label="Email Address" required>
+              <input
+                type="email"
+                className="input"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="worker@company.example"
+                autoComplete="username"
+                required
+              />
+            </Field>
+          ) : (
+            <>
+              <Field label="Company Code" required help="Tenant code (e.g. northmill)">
+                <input
+                  type="text"
+                  className="input"
+                  value={subdomain}
+                  onChange={(e) => setSubdomain(e.target.value)}
+                  placeholder="northmill"
+                  autoComplete="organization"
+                  required
+                />
+              </Field>
+              <Field label="Employee Code" required>
+                <input
+                  type="text"
+                  className="input"
+                  value={employeeCode}
+                  onChange={(e) => setEmployeeCode(e.target.value)}
+                  placeholder="EMP001"
+                  autoComplete="username"
+                  required
+                />
+              </Field>
+            </>
+          )}
 
           <Field label="Password" required>
             <input
@@ -135,7 +235,10 @@ export function SignInPage() {
             type="submit"
             variant="primary"
             loading={loading}
-            disabled={!email || password.length < 4}
+            disabled={
+              password.length < 4 ||
+              (mode === "email" ? !email.trim() : !subdomain.trim() || !employeeCode.trim())
+            }
             icon={<LogIn size={16} />}
             style={{ marginTop: "0.5rem", width: "100%", padding: "0.625rem 1rem" }}
           >

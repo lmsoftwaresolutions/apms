@@ -1,16 +1,24 @@
-import { useEffect, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Calendar,
   CalendarDays,
   Clock,
+  Info,
+  KeyRound,
   Laptop,
   RefreshCw,
+  ShieldCheck,
+  Timer,
   UserCheck,
 } from "lucide-react";
 import {
   api,
+  EssAttendanceTrace,
   EssCalendarDay,
+  EssHoliday,
+  EssOvertimeRecord,
+  EssProfile,
   EssShiftDay,
   EssTodaySummary,
   LeaveBalance,
@@ -22,6 +30,8 @@ import {
 import { Badge } from "../../components/common/Badge";
 import { Button } from "../../components/common/Button";
 import { EmptyState } from "../../components/common/EmptyState";
+import { Field } from "../../components/common/Field";
+import { Modal } from "../../components/common/Modal";
 import { Spinner } from "../../components/common/Spinner";
 import { useAuth } from "../../context/AuthContext";
 import { formatDuration, formatTimeShort } from "../shifts/shiftUtils";
@@ -31,7 +41,7 @@ import {
   ApplyWorkModeModal,
 } from "./EssActionModals";
 
-type EssTab = "overview" | "calendar" | "shifts";
+type EssTab = "overview" | "calendar" | "shifts" | "overtime" | "profile";
 
 export function EssPortalPage() {
   const { me } = useAuth();
@@ -41,6 +51,9 @@ export function EssPortalPage() {
   const [error, setError] = useState("");
 
   const [today, setToday] = useState<EssTodaySummary | null>(null);
+  const [profile, setProfile] = useState<EssProfile | null>(null);
+  const [holidays, setHolidays] = useState<EssHoliday[]>([]);
+  const [overtimeRecords, setOvertimeRecords] = useState<EssOvertimeRecord[]>([]);
   const [calendarDays, setCalendarDays] = useState<EssCalendarDay[]>([]);
   const [upcomingShifts, setUpcomingShifts] = useState<EssShiftDay[]>([]);
   const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
@@ -53,6 +66,17 @@ export function EssPortalPage() {
   const [leaveModalOpen, setLeaveModalOpen] = useState(false);
   const [regModalOpen, setRegModalOpen] = useState(false);
   const [workModeModalOpen, setWorkModeModalOpen] = useState(false);
+  const [traceModalOpen, setTraceModalOpen] = useState(false);
+  const [traceLoading, setTraceLoading] = useState(false);
+  const [traceData, setTraceData] = useState<EssAttendanceTrace | null>(null);
+  const [traceError, setTraceError] = useState("");
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [curPw, setCurPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [confirmPw, setConfirmPw] = useState("");
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwMsg, setPwMsg] = useState("");
+  const [pwErr, setPwErr] = useState("");
 
   async function loadPortal() {
     setLoading(true);
@@ -69,7 +93,7 @@ export function EssPortalPage() {
       const monthStart = `${y}-${mm}-01`;
       const monthEnd = `${y}-${mm}-${String(new Date(y, m + 1, 0).getDate()).padStart(2, "0")}`;
 
-      const [cal, shf, lt, lb, lr, reg, wm] = await Promise.all([
+      const [cal, shf, lt, lb, lr, reg, wm, prof, hols, ot] = await Promise.all([
         api.essCalendar(monthStart, monthEnd),
         api.essShifts(todayRes.calendar_date, monthEnd),
         api.leaveTypes().catch(() => [] as LeaveType[]),
@@ -77,6 +101,9 @@ export function EssPortalPage() {
         api.leaveRequests().catch(() => [] as LeaveRequestItem[]),
         api.regularizations().catch(() => [] as RegularizationItem[]),
         api.essMyWorkModeRequests().catch(() => [] as WorkModeRequest[]),
+        api.essProfile().catch(() => null),
+        api.essHolidays(monthStart, `${y}-12-31`).catch(() => [] as EssHoliday[]),
+        api.essMyOvertimeRecords().catch(() => [] as EssOvertimeRecord[]),
       ]);
 
       setCalendarDays(cal);
@@ -86,6 +113,9 @@ export function EssPortalPage() {
       setLeaveRequests(lr.filter((r) => r.employee_id === todayRes.employee_id));
       setRegRequests(reg.filter((r) => r.employee_id === todayRes.employee_id));
       setWorkModeRequests(wm);
+      setProfile(prof);
+      setHolidays(hols);
+      setOvertimeRecords(ot);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to load ESS portal";
       if (msg.toLowerCase().includes("employee profile") || msg.toLowerCase().includes("not linked")) {
@@ -101,6 +131,47 @@ export function EssPortalPage() {
   useEffect(() => {
     void loadPortal();
   }, []);
+
+  async function openTraceModal(calendarDate: string) {
+    setTraceModalOpen(true);
+    setTraceLoading(true);
+    setTraceError("");
+    setTraceData(null);
+    try {
+      const res = await api.essAttendanceTrace(calendarDate);
+      setTraceData(res);
+    } catch (err) {
+      setTraceError(err instanceof Error ? err.message : "No attendance trace found for this date");
+    } finally {
+      setTraceLoading(false);
+    }
+  }
+
+  async function handleChangePassword(e: FormEvent) {
+    e.preventDefault();
+    setPwErr("");
+    setPwMsg("");
+    if (newPw.length < 8) {
+      setPwErr("New password must be at least 8 characters.");
+      return;
+    }
+    if (newPw !== confirmPw) {
+      setPwErr("New passwords do not match.");
+      return;
+    }
+    setPwBusy(true);
+    try {
+      await api.changePassword(curPw, newPw);
+      setCurPw("");
+      setNewPw("");
+      setConfirmPw("");
+      setPwMsg("Password updated successfully.");
+    } catch (err) {
+      setPwErr(err instanceof Error ? err.message : "Failed to update password");
+    } finally {
+      setPwBusy(false);
+    }
+  }
 
   if (loading) {
     return (
@@ -167,12 +238,29 @@ export function EssPortalPage() {
         <div>
           <h2 className="card-title">Welcome back, {me?.full_name || "Employee"}</h2>
           <p style={{ margin: "0.2rem 0 0", fontSize: "0.85rem", color: "var(--text-muted)" }}>
-            Employee Self-Service Portal (M15) • {today?.calendar_date}
+            Employee Dashboard
+            {today?.employee_code ? ` • ${today.employee_code}` : ""}
+            {profile?.department_name ? ` • ${profile.department_name}` : ""}
+            {today?.calendar_date ? ` • ${today.calendar_date}` : ""}
           </p>
         </div>
-        <Button variant="secondary" size="sm" icon={<RefreshCw size={15} />} onClick={() => void loadPortal()}>
-          Refresh
-        </Button>
+        <div style={{ display: "flex", gap: "0.5rem" }}>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<KeyRound size={15} />}
+            onClick={() => {
+              setPwErr("");
+              setPwMsg("");
+              setPasswordModalOpen(true);
+            }}
+          >
+            Password
+          </Button>
+          <Button variant="secondary" size="sm" icon={<RefreshCw size={15} />} onClick={() => void loadPortal()}>
+            Refresh
+          </Button>
+        </div>
       </div>
 
       {error ? (
@@ -340,7 +428,23 @@ export function EssPortalPage() {
           variant={activeTab === "shifts" ? "primary" : "secondary"}
           onClick={() => setActiveTab("shifts")}
         >
-          Upcoming Shifts ({upcomingShifts.length})
+          Shifts &amp; Holidays ({upcomingShifts.length})
+        </Button>
+        <Button
+          size="sm"
+          variant={activeTab === "overtime" ? "primary" : "secondary"}
+          icon={<Timer size={15} />}
+          onClick={() => setActiveTab("overtime")}
+        >
+          Overtime ({overtimeRecords.length})
+        </Button>
+        <Button
+          size="sm"
+          variant={activeTab === "profile" ? "primary" : "secondary"}
+          icon={<ShieldCheck size={15} />}
+          onClick={() => setActiveTab("profile")}
+        >
+          My Profile
         </Button>
       </div>
 
@@ -451,6 +555,7 @@ export function EssPortalPage() {
                 <th>Status</th>
                 <th>Worked</th>
                 <th>Overtime</th>
+                <th>Explanation</th>
               </tr>
             </thead>
             <tbody>
@@ -464,39 +569,270 @@ export function EssPortalPage() {
                   </td>
                   <td>{formatDuration(d.worked_duration_minutes)}</td>
                   <td>{d.overtime_minutes > 0 ? formatDuration(d.overtime_minutes) : "—"}</td>
+                  <td>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon={<Info size={14} />}
+                      onClick={() => void openTraceModal(d.calendar_date)}
+                    >
+                      Why?
+                    </Button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-      ) : (
+      ) : activeTab === "shifts" ? (
+        <div style={{ display: "grid", gap: "1rem" }}>
+          <div className="table-container">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Schedule</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {upcomingShifts.map((s) => (
+                  <tr key={s.calendar_date}>
+                    <td style={{ fontFamily: "var(--font-mono)" }}>{s.calendar_date}</td>
+                    <td>
+                      {s.is_rest_day
+                        ? "Weekly Off (Rest Day)"
+                        : s.sessions.map((sess) => `${formatTimeShort(sess.start_time)}–${formatTimeShort(sess.end_time)}`).join(", ") || "Scheduled"}
+                    </td>
+                    <td>
+                      <Badge variant={s.is_rest_day ? "neutral" : "info"}>{s.status}</Badge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="card-panel" style={{ padding: "1.1rem", marginBottom: 0 }}>
+            <div style={{ fontSize: "0.8rem", fontWeight: 600, textTransform: "uppercase", color: "var(--text-muted)", marginBottom: "0.65rem" }}>
+              Branch Holidays ({holidays.length})
+            </div>
+            {holidays.length === 0 ? (
+              <div style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>No upcoming holidays configured for your branch.</div>
+            ) : (
+              <div style={{ display: "grid", gap: "0.4rem" }}>
+                {holidays.map((h) => (
+                  <div key={h.id} style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem" }}>
+                    <span>{h.name}</span>
+                    <span style={{ fontFamily: "var(--font-mono)", color: "var(--text-muted)" }}>{h.calendar_date}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : activeTab === "overtime" ? (
         <div className="table-container">
           <table className="data-table">
             <thead>
               <tr>
                 <th>Date</th>
-                <th>Schedule</th>
+                <th>Extra</th>
+                <th>Approved OT</th>
+                <th>Multiplier</th>
+                <th>Comp-Off</th>
                 <th>Status</th>
               </tr>
             </thead>
             <tbody>
-              {upcomingShifts.map((s) => (
-                <tr key={s.calendar_date}>
-                  <td style={{ fontFamily: "var(--font-mono)" }}>{s.calendar_date}</td>
-                  <td>
-                    {s.is_rest_day
-                      ? "Weekly Off (Rest Day)"
-                      : s.sessions.map((sess) => `${formatTimeShort(sess.start_time)}–${formatTimeShort(sess.end_time)}`).join(", ") || "Scheduled"}
-                  </td>
-                  <td>
-                    <Badge variant={s.is_rest_day ? "neutral" : "info"}>{s.status}</Badge>
+              {overtimeRecords.length === 0 ? (
+                <tr>
+                  <td colSpan={6} style={{ textAlign: "center", color: "var(--text-muted)", padding: "1.5rem" }}>
+                    No overtime records found.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                overtimeRecords.map((ot) => (
+                  <tr key={ot.id}>
+                    <td style={{ fontFamily: "var(--font-mono)" }}>{ot.calendar_date}</td>
+                    <td>{formatDuration(ot.raw_extra_minutes)}</td>
+                    <td>{formatDuration(ot.approved_ot_minutes)}</td>
+                    <td>{ot.ot_multiplier}×</td>
+                    <td>{ot.comp_off_days_credited}d</td>
+                    <td>
+                      <Badge variant={ot.status === "APPROVED" ? "success" : ot.status === "REJECTED" ? "danger" : "warning"}>
+                        {ot.status}
+                      </Badge>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
+      ) : (
+        <div style={{ display: "grid", gap: "1rem" }}>
+          <div className="card-panel" style={{ padding: "1.1rem", marginBottom: 0 }}>
+            <div style={{ fontSize: "0.8rem", fontWeight: 600, textTransform: "uppercase", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
+              Employment &amp; Masked Statutory Details
+            </div>
+            {profile ? (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "0.85rem", fontSize: "0.85rem" }}>
+                <div>
+                  <div style={{ color: "var(--text-muted)", fontSize: "0.75rem" }}>Employee Code</div>
+                  <strong>{profile.employee.employee_code}</strong>
+                </div>
+                <div>
+                  <div style={{ color: "var(--text-muted)", fontSize: "0.75rem" }}>Location / Branch</div>
+                  <strong>{profile.branch_name || "—"}</strong>
+                </div>
+                <div>
+                  <div style={{ color: "var(--text-muted)", fontSize: "0.75rem" }}>Department</div>
+                  <strong>{profile.department_name || "—"}</strong>
+                </div>
+                <div>
+                  <div style={{ color: "var(--text-muted)", fontSize: "0.75rem" }}>Designation</div>
+                  <strong>{profile.designation_name || "—"}</strong>
+                </div>
+                <div>
+                  <div style={{ color: "var(--text-muted)", fontSize: "0.75rem" }}>Joined On</div>
+                  <strong>{profile.employee.date_of_joining}</strong>
+                </div>
+                <div>
+                  <div style={{ color: "var(--text-muted)", fontSize: "0.75rem" }}>PAN (Masked)</div>
+                  <strong>{profile.employee.pan_masked || "Not on file"}</strong>
+                </div>
+                <div>
+                  <div style={{ color: "var(--text-muted)", fontSize: "0.75rem" }}>Aadhaar (Masked)</div>
+                  <strong>{profile.employee.aadhaar_masked || "Not on file"}</strong>
+                </div>
+                <div>
+                  <div style={{ color: "var(--text-muted)", fontSize: "0.75rem" }}>Bank Account (Masked)</div>
+                  <strong>{profile.employee.bank_account_masked || "Not on file"}</strong>
+                </div>
+              </div>
+            ) : (
+              <div style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>Profile details unavailable.</div>
+            )}
+          </div>
+
+          <div className="card-panel" style={{ padding: "1.1rem", marginBottom: 0 }}>
+            <div style={{ fontSize: "0.8rem", fontWeight: 600, textTransform: "uppercase", color: "var(--text-muted)", marginBottom: "0.65rem" }}>
+              DPDP Biometric Notice &amp; Consent Ledger
+            </div>
+            {profile && profile.consent_events.length > 0 ? (
+              <div style={{ display: "grid", gap: "0.5rem", fontSize: "0.85rem" }}>
+                {profile.consent_events.map((c) => (
+                  <div key={c.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span>
+                      <Badge variant={c.action === "GRANTED" ? "success" : "warning"}>{c.action}</Badge>{" "}
+                      {c.purpose}
+                    </span>
+                    <span style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+                      {new Date(c.recorded_at).toLocaleDateString("en-IN")}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
+                No biometric consent recorded. Non-biometric attendance paths remain available.
+              </div>
+            )}
+          </div>
+        </div>
       )}
+
+      {/* Attendance Trace Modal */}
+      <Modal
+        isOpen={traceModalOpen}
+        onClose={() => setTraceModalOpen(false)}
+        title={`Attendance Explanation${traceData ? ` • ${traceData.calendar_date}` : ""}`}
+        size="md"
+      >
+        {traceLoading ? (
+          <div style={{ padding: "2rem", textAlign: "center" }}>
+            <Spinner />
+          </div>
+        ) : traceError ? (
+          <div className="alert alert-error">{traceError}</div>
+        ) : traceData ? (
+          <div style={{ display: "grid", gap: "0.75rem" }}>
+            <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", flexWrap: "wrap" }}>
+              <Badge variant={traceData.status === "PRESENT" ? "success" : traceData.status === "HALF_DAY" ? "warning" : "danger"}>
+                {traceData.status}
+              </Badge>
+              <span style={{ fontSize: "0.85rem" }}>
+                Worked: <strong>{formatDuration(traceData.worked_duration_minutes)}</strong>
+              </span>
+              {traceData.anomaly_code ? <Badge variant="warning">{traceData.anomaly_code}</Badge> : null}
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                padding: "0.75rem",
+                borderRadius: "0.5rem",
+                backgroundColor: "var(--bg-subtle)",
+                fontSize: "0.78rem",
+                overflowX: "auto",
+                maxHeight: "320px",
+              }}
+            >
+              {JSON.stringify(traceData.trace ?? { info: "No detailed trace stored" }, null, 2)}
+            </pre>
+          </div>
+        ) : null}
+      </Modal>
+
+      {/* Change Password Modal */}
+      <Modal
+        isOpen={passwordModalOpen}
+        onClose={() => setPasswordModalOpen(false)}
+        title="Change Password"
+        size="sm"
+      >
+        <form onSubmit={handleChangePassword} style={{ display: "grid", gap: "0.85rem" }}>
+          {pwErr ? <div className="alert alert-error">{pwErr}</div> : null}
+          {pwMsg ? <div className="alert alert-success">{pwMsg}</div> : null}
+          <Field label="Current Password" required>
+            <input
+              type="password"
+              className="input"
+              value={curPw}
+              onChange={(e) => setCurPw(e.target.value)}
+              required
+            />
+          </Field>
+          <Field label="New Password" required help="Minimum 8 characters">
+            <input
+              type="password"
+              className="input"
+              value={newPw}
+              onChange={(e) => setNewPw(e.target.value)}
+              minLength={8}
+              required
+            />
+          </Field>
+          <Field label="Confirm New Password" required>
+            <input
+              type="password"
+              className="input"
+              value={confirmPw}
+              onChange={(e) => setConfirmPw(e.target.value)}
+              minLength={8}
+              required
+            />
+          </Field>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem" }}>
+            <Button type="button" variant="ghost" onClick={() => setPasswordModalOpen(false)}>
+              Close
+            </Button>
+            <Button type="submit" variant="primary" loading={pwBusy}>
+              Save Password
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Action Modals */}
       {today ? (

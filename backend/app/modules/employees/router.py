@@ -6,7 +6,14 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import CurrentUser, IdempotencyDep, SessionDep, require_permission
 from app.modules.employees import service as emp_service
-from app.modules.employees.schemas import DeletedOut, EmployeeCreate, EmployeeOut, EmployeeUpdate
+from app.modules.employees.schemas import (
+    DeletedOut,
+    EmployeeCreate,
+    EmployeeOut,
+    EmployeeUpdate,
+    PortalAccessIn,
+    PortalAccessOut,
+)
 from app.modules.privacy.service import unmask_employee
 from app.services.idempotency import replay_or_reserve, store_response
 
@@ -104,3 +111,23 @@ async def remove(
 ) -> DeletedOut:
     await emp_service.delete_employee(session, current.tenant_id, employee_id)
     return DeletedOut(id=employee_id)
+
+
+@router.get("/{employee_id}/portal-access", response_model=PortalAccessOut, summary="Get employee portal login status")
+async def get_portal_access(
+    employee_id: UUID,
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("employee.employee.read"))],
+) -> PortalAccessOut:
+    return await emp_service.get_portal_access(session, current.tenant_id, employee_id)
+
+
+@router.post("/{employee_id}/portal-access", response_model=PortalAccessOut, summary="Provision or manage employee portal login")
+async def configure_portal_access(
+    employee_id: UUID,
+    payload: PortalAccessIn,
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("employee.employee.update"))],
+    _: Annotated[CurrentUser, Depends(require_permission("iam.assignment.create"))],
+) -> PortalAccessOut:
+    return await emp_service.configure_portal_access(session, current.tenant_id, employee_id, payload)

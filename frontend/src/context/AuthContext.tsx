@@ -7,7 +7,9 @@ export interface AuthContextValue {
   me: Me | null;
   loading: boolean;
   can: (permissionCode: string) => boolean;
+  canAny: (...permissionCodes: string[]) => boolean;
   login: (email: string, password: string) => Promise<void>;
+  loginEmployee: (subdomain: string, employeeCode: string, password: string) => Promise<void>;
   logout: () => void;
   refreshMe: () => Promise<void>;
 }
@@ -69,8 +71,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [me],
   );
 
+  const canAny = useCallback(
+    (...permissionCodes: string[]): boolean => {
+      if (!me || !me.permissions) return false;
+      return permissionCodes.some((code) => me.permissions.includes(code));
+    },
+    [me],
+  );
+
   const login = async (email: string, password: string) => {
     const res = await api.login(email, password);
+    saveToken(res.access_token);
+    setToken(res.access_token);
+    const user = await api.me();
+    setMe(user);
+  };
+
+  const loginEmployee = async (subdomain: string, employeeCode: string, password: string) => {
+    const res = await api.loginEmployee(subdomain, employeeCode, password);
     saveToken(res.access_token);
     setToken(res.access_token);
     const user = await api.me();
@@ -85,7 +103,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [navigate]);
 
   return (
-    <AuthContext.Provider value={{ token, me, loading, can, login, logout, refreshMe }}>
+    <AuthContext.Provider value={{ token, me, loading, can, canAny, login, loginEmployee, logout, refreshMe }}>
       {children}
     </AuthContext.Provider>
   );

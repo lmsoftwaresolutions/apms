@@ -55,6 +55,12 @@ export function EmployeeFormModal({
   const [bankIfsc, setBankIfsc] = useState("");
   const [biometricConsent, setBiometricConsent] = useState(false);
 
+  // Portal login provisioning (on create)
+  const [enablePortalLogin, setEnablePortalLogin] = useState(false);
+  const [portalEmail, setPortalEmail] = useState("");
+  const [portalPassword, setPortalPassword] = useState("");
+  const [portalForceChange, setPortalForceChange] = useState(true);
+
   // Validation & Submission
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
@@ -101,6 +107,10 @@ export function EmployeeFormModal({
       setBankAccount("");
       setBankIfsc("");
       setBiometricConsent(false);
+      setEnablePortalLogin(false);
+      setPortalEmail("");
+      setPortalPassword("");
+      setPortalForceChange(true);
     }
     setFormError("");
   }, [initialEmployee, isOpen]);
@@ -193,6 +203,15 @@ export function EmployeeFormModal({
       return "Invalid Bank Account format. Must be 9 to 18 digits.";
     }
 
+    if (!isEdit && enablePortalLogin) {
+      if (!portalEmail.trim() || !portalEmail.includes("@")) {
+        return "A valid login email address is required when enabling portal access.";
+      }
+      if (portalPassword.length < 8) {
+        return "Initial portal password must be at least 8 characters.";
+      }
+    }
+
     return null;
   }
 
@@ -256,6 +275,15 @@ export function EmployeeFormModal({
         };
 
         const created = await api.createEmployee(createPayload);
+        if (enablePortalLogin) {
+          const access = await api.configureEmployeePortalAccess(created.id, {
+            action: "CREATE",
+            email: portalEmail.trim(),
+            password: portalPassword,
+            must_change_password: portalForceChange,
+          });
+          created.user_id = access.user_id ?? null;
+        }
         onSuccess(created);
       }
       onClose();
@@ -643,6 +671,67 @@ export function EmployeeFormModal({
               stored in cloud storage (Invariant 10).
             </label>
           </div>
+
+          {!isEdit ? (
+            <div
+              style={{
+                borderTop: "1px solid var(--border-default)",
+                paddingTop: "1rem",
+                display: "flex",
+                flexDirection: "column",
+                gap: "0.875rem",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+                <input
+                  type="checkbox"
+                  id="enablePortalLoginCheckbox"
+                  checked={enablePortalLogin}
+                  onChange={(e) => setEnablePortalLogin(e.target.checked)}
+                  style={{ width: 16, height: 16, cursor: "pointer" }}
+                />
+                <label
+                  htmlFor="enablePortalLoginCheckbox"
+                  style={{ fontSize: "0.85rem", fontWeight: 600, cursor: "pointer" }}
+                >
+                  Enable Employee Self-Service (ESS) Portal Login
+                </label>
+              </div>
+              {enablePortalLogin ? (
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.875rem" }}>
+                  <Field label="Portal Login Email *" help="Used with email sign-in; worker can also use Employee Code">
+                    <input
+                      type="email"
+                      className="input"
+                      placeholder="worker@company.example"
+                      value={portalEmail}
+                      onChange={(e) => setPortalEmail(e.target.value)}
+                    />
+                  </Field>
+                  <Field label="Temporary Password *" help="Minimum 8 characters">
+                    <input
+                      type="password"
+                      className="input"
+                      placeholder="••••••••"
+                      value={portalPassword}
+                      onChange={(e) => setPortalPassword(e.target.value)}
+                    />
+                  </Field>
+                  <div style={{ gridColumn: "1 / -1", display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                    <input
+                      type="checkbox"
+                      id="portalForceChangeCheckbox"
+                      checked={portalForceChange}
+                      onChange={(e) => setPortalForceChange(e.target.checked)}
+                    />
+                    <label htmlFor="portalForceChangeCheckbox" style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+                      Require password change on first sign-in
+                    </label>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
 
         {/* Modal Footer */}
