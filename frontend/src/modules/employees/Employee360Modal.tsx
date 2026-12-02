@@ -15,10 +15,11 @@ import {
   Edit2,
   Lock,
 } from "lucide-react";
-import { api, Branch, Department, Designation, Employee } from "../../api";
+import { api, Branch, Department, Designation, DirectoryUser, Employee, PortalAccess } from "../../api";
 import { useAuth } from "../../context/AuthContext";
 import { Button } from "../../components/common/Button";
 import { Badge } from "../../components/common/Badge";
+import { Field } from "../../components/common/Field";
 import { Modal } from "../../components/common/Modal";
 import { Tabs } from "../../components/common/Tabs";
 
@@ -49,6 +50,18 @@ export function Employee360Modal({
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [autoHideTimer, setAutoHideTimer] = useState<number | null>(null);
 
+  // Portal Access state
+  const [portalAccess, setPortalAccess] = useState<PortalAccess | null>(null);
+  const [directoryUsers, setDirectoryUsers] = useState<DirectoryUser[]>([]);
+  const [portalMode, setPortalMode] = useState<"create" | "link">("create");
+  const [portalEmail, setPortalEmail] = useState("");
+  const [portalPassword, setPortalPassword] = useState("");
+  const [linkUserId, setLinkUserId] = useState("");
+  const [resetPasswordVal, setResetPasswordVal] = useState("");
+  const [portalBusy, setPortalBusy] = useState(false);
+  const [portalMsg, setPortalMsg] = useState("");
+  const [portalErr, setPortalErr] = useState("");
+
   // Auto-hide countdown
   useEffect(() => {
     if (autoHideTimer === null) return;
@@ -69,6 +82,25 @@ export function Employee360Modal({
     setAutoHideTimer(null);
     setUnmaskError("");
     setActiveTab("overview");
+    setPortalMsg("");
+    setPortalErr("");
+    setPortalEmail("");
+    setPortalPassword("");
+    setResetPasswordVal("");
+    if (!employee) {
+      setPortalAccess(null);
+      return;
+    }
+    void api
+      .getEmployeePortalAccess(employee.id)
+      .then((res) => setPortalAccess(res))
+      .catch(() => setPortalAccess(null));
+    if (can("iam.assignment.read")) {
+      void api
+        .users()
+        .then((u) => setDirectoryUsers(u))
+        .catch(() => setDirectoryUsers([]));
+    }
   }, [employee?.id]);
 
   if (!employee) return null;
@@ -78,7 +110,40 @@ export function Employee360Modal({
   const designation = designations.find((d) => d.id === employee.designation_id);
 
   const canEdit = can("employee.employee.update");
+  const canManagePortal = can("employee.employee.update") && can("iam.assignment.create");
   const canUnmask = can("privacy.pii.unmask");
+
+  async function handlePortalAction(
+    action: "CREATE" | "LINK" | "DISABLE" | "ENABLE" | "RESET_PASSWORD",
+  ) {
+    if (!employee) return;
+    setPortalBusy(true);
+    setPortalErr("");
+    setPortalMsg("");
+    try {
+      const updated = await api.configureEmployeePortalAccess(employee.id, {
+        action,
+        email: action === "CREATE" ? portalEmail.trim() : undefined,
+        password:
+          action === "CREATE"
+            ? portalPassword
+            : action === "RESET_PASSWORD"
+              ? resetPasswordVal
+              : undefined,
+        user_id: action === "LINK" ? linkUserId : undefined,
+        must_change_password: true,
+      });
+      setPortalAccess(updated);
+      setPortalEmail("");
+      setPortalPassword("");
+      setResetPasswordVal("");
+      setPortalMsg("Portal access updated.");
+    } catch (err) {
+      setPortalErr(err instanceof Error ? err.message : "Failed to update portal access");
+    } finally {
+      setPortalBusy(false);
+    }
+  }
 
   const piiFields = ["pan", "aadhaar", "bank_account", "bank_ifsc", "epf_uan", "esic_number"];
 
@@ -270,10 +335,142 @@ export function Employee360Modal({
                 <div>
                   <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>Portal User Account</span>
                   <div style={{ fontSize: "0.875rem", fontWeight: 650, color: "var(--text-primary)", marginTop: "0.2rem" }}>
-                    {employee.user_id ? "Linked to Portal" : "No Login Linked"}
+                    {portalAccess?.has_login ? (
+                      <span>
+                        {portalAccess.email}{" "}
+                        <Badge variant={portalAccess.is_active ? "success" : "danger"} size="sm">
+                          {portalAccess.is_active ? "Active" : "Disabled"}
+                        </Badge>
+                      </span>
+                    ) : (
+                      "No Login Linked"
+                    )}
                   </div>
                 </div>
               </div>
+
+              {canManagePortal ? (
+                <div
+                  style={{
+                    marginTop: "1rem",
+                    paddingTop: "1rem",
+                    borderTop: "1px solid var(--border-subtle)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "0.75rem",
+                  }}
+                >
+                  {portalErr ? <div className="alert alert-error">{portalErr}</div> : null}
+                  {portalMsg ? <div className="alert alert-success">{portalMsg}</div> : null}
+
+                  {!portalAccess?.has_login ? (
+                    <>
+                      <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+                        <Button
+                          size="sm"
+                          variant={portalMode === "create" ? "primary" : "secondary"}
+                          onClick={() => setPortalMode("create")}
+                        >
+                          Create Login
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant={portalMode === "link" ? "primary" : "secondary"}
+                          onClick={() => setPortalMode("link")}
+                        >
+                          Link Existing User
+                        </Button>
+                      </div>
+                      {portalMode === "create" ? (
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: "0.65rem", alignItems: "end" }}>
+                          <Field label="Login Email">
+                            <input
+                              type="email"
+                              className="input"
+                              placeholder="worker@company.example"
+                              value={portalEmail}
+                              onChange={(e) => setPortalEmail(e.target.value)}
+                            />
+                          </Field>
+                          <Field label="Temp Password">
+                            <input
+                              type="password"
+                              className="input"
+                              placeholder="Min 8 chars"
+                              value={portalPassword}
+                              onChange={(e) => setPortalPassword(e.target.value)}
+                            />
+                          </Field>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            loading={portalBusy}
+                            disabled={!portalEmail.trim() || portalPassword.length < 8}
+                            onClick={() => void handlePortalAction("CREATE")}
+                          >
+                            Provision
+                          </Button>
+                        </div>
+                      ) : (
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: "0.65rem", alignItems: "end" }}>
+                          <Field label="Select User">
+                            <select
+                              className="input"
+                              value={linkUserId}
+                              onChange={(e) => setLinkUserId(e.target.value)}
+                            >
+                              <option value="">Choose a user…</option>
+                              {directoryUsers.map((u) => (
+                                <option key={u.id} value={u.id}>
+                                  {u.full_name} ({u.email})
+                                </option>
+                              ))}
+                            </select>
+                          </Field>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            loading={portalBusy}
+                            disabled={!linkUserId}
+                            onClick={() => void handlePortalAction("LINK")}
+                          >
+                            Link User
+                          </Button>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "0.65rem", alignItems: "end" }}>
+                      <Field label="Reset Temporary Password">
+                        <input
+                          type="password"
+                          className="input"
+                          placeholder="New temp password (min 8)"
+                          value={resetPasswordVal}
+                          onChange={(e) => setResetPasswordVal(e.target.value)}
+                        />
+                      </Field>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={portalBusy}
+                        disabled={resetPasswordVal.length < 8}
+                        onClick={() => void handlePortalAction("RESET_PASSWORD")}
+                      >
+                        Reset Password
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={portalAccess.is_active ? "danger" : "primary"}
+                        loading={portalBusy}
+                        onClick={() => void handlePortalAction(portalAccess.is_active ? "DISABLE" : "ENABLE")}
+                      >
+                        {portalAccess.is_active ? "Disable Login" : "Enable Login"}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ) : null}
             </div>
 
             {/* Employment Terms Card */}

@@ -6,6 +6,10 @@ export type Me = {
   full_name: string;
   tenant: Tenant;
   permissions: string[];
+  roles?: string[];
+  employee_id?: string | null;
+  employee_code?: string | null;
+  must_change_password?: boolean;
 };
 
 export type Branch = {
@@ -288,11 +292,84 @@ export type MusterExportTemplate = "standard" | "form_25" | "form_ii" | "form_t"
 
 export type EssTodaySummary = {
   employee_id: string;
+  employee_code?: string;
+  branch_id?: string;
   calendar_date: string;
   punches: string[];
   status: string | null;
   worked_duration_minutes: number | null;
+  overtime_minutes?: number;
   anomaly_code: string | null;
+  shift?: {
+    status: string;
+    is_rest_day: boolean;
+    sessions: Array<{
+      session_order: number;
+      name: string;
+      start_time: string;
+      end_time: string;
+    }>;
+  } | null;
+  trace_summary?: Record<string, unknown> | null;
+};
+
+export type EssProfile = {
+  employee: Employee;
+  branch_name: string | null;
+  department_name: string | null;
+  designation_name: string | null;
+  consent_events: Array<{
+    id: string;
+    action: string;
+    purpose: string;
+    retention: string;
+    recorded_at: string;
+  }>;
+};
+
+export type EssHoliday = {
+  id: string;
+  calendar_date: string;
+  name: string;
+};
+
+export type EssAttendanceTrace = {
+  calendar_date: string;
+  status: string;
+  worked_duration_minutes: number;
+  overtime_minutes: number;
+  anomaly_code: string | null;
+  trace: Record<string, unknown> | null;
+};
+
+export type EssOvertimeRecord = {
+  id: string;
+  employee_id: string;
+  calendar_date: string;
+  raw_extra_minutes: number;
+  approved_ot_minutes: number;
+  ot_multiplier: string;
+  comp_off_days_credited: string;
+  status: string;
+  reason?: string | null;
+};
+
+export type PortalAccess = {
+  employee_id: string;
+  has_login: boolean;
+  user_id?: string | null;
+  email?: string | null;
+  is_active?: boolean | null;
+  must_change_password?: boolean | null;
+  roles: string[];
+};
+
+export type PortalAccessInput = {
+  action: "CREATE" | "LINK" | "DISABLE" | "ENABLE" | "RESET_PASSWORD";
+  email?: string;
+  password?: string;
+  user_id?: string;
+  must_change_password?: boolean;
 };
 
 export type EssCalendarDay = {
@@ -571,9 +648,19 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   login: (email: string, password: string) =>
-    request<{ access_token: string }>("/api/v1/auth/login", {
+    request<{ access_token: string; must_change_password?: boolean }>("/api/v1/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password }),
+    }),
+  loginEmployee: (subdomain: string, employee_code: string, password: string) =>
+    request<{ access_token: string; must_change_password?: boolean }>("/api/v1/auth/login/employee", {
+      method: "POST",
+      body: JSON.stringify({ subdomain, employee_code, password }),
+    }),
+  changePassword: (current_password: string, new_password: string) =>
+    request<void>("/api/v1/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ current_password, new_password }),
     }),
   me: () => request<Me>("/api/v1/auth/me"),
   updateTenant: (payload: { display_name?: string | null; logo_url?: string | null }) =>
@@ -661,6 +748,13 @@ export const api = {
     request<UnmaskPiiResult>(`/api/v1/employees/${id}/unmask`, {
       method: "POST",
       body: JSON.stringify({ fields }),
+    }),
+  getEmployeePortalAccess: (id: string) =>
+    request<PortalAccess>(`/api/v1/employees/${id}/portal-access`),
+  configureEmployeePortalAccess: (id: string, payload: PortalAccessInput) =>
+    request<PortalAccess>(`/api/v1/employees/${id}/portal-access`, {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   assignDesignation: (id: string, designation_id: string | null) =>
     request<EmployeeRow>(`/api/v1/employees/${id}`, {
@@ -872,6 +966,15 @@ export const api = {
     return filename;
   },
   essToday: () => request<EssTodaySummary>("/api/v1/ess/today"),
+  essProfile: () => request<EssProfile>("/api/v1/ess/profile"),
+  essHolidays: (start_date: string, end_date: string) =>
+    request<EssHoliday[]>(
+      `/api/v1/ess/holidays?start_date=${encodeURIComponent(start_date)}&end_date=${encodeURIComponent(end_date)}`,
+    ),
+  essAttendanceTrace: (calendar_date: string) =>
+    request<EssAttendanceTrace>(`/api/v1/ess/attendance/${encodeURIComponent(calendar_date)}/trace`),
+  essMyOvertimeRecords: () =>
+    request<EssOvertimeRecord[]>("/api/v1/ess/overtime/my-records"),
   essCalendar: (start_date: string, end_date: string) =>
     request<EssCalendarDay[]>(
       `/api/v1/ess/calendar?start_date=${encodeURIComponent(start_date)}&end_date=${encodeURIComponent(end_date)}`,

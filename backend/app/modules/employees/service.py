@@ -15,14 +15,22 @@ from app.core.crypto import (
     mask_pan,
 )
 from app.core.errors import ProblemError
+from app.core.security import hash_password
 from app.models.employee import Employee
+from app.models.iam import Role, User, UserRole
 from app.modules.branches import repository as branch_repo
 from app.modules.departments import repository as dept_repo
 from app.modules.designations import repository as desig_repo
 from app.modules.employees import repository as emp_repo
 from app.modules.privacy.repository import insert_consent_event
 from app.modules.privacy.service import consent_action
-from app.modules.employees.schemas import EmployeeCreate, EmployeeOut, EmployeeUpdate
+from app.modules.employees.schemas import (
+    EmployeeCreate,
+    EmployeeOut,
+    EmployeeUpdate,
+    PortalAccessIn,
+    PortalAccessOut,
+)
 from app.modules.iam import repository as iam_repo
 
 
@@ -360,3 +368,119 @@ async def delete_employee(session: AsyncSession, tenant_id: UUID, employee_id: U
     emp.is_active = False
     emp.updated_at = datetime.now(UTC)
     await emp_repo.flush_employee(session)
+
+
+async def _find_employee_role(session: AsyncSession, tenant_id: UUID) -> Role | None:
+    roles = await iam_repo.list_roles(session, tenant_id)
+    return next((r for r in roles if r.code == "EMPLOYEE"), None)
+
+
+async def get_portal_access(
+    session: AsyncSession, tenant_id: UUID, employee_id: UUID
+) -> PortalAccessOut:
+    emp = await emp_repo.get_employee_by_id(session, tenant_id, employee_id)
+    if emp is None:
+        raise ProblemError(404, "Employee not found", "No employee with that id exists in this tenant.")
+    if emp.user_id is None:
+        return PortalAccessOut(employee_id=emp.id, has_login=False)
+
+    user = await iam_repo.get_user_by_id(session, emp.user_id)
+    if user is None or user.tenant_id != tenant_id:
+        return PortalAccessOut(employee_id=emp.id, has_login=False)
+    roles = await iam_repo.get_role_codes_for_user(session, tenant_id, user.id)
+    return PortalAccessOut(
+        employee_id=emp.id,
+        has_login=True,
+        user_id=user.id,
+        email=user.email,
+        is_active=user.is_active,
+        must_change_password=bool(user.must_change_password),
+        roles=roles,
+    )
+
+
+async def configure_portal_access(
+    session: AsyncSession,
+    tenant_id: UUID,
+    employee_id: UUID,
+    payload: PortalAccessIn,
+) -> PortalAccessOut:
+    emp = await emp_repo.get_employee_by_id(session, tenant_id, employee_id)
+    if emp is None:
+        raise ProblemError(404, "Employee not found", "No employee with that id exists in this tenant.")
+
+    if payload.action == "CREATE":
+        if not emp.is_active:
+            raise ProblemError(400, "Inactive employee", "Cannot create portal login for a deactivated employee.")
+        if emp.user_id is not None:
+            raise ProblemError(409, "Login already linked", "This employee already has a linked user account.")
+        if not payload.email or not payload.password:
+            raise ProblemError(422, "Email and password required", "Provide both email and initial password.")
+
+        now = datetime.now(UTC)
+        user = User(
+            id=uuid4(),
+            tenant_id=tenant_id,
+            email=payload.email.strip().lower(),
+            full_name=emp.full_name,
+            hashed_password=hash_password(payload.password),
+            is_active=True,
+            must_change_password=payload.must_change_password,
+            created_at=now,
+        )
+        session.add(user)
+        try:
+            await session.flush()
+        except IntegrityError as exc:
+            raise ProblemError(409, "Email already exists", "A user with this email address already exists.") from exc
+
+        emp_role = await _find_employee_role(session, tenant_id)
+        if emp_role is not None:
+            session.add(UserRole(id=uuid4(), tenant_id=tenant_id, user_id=user.id, role_id=emp_role.id))
+            await session.flush()
+
+        emp.user_id = user.id
+        emp.updated_at = now
+        await emp_repo.flush_employee(session)
+
+    elif payload.action == "LINK":
+        if payload.user_id is None:
+            raise ProblemError(422, "User ID required", "Select an existing user to link.")
+        await _require_user(session, tenant_id, payload.user_id)
+        existing_emp = await emp_repo.get_employee_by_user_id(session, tenant_id, payload.user_id)
+        if existing_emp is not None and existing_emp.id != emp.id:
+            raise ProblemError(
+                409,
+                "User already linked",
+                f"This user is already linked to employee {existing_emp.employee_code}.",
+            )
+        emp.user_id = payload.user_id
+        emp.updated_at = datetime.now(UTC)
+        await emp_repo.flush_employee(session)
+        roles = await iam_repo.get_role_codes_for_user(session, tenant_id, payload.user_id)
+        if not roles:
+            emp_role = await _find_employee_role(session, tenant_id)
+            if emp_role is not None:
+                session.add(
+                    UserRole(id=uuid4(), tenant_id=tenant_id, user_id=payload.user_id, role_id=emp_role.id)
+                )
+                await session.flush()
+
+    else:
+        if emp.user_id is None:
+            raise ProblemError(404, "No linked login", "This employee does not have a linked portal account.")
+        user = await iam_repo.get_user_by_id(session, emp.user_id)
+        if user is None or user.tenant_id != tenant_id:
+            raise ProblemError(404, "User not found", "Linked user account was not found in this tenant.")
+        if payload.action == "DISABLE":
+            user.is_active = False
+        elif payload.action == "ENABLE":
+            user.is_active = True
+        elif payload.action == "RESET_PASSWORD":
+            if not payload.password:
+                raise ProblemError(422, "Password required", "Provide a new temporary password.")
+            user.hashed_password = hash_password(payload.password)
+            user.must_change_password = payload.must_change_password
+        await session.flush()
+
+    return await get_portal_access(session, tenant_id, emp.id)

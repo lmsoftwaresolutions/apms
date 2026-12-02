@@ -3,9 +3,18 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from typing import Literal
+
 from app.schemas.common import DeletedOut
 
-__all__ = ["EmployeeCreate", "EmployeeUpdate", "EmployeeOut", "DeletedOut"]
+__all__ = [
+    "EmployeeCreate",
+    "EmployeeUpdate",
+    "EmployeeOut",
+    "PortalAccessIn",
+    "PortalAccessOut",
+    "DeletedOut",
+]
 
 PAN_PATTERN = r"^[A-Z]{5}[0-9]{4}[A-Z]$"
 AADHAAR_PATTERN = r"^[0-9]{12}$"
@@ -128,3 +137,21 @@ class EmployeeOut(BaseModel):
     biometric_consent_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+class PortalAccessIn(BaseModel):
+    action: Literal["CREATE", "LINK", "DISABLE", "ENABLE", "RESET_PASSWORD"]
+    email: str | None = Field(default=None, min_length=3, max_length=255)
+    password: str | None = Field(default=None, min_length=8, max_length=200)
+    user_id: UUID | None = None
+    must_change_password: bool = True
+
+
+class PortalAccessOut(BaseModel):
+    employee_id: UUID
+    has_login: bool
+    user_id: UUID | None = None
+    email: str | None = None
+    is_active: bool | None = None
+    must_change_password: bool | None = None
+    roles: list[str] = Field(default_factory=list)

@@ -41,6 +41,7 @@ class User(Base):
     full_name: Mapped[str]
     hashed_password: Mapped[str]
     is_active: Mapped[bool]
+    must_change_password: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[datetime]
 
 

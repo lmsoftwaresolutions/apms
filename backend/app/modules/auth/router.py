@@ -4,7 +4,15 @@ from fastapi import APIRouter, Depends
 
 from app.api.deps import CurrentUser, SessionDep, get_current_user, require_permission
 from app.modules.auth import service as auth_service
-from app.modules.auth.schemas import LoginIn, MeOut, TenantOut, TenantUpdate, TokenOut
+from app.modules.auth.schemas import (
+    ChangePasswordIn,
+    EmployeeLoginIn,
+    LoginIn,
+    MeOut,
+    TenantOut,
+    TenantUpdate,
+    TokenOut,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -12,6 +20,20 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 @router.post("/login", response_model=TokenOut, summary="Sign in with email and password")
 async def login(payload: LoginIn, session: SessionDep) -> TokenOut:
     return await auth_service.authenticate_user(session, payload)
+
+
+@router.post("/login/employee", response_model=TokenOut, summary="Sign in with company code and employee code")
+async def login_employee(payload: EmployeeLoginIn, session: SessionDep) -> TokenOut:
+    return await auth_service.authenticate_employee(session, payload)
+
+
+@router.post("/change-password", status_code=204, summary="Change current user password")
+async def change_password(
+    payload: ChangePasswordIn,
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(get_current_user)],
+) -> None:
+    await auth_service.change_password(session, current.tenant_id, current.user.id, payload)
 
 
 @router.get("/me", response_model=MeOut, summary="Current user, tenant, and permissions")

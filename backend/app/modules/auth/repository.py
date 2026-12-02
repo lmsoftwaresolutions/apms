@@ -37,3 +37,32 @@ async def lookup_login(session: AsyncSession, email: str) -> LoginLookup | None:
         hashed_password=row.hashed_password,
         is_active=row.is_active,
     )
+
+
+async def lookup_employee_login(
+    session: AsyncSession, subdomain: str, employee_code: str
+) -> LoginLookup | None:
+    """Find an employee login by tenant subdomain and employee code before tenant is set."""
+    result = await session.execute(
+        text(
+            """
+            SELECT id, tenant_id, hashed_password, is_active
+            FROM iam_lookup_employee_login(:subdomain, :employee_code)
+            """
+        ),
+        {"subdomain": subdomain.strip().lower(), "employee_code": employee_code.strip().upper()},
+    )
+    row = result.first()
+    if row is None or not row.is_active:
+        return None
+
+    await session.execute(
+        text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"),
+        {"tenant_id": str(row.tenant_id)},
+    )
+    return LoginLookup(
+        user_id=row.id,
+        tenant_id=row.tenant_id,
+        hashed_password=row.hashed_password,
+        is_active=row.is_active,
+    )
