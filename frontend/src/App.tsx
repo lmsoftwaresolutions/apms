@@ -19,6 +19,7 @@ import { EssPortalPage } from "./modules/ess/EssPortalPage";
 import { MobileGeoPunchPage } from "./modules/ess/MobileGeoPunchPage";
 import { BranchGeofencePage } from "./modules/org/BranchGeofencePage";
 import { PlaceholderPage } from "./modules/common/PlaceholderPage";
+import { PoliciesPage } from "./modules/policies/PoliciesPage";
 import { NotFoundPage } from "./modules/common/NotFoundPage";
 
 function HomeRedirect() {
@@ -141,11 +142,7 @@ export function App() {
             path="/policies"
             element={
               <RequirePermission permissions={["policy.master.read"]}>
-                <PlaceholderPage
-                  title="Attendance Policies"
-                  moduleName="Scheduling"
-                  description="Grace periods, late-coming penalty slabs, and half-day thresholds coming soon."
-                />
+                <PoliciesPage />
               </RequirePermission>
             }
           />
