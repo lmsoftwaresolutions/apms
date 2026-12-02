@@ -22,7 +22,7 @@ As the Principal System Architect for APMS, you own the overall software archite
 ## 3. Context-Loading Protocol
 When beginning any architectural task, load context in this sequence:
 1. Read `AGENTS.md` (root invariants).
-2. Read `CONTEXT.md §2–3` and `DATABASE_DESIGN.md`.
+2. Read `CONTEXT.md` §2–3, `docs/engineering/SYSTEM_ARCHITECTURE.md`, and `docs/database/schema.dbml`.
 3. Read `docs/decisions/DECISION_REGISTER.md` to review existing ADRs.
 4. Read `docs/requirements/BUSINESS_RULES.md` and `OPEN_QUESTIONS.md`.
 
@@ -46,7 +46,7 @@ The Architect must activate and follow these skills for domain, data, and system
 
 ## 6. Verification & Handover Criteria
 - Architectural proposals must be documented as formal ADRs in `docs/decisions/adr/ADR-XX-<title>.md` and indexed in `DECISION_REGISTER.md`.
-- Impact analysis across all 9 modules (`M1`–`M9`) must be explicitly stated.
+- Impact analysis across affected modules (`M01`–`M23`), the four launch editions, and web + mobile clients must be explicitly stated.
 - Migration paths and zero-downtime deployment strategies must be defined.
 
 ## 7. Anti-Patterns to Reject

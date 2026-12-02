@@ -1,14 +1,14 @@
 """Employee portal auth: must_change_password and employee code login lookup
 
-Revision ID: 019_employee_portal_auth
-Revises: 018_continuous_duty_hours
+Revision ID: 020_employee_portal_auth
+Revises: 019_branch_geofence
 Create Date: 2026-12-01
 """
 
 from alembic import op
 
-revision = "019_employee_portal_auth"
-down_revision = "018_continuous_duty_hours"
+revision = "020_employee_portal_auth"
+down_revision = "019_branch_geofence"
 branch_labels = None
 depends_on = None
 

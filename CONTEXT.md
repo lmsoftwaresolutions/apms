@@ -250,7 +250,8 @@ Detail + sources: `docs/market/MARKET_RESEARCH.md`.
 | CSV/XLSX import | `adapter.file_bulk` | P0 | Capture |
 | Matrix COSEC | `adapter.matrix_cosec` | P1 | Workforce |
 | Hikvision ISAPI | `adapter.hikvision_isapi` | P1 | Workforce |
-| Mobile geo + on-device face/finger attest | `adapter.mobile_geo` | P1 | Workforce |
+| Android face terminal + geo | `adapter.android_face_geo` | P0 | Capture |
+| Mobile geo self-punch | `adapter.mobile_geo` | P1 | Workforce |
 | Shared tablet kiosk | `adapter.kiosk` | P1 | Workforce |
 | RFID / card | `adapter.rfid` | P1 | Workforce |
 | Suprema BioStar 2 | `adapter.suprema_biostar` | P2 | Command |
@@ -312,6 +313,7 @@ Detail + sources: `docs/market/MARKET_RESEARCH.md`.
 | Q6 | WFH auto-approve within quota | CONFIRMED |
 | Q7 | 10-step pay wizard | CONFIRMED |
 | Q8 | Native protocols: ADMS, eTimeOffice, Edge, file (+ Matrix/Hik P1) | CONFIRMED |
+| Q28 | Android face terminal and source adapters are in MVP 1 | CONFIRMED |
 | Q9 | Double-entry leave | CONFIRMED |
 | N65 / N66a–d / N67 / N20 | Gap, rollup, leave map, cancel-paid, dual-path, OT gate | CONFIRMED |
 | N18 | Pay cut-off vs calendar | RECOMMENDED |
@@ -328,6 +330,8 @@ Formulas: `docs/requirements/BUSINESS_RULES.md`. ADR index: `docs/decisions/DECI
 
 ### In V1
 - eSSL, ZKTeco, and CSV, **plus** CCTV frame punches, face-on-phone, RFID, kiosk, and other device brands through the adapter SPI
+- An Android phone used as a face attendance terminal, with geo on the punch. The tenant can turn this source on or off. Enrollment is a photo chosen on that phone or a live capture on that phone. Recognition runs on that phone. The cloud receives the punch, not the face image or template
+- One ingest adapter per source. An Android face-and-geo punch and a vendor fingerprint, face, or geo terminal both become the same canonical punch before attendance runs
 - Geofence, live GPS, and field tracking
 - Dated shifts: fixed, overnight, split session (unpaid gap), and hospital 24/36-hour duties
 - Coaching timetables and student attendance

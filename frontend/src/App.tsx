@@ -16,6 +16,8 @@ import { PunchStreamPage } from "./modules/punches/PunchStreamPage";
 import { DailyAttendancePage } from "./modules/attendance/DailyAttendancePage";
 import { MusterRollPage } from "./modules/muster/MusterRollPage";
 import { EssPortalPage } from "./modules/ess/EssPortalPage";
+import { MobileGeoPunchPage } from "./modules/ess/MobileGeoPunchPage";
+import { BranchGeofencePage } from "./modules/org/BranchGeofencePage";
 import { PlaceholderPage } from "./modules/common/PlaceholderPage";
 import { NotFoundPage } from "./modules/common/NotFoundPage";
 
@@ -63,6 +65,7 @@ export function App() {
 
           {/* Operations */}
           <Route path="/ess" element={<EssPortalPage />} />
+          <Route path="/ess/mobile-punch" element={<MobileGeoPunchPage />} />
           <Route
             path="/attendance"
             element={
@@ -215,6 +218,14 @@ export function App() {
             element={
               <RequirePermission permissions={["org.branch.update", "org.branch.create", "iam.role.read"]}>
                 <BranchesPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/admin/branches/geofence"
+            element={
+              <RequirePermission permissions={["org.branch.update", "org.branch.create", "iam.role.read"]}>
+                <BranchGeofencePage />
               </RequirePermission>
             }
           />

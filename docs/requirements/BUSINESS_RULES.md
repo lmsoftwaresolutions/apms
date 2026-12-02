@@ -248,6 +248,12 @@ Tenant policy bands map ratio $R$ to daily attendance status:
 - Facial recognition matching runs on the client device or local edge kiosk. Third-party cloud vision per-punch APIs are prohibited.
 - Raw biometric templates must remain on edge hardware; never uploaded in plain-text to cloud databases.
 
+### BR-BIO-02: Android face terminal
+- The Android face terminal is a tenant capture source. When it is disabled, that source writes no punch.
+- Enrollment uses either a photo selected on the same phone or a live capture on that phone. The template stays on the phone.
+- A recognized face produces one canonical punch with the phone’s geo coordinates. The punch carries the match outcome. It does not carry the face image or the template.
+- Vendor fingerprint, face, and geo terminals use their own adapters and emit that same punch shape. Attendance does not branch on the source payload.
+
 ### BR-DEV-01: Device Heartbeat & Clock Drift Enforcement
 - Devices must send a heartbeat every 60 seconds.
 - If hardware clock drifts $> 5\text{ minutes}$ from NTP, new punches are tagged `CLOCK_DRIFT_WARNING` and an alert is issued to the system administrator.

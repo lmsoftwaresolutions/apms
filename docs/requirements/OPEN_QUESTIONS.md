@@ -38,6 +38,7 @@ This document registers all product questions, architectural decisions, and doma
 | `Q21` | OSH Code OT default | Post 21-Nov-2025 Labour Codes: default OT multiplier and state caps? | Default **2.0×** ordinary wage (OSH Code s.27); state caps in versioned tables; counsel to confirm state rules. | RECOMMENDED |
 | `Q22` | DPDP biometric basis | Consent ledger vs s.7(i) employment legitimate use for workplace biometrics? | Keep explicit consent ledger through SPDI→DPDP transition; notice always; counsel memo before GA privacy copy. | OPEN |
 | `Q23` | Vertical WTP validation | Confirm Capture ₹39 / Workforce ₹69 / Command ₹109 vs MSME floors ₹15–45? | Run 10 payroll-admin interviews (factory + hospital); adjust packs only after data. | OPEN |
+| `Q28` | Android face terminal in MVP 1 | Is an Android phone, used as a face attendance machine with geo, in MVP 1, and do all sources share one adapter boundary? | Yes. The phone enrolls and matches on-device. The tenant can disable the source. Each source adapter, including vendor biometric devices, emits the canonical punch. Cloud storage keeps the punch, not the face template. | CONFIRMED |
 
 ---
 

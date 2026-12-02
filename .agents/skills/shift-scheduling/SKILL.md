@@ -33,7 +33,7 @@ Guides agents in building and maintaining the shift scheduling engine (`M3`), co
 3. **Implement Overnight Logic (`SHF-02`)**: If $T_{end} < T_{start}$, set `is_overnight = true` and ensure all punches up to $T_{end} + W_{post}$ attribute to the start date.
 4. **Implement N67 Dual-Path Modification**:
    - Path 1: Direct supervisor override endpoint updating `dated_shift_instance` with `is_adhoc_modified = true`.
-   - Path 2: Employee request routing through workflow engine (`M9`).
+   - Path 2: Employee request routing through workflow engine (`M18`).
 5. **Publish Event**: Emit `shift.modified` event on Redis to trigger attendance re-pairing.
 
 ## 7. Validation Checklist

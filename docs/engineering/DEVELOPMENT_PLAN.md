@@ -60,6 +60,7 @@ Each phase: confirm the spec links, implement, wire permission keys, test, then 
 
 ## Links
 
+- Remaining MVP 1 work: [`MVP1_COMPLETION_PLAN.md`](MVP1_COMPLETION_PLAN.md)
 - Issue sequence: [`ATTENDANCE_MVP_IMPLEMENTATION_PLAN.md`](ATTENDANCE_MVP_IMPLEMENTATION_PLAN.md)
 - Architecture: [`SYSTEM_ARCHITECTURE.md`](SYSTEM_ARCHITECTURE.md)
 - Access control: [`IAM_RBAC.md`](IAM_RBAC.md)

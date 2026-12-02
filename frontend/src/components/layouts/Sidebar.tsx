@@ -27,6 +27,7 @@ import {
   Calendar,
   ClipboardCheck,
   Settings,
+  MapPin,
   LucideIcon,
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
@@ -52,6 +53,7 @@ const NAV_GROUPS: NavGroup[] = [
     icon: UserIcon,
     items: [
       { label: "My Dashboard", to: "/ess", icon: UserCheck, permission: "ess.calendar.read" },
+      { label: "Mobile Punch", to: "/ess/mobile-punch", icon: MapPin, permission: "ess.calendar.read" },
     ],
   },
   {
@@ -97,6 +99,7 @@ const NAV_GROUPS: NavGroup[] = [
     icon: Settings,
     items: [
       { label: "Locations", to: "/admin/branches", icon: Building2, permission: ["org.branch.update", "org.branch.create", "iam.role.read"] },
+      { label: "Branch Geofence", to: "/admin/branches/geofence", icon: MapPin, permission: ["org.branch.update", "org.branch.create", "iam.role.read"] },
       { label: "Roles", to: "/admin/roles", icon: Shield, permission: "iam.role.read" },
       { label: "Users", to: "/admin/users", icon: UserCheck, permission: ["iam.assignment.read", "iam.role.read"] },
     ],
