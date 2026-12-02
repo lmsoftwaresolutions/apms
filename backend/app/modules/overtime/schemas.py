@@ -40,3 +40,8 @@ class OvertimeRecordOut(BaseModel):
     updated_at: datetime
     quarterly_ot_minutes_used: int | None = None
     quarterly_ot_cap_minutes: int | None = None
+    employee_code: str = ""
+    employee_name: str = ""
+    worked_minutes: int | None = None
+    scheduled_minutes: int | None = None
+    comp_off_minutes_per_day: int | None = None

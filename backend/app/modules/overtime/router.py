@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, Query, status
 
 from app.api.deps import CurrentUser, SessionDep, require_permission
 from app.core.errors import ProblemError
-from app.modules.employees.repository import get_employee_by_user_id
+from app.modules.attendance.repository import list_attendance_durations
+from app.modules.employees.repository import get_employee_by_user_id, list_employee_labels
 from app.modules.overtime.repository import (
     get_overtime_record,
     get_quarterly_approved_ot_minutes,
@@ -27,6 +28,28 @@ from app.modules.overtime.service import (
 router = APIRouter(prefix="/attendance/overtime", tags=["overtime"])
 
 _REVIEW_CODES = ("overtime_record:update", "overtime.record.update")
+
+
+async def _with_context(
+    session: SessionDep,
+    tenant_id: UUID,
+    rows: list,
+) -> list[OvertimeRecordOut]:
+    labels = await list_employee_labels(session, tenant_id, [row.employee_id for row in rows])
+    durations = await list_attendance_durations(
+        session, tenant_id, [row.attendance_record_id for row in rows]
+    )
+    outs: list[OvertimeRecordOut] = []
+    for row in rows:
+        out = OvertimeRecordOut.model_validate(row)
+        code, name = labels.get(row.employee_id, ("", ""))
+        out.employee_code = code
+        out.employee_name = name
+        duration = durations.get(row.attendance_record_id)
+        if duration is not None:
+            out.worked_minutes, out.scheduled_minutes = duration
+        outs.append(out)
+    return outs
 
 
 async def _readable_employee_id(
@@ -64,7 +87,7 @@ async def list_pending_overtime(
         start_date=start_date,
         end_date=end_date,
     )
-    return [OvertimeRecordOut.model_validate(r) for r in rows]
+    return await _with_context(session, current.tenant_id, rows)
 
 
 @router.get("", response_model=list[OvertimeRecordOut])
@@ -89,7 +112,7 @@ async def list_all_overtime(
         start_date=start_date,
         end_date=end_date,
     )
-    return [OvertimeRecordOut.model_validate(r) for r in rows]
+    return await _with_context(session, current.tenant_id, rows)
 
 
 @router.get("/{overtime_id}", response_model=OvertimeRecordOut)
@@ -118,9 +141,12 @@ async def get_overtime_detail(
     policy = await _policy_for_day(session, current.tenant_id, rec.employee_id, rec.overtime_date)
     cap_mins = getattr(policy, "quarterly_ot_cap_minutes", None) if policy is not None else None
 
-    out = OvertimeRecordOut.model_validate(rec)
+    out = (await _with_context(session, current.tenant_id, [rec]))[0]
     out.quarterly_ot_minutes_used = used_mins
     out.quarterly_ot_cap_minutes = cap_mins
+    out.comp_off_minutes_per_day = (
+        getattr(policy, "comp_off_minutes_per_day", None) if policy is not None else None
+    )
     return out
 
 
@@ -142,7 +168,7 @@ async def approve_overtime_endpoint(
         supervisor_id=current.user.id,
         decision_reason=payload.decision_reason,
     )
-    return OvertimeRecordOut.model_validate(rec)
+    return (await _with_context(session, current.tenant_id, [rec]))[0]
 
 
 @router.post("/{overtime_id}/convert-compoff", response_model=OvertimeRecordOut)
@@ -162,7 +188,7 @@ async def convert_compoff_endpoint(
         supervisor_id=current.user.id,
         decision_reason=payload.decision_reason,
     )
-    return OvertimeRecordOut.model_validate(rec)
+    return (await _with_context(session, current.tenant_id, [rec]))[0]
 
 
 @router.post("/{overtime_id}/reject", response_model=OvertimeRecordOut)
@@ -182,4 +208,4 @@ async def reject_overtime_endpoint(
         supervisor_id=current.user.id,
         decision_reason=payload.decision_reason,
     )
-    return OvertimeRecordOut.model_validate(rec)
+    return (await _with_context(session, current.tenant_id, [rec]))[0]

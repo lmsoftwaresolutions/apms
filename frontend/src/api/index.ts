@@ -574,6 +574,26 @@ export type RegularizationItem = {
   employee_name?: string;
 };
 
+export type OvertimeRecord = {
+  id: string;
+  employee_id: string;
+  employee_code: string;
+  employee_name: string;
+  overtime_date: string;
+  raw_overtime_minutes: number;
+  approved_overtime_minutes: number;
+  rate_multiplier: string | number | null;
+  extra_hours_amount: string | number | null;
+  extra_hours_amount_unit: string | null;
+  status: string;
+  decision_reason: string | null;
+  worked_minutes: number | null;
+  scheduled_minutes: number | null;
+  quarterly_ot_minutes_used: number | null;
+  quarterly_ot_cap_minutes: number | null;
+  comp_off_minutes_per_day: number | null;
+};
+
 export type Department = {
   id: string;
   branch_id: string;
@@ -1181,6 +1201,30 @@ export const api = {
     request<{ id: string; status: string; days: string }>("/api/v1/leave/requests", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+  overtimeRecords: (params?: { status?: string; start_date?: string; end_date?: string }) => {
+    const query = new URLSearchParams();
+    if (params?.status) query.set("status", params.status);
+    if (params?.start_date) query.set("start_date", params.start_date);
+    if (params?.end_date) query.set("end_date", params.end_date);
+    const qs = query.toString();
+    return request<OvertimeRecord[]>(`/api/v1/attendance/overtime${qs ? `?${qs}` : ""}`);
+  },
+  overtimeRecord: (id: string) => request<OvertimeRecord>(`/api/v1/attendance/overtime/${id}`),
+  approveOvertime: (id: string, approved_minutes: number, decision_reason?: string) =>
+    request<OvertimeRecord>(`/api/v1/attendance/overtime/${id}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ approved_minutes, decision_reason: decision_reason ?? null }),
+    }),
+  convertOvertimeCompOff: (id: string, decision_reason?: string) =>
+    request<OvertimeRecord>(`/api/v1/attendance/overtime/${id}/convert-compoff`, {
+      method: "POST",
+      body: JSON.stringify({ decision_reason: decision_reason ?? null }),
+    }),
+  rejectOvertime: (id: string, decision_reason: string) =>
+    request<OvertimeRecord>(`/api/v1/attendance/overtime/${id}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ decision_reason }),
     }),
   regularizations: () => request<RegularizationItem[]>("/api/v1/attendance/regularizations"),
   reviewRegularization: (id: string, approve: boolean, comment?: string) =>
