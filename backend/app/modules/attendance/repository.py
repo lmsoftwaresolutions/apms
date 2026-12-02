@@ -37,6 +37,25 @@ async def get_attendance_record_by_id(
     return result.scalar_one_or_none()
 
 
+async def list_attendance_durations(
+    session: AsyncSession,
+    tenant_id: UUID,
+    record_ids: Sequence[UUID],
+) -> dict[UUID, tuple[int, int]]:
+    if not record_ids:
+        return {}
+    stmt = select(
+        AttendanceDailyRecord.id,
+        AttendanceDailyRecord.worked_duration_minutes,
+        AttendanceDailyRecord.scheduled_duration_minutes,
+    ).where(
+        AttendanceDailyRecord.tenant_id == tenant_id,
+        AttendanceDailyRecord.id.in_(list(record_ids)),
+    )
+    rows = (await session.execute(stmt)).all()
+    return {row.id: (row.worked_duration_minutes, row.scheduled_duration_minutes) for row in rows}
+
+
 async def get_trace_by_record_id(
     session: AsyncSession,
     tenant_id: UUID,

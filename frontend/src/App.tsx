@@ -21,6 +21,7 @@ import { BranchGeofencePage } from "./modules/org/BranchGeofencePage";
 import { PlaceholderPage } from "./modules/common/PlaceholderPage";
 import { PoliciesPage } from "./modules/policies/PoliciesPage";
 import { RequestsPage } from "./modules/requests/RequestsPage";
+import { OvertimePage } from "./modules/overtime/OvertimePage";
 import { NotFoundPage } from "./modules/common/NotFoundPage";
 
 function HomeRedirect() {
@@ -153,11 +154,7 @@ export function App() {
             path="/overtime"
             element={
               <RequirePermission permissions={["overtime.record.update", "overtime_record:update"]}>
-                <PlaceholderPage
-                  title="Overtime Requests"
-                  moduleName="Approvals"
-                  description="Pre-shift & post-shift overtime approval workflows and compensatory off banking coming soon."
-                />
+                <OvertimePage />
               </RequirePermission>
             }
           />
