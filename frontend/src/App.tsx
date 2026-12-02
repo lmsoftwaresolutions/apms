@@ -20,8 +20,10 @@ import { PlaceholderPage } from "./modules/common/PlaceholderPage";
 import { NotFoundPage } from "./modules/common/NotFoundPage";
 
 function HomeRedirect() {
-  const { canAny } = useAuth();
+  const { me, canAny } = useAuth();
+  if (!me) return null;
   const isOpsOrAdmin = canAny(
+    "attendance.daily.read",
     "attendance.rollup.read",
     "org.department.update",
     "employee.employee.read",
@@ -40,7 +42,8 @@ function RequirePermission({
   permissions: string[];
   children: ReactNode;
 }) {
-  const { canAny } = useAuth();
+  const { me, canAny } = useAuth();
+  if (!me) return null;
   if (!canAny(...permissions)) {
     return <Navigate to="/ess" replace />;
   }
@@ -63,7 +66,7 @@ export function App() {
           <Route
             path="/attendance"
             element={
-              <RequirePermission permissions={["attendance.rollup.read", "attendance.day.read"]}>
+              <RequirePermission permissions={["attendance.daily.read", "attendance.rollup.read"]}>
                 <DailyAttendancePage />
               </RequirePermission>
             }
@@ -90,7 +93,7 @@ export function App() {
           <Route
             path="/anomalies"
             element={
-              <RequirePermission permissions={["attendance.rollup.read", "attendance.exception.update"]}>
+              <RequirePermission permissions={["attendance.daily.read", "attendance.rollup.read"]}>
                 <PlaceholderPage
                   title="Punch Anomalies & Continuous Absentees"
                   moduleName="Operations"
@@ -116,7 +119,7 @@ export function App() {
           <Route
             path="/shifts"
             element={
-              <RequirePermission permissions={["shift.template.read", "shift.pattern.read", "roster.assignment.read"]}>
+              <RequirePermission permissions={["shift.template.read", "roster.instance.read"]}>
                 <ShiftTemplatesPage />
               </RequirePermission>
             }
@@ -125,7 +128,7 @@ export function App() {
           <Route
             path="/roster"
             element={
-              <RequirePermission permissions={["roster.assignment.read", "attendance.rollup.read"]}>
+              <RequirePermission permissions={["roster.instance.read", "roster.pattern.read", "attendance.rollup.read"]}>
                 <RosterMatrixPage />
               </RequirePermission>
             }
@@ -148,7 +151,7 @@ export function App() {
           <Route
             path="/overtime"
             element={
-              <RequirePermission permissions={["overtime.record.update", "overtime_record:update", "overtime.record.approve"]}>
+              <RequirePermission permissions={["overtime.record.update", "overtime_record:update"]}>
                 <PlaceholderPage
                   title="Overtime Requests"
                   moduleName="Approvals"
@@ -174,7 +177,7 @@ export function App() {
           <Route
             path="/admin/pending-actions"
             element={
-              <RequirePermission permissions={["pending_action:read", "pending_action.read"]}>
+              <RequirePermission permissions={["pending_action:read", "pending.action.read"]}>
                 <PendingActionsPage />
               </RequirePermission>
             }

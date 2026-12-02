@@ -145,4 +145,3 @@ async def test_employee_portal_provisioning_dual_login_and_ess_scoping() -> None
             json={"subdomain": "northmill", "employee_code": emp_code, "password": new_password},
         )
         assert disabled_login.status_code == 401
-

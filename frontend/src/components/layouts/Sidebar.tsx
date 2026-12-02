@@ -58,10 +58,10 @@ const NAV_GROUPS: NavGroup[] = [
     group: "Operations",
     icon: Activity,
     items: [
-      { label: "Attendance", to: "/attendance", icon: CalendarCheck, permission: ["attendance.rollup.read", "attendance.day.read"] },
+      { label: "Attendance", to: "/attendance", icon: CalendarCheck, permission: ["attendance.daily.read", "attendance.rollup.read"] },
       { label: "Live Punches", to: "/punches", icon: Zap, badge: "Live", badgeType: "live", permission: ["capture.punch.read", "attendance.rollup.read"] },
       { label: "Muster Roll", to: "/muster", icon: FileSpreadsheet, permission: "muster.export.read" },
-      { label: "Anomalies", to: "/anomalies", icon: AlertTriangle, permission: ["attendance.rollup.read", "attendance.exception.update"] },
+      { label: "Anomalies", to: "/anomalies", icon: AlertTriangle, permission: ["attendance.daily.read", "attendance.rollup.read"] },
       { label: "Devices", to: "/devices", icon: Cpu, permission: ["capture.device.read", "iam.role.read"] },
     ],
   },
@@ -69,8 +69,8 @@ const NAV_GROUPS: NavGroup[] = [
     group: "Scheduling",
     icon: Calendar,
     items: [
-      { label: "Shifts", to: "/shifts", icon: CalendarRange, permission: ["shift.template.read", "shift.pattern.read", "roster.assignment.read"] },
-      { label: "Roster Matrix", to: "/roster", icon: CalendarDays, permission: ["roster.assignment.read", "attendance.rollup.read"] },
+      { label: "Shifts", to: "/shifts", icon: CalendarRange, permission: ["shift.template.read", "roster.instance.read"] },
+      { label: "Roster Matrix", to: "/roster", icon: CalendarDays, permission: ["roster.instance.read", "roster.pattern.read", "attendance.rollup.read"] },
       { label: "Policies", to: "/policies", icon: Sliders, permission: "policy.master.read" },
     ],
   },
@@ -78,7 +78,7 @@ const NAV_GROUPS: NavGroup[] = [
     group: "Approvals",
     icon: ClipboardCheck,
     items: [
-      { label: "Overtime", to: "/overtime", icon: Timer, permission: ["overtime.record.update", "overtime_record:update", "overtime.record.approve"] },
+      { label: "Overtime", to: "/overtime", icon: Timer, permission: ["overtime.record.update", "overtime_record:update"] },
       { label: "Leaves & Regularization", to: "/requests", icon: FileCheck, permission: ["leave.request.review", "attendance.regularization.review"] },
     ],
   },
@@ -86,7 +86,7 @@ const NAV_GROUPS: NavGroup[] = [
     group: "People",
     icon: Users,
     items: [
-      { label: "Action Center", to: "/admin/pending-actions", icon: AlertTriangle, permission: ["pending_action:read", "pending_action.read"] },
+      { label: "Action Center", to: "/admin/pending-actions", icon: AlertTriangle, permission: ["pending_action:read", "pending.action.read"] },
       { label: "Employees", to: "/employees", icon: Users, permission: "employee.employee.read" },
       { label: "Departments", to: "/org/departments", icon: Network, permission: ["org.department.update", "org.department.create", "iam.role.read"] },
       { label: "Designations", to: "/org/designations", icon: Briefcase, permission: ["org.designation.update", "org.designation.create", "iam.role.read"] },
@@ -118,7 +118,7 @@ export function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile
   const [pendingCount, setPendingCount] = useState<number>(0);
 
   useEffect(() => {
-    if (!canAny("pending_action:read", "pending_action.read")) {
+    if (!canAny("pending_action:read", "pending.action.read")) {
       setPendingCount(0);
       return;
     }

@@ -40,4 +40,3 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute("DROP FUNCTION IF EXISTS iam_lookup_employee_login(text, text)")
     op.execute("ALTER TABLE users DROP COLUMN IF EXISTS must_change_password")
-
