@@ -76,7 +76,29 @@ def evaluate_daily_rollup(
         )
 
     # 3. Single-Punch Anomaly (Q4 / BR-ATT-04 / BR-ATT-16)
-    if pairing.total_punches_matched == 1 or pairing.has_single_punch or (len(pairing.sessions) == 1 and pairing.sessions[0].is_single_punch):
+    # A full-day leave has already credited the scheduled day, so one stray punch does not wipe it.
+    # A half-day leave keeps the waived session's minutes and leaves the other session in review.
+    lone_punch = pairing.total_punches_matched == 1 or pairing.has_single_punch or (
+        len(pairing.sessions) == 1 and pairing.sessions[0].is_single_punch
+    )
+    if lone_punch and session_target in {"FIRST_HALF", "SECOND_HALF"} and pairing.total_worked_minutes > 0:
+        scheduled = max(1, pairing.total_scheduled_minutes)
+        return DailyRollupDecision(
+            status="NEEDS_REVIEW",
+            worked_ratio=round(pairing.total_worked_minutes / scheduled, 4),
+            worked_minutes=pairing.total_worked_minutes,
+            scheduled_minutes=pairing.total_scheduled_minutes,
+            late_minutes=pairing.total_late_minutes,
+            early_exit_minutes=pairing.total_early_exit_minutes,
+            overtime_minutes=0,
+            is_single_punch=True,
+            anomaly_code="LONE_PUNCH_ANOMALY",
+            explanation=(
+                "Approved leave credits the waived session. "
+                "The other session has an unpaired punch and stays in review (N66c, Q4)."
+            ),
+        )
+    if lone_punch and session_target != "BOTH":
         return DailyRollupDecision(
             status="NEEDS_REVIEW",
             worked_ratio=0.0,
@@ -169,6 +191,9 @@ def evaluate_daily_rollup(
 
     if status_cap_applied:
         explanation += " Capped at HALF_DAY because one or more split sessions were BELOW_MIN per N66b."
+
+    if session_target == "BOTH" and lone_punch:
+        explanation += " A stray punch is on this day. The approved leave still credits the scheduled day (N66c)."
 
     # 9. Overtime calculation with policy minimum qualifier & daily cap
     extra_minutes = max(0, pairing.total_worked_minutes - pairing.total_scheduled_minutes)

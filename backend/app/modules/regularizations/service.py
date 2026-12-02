@@ -100,6 +100,19 @@ async def review_request(
         raise ProblemError(404, "Request not found", "No regularization with that id exists in this tenant.")
     if row.status != "PENDING":
         raise ProblemError(409, "Request already reviewed", "Only a pending request can be reviewed.")
+    if approve:
+        from app.modules.roster.repository import get_dated_shift_instance_by_employee_and_date
+
+        instance = await get_dated_shift_instance_by_employee_and_date(
+            session, tenant_id, row.employee_id, row.calendar_date
+        )
+        if instance is None:
+            raise ProblemError(
+                422,
+                "No roster shift",
+                "This day has no roster shift, so attendance cannot be recalculated. "
+                "The request is still pending and no punch was added.",
+            )
     now = datetime.now(UTC)
     row.approver_user_id = approver_user_id
     row.approver_comment = comment

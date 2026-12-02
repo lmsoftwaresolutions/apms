@@ -139,6 +139,31 @@ async def fetch_muster(
         ):
             leave_by_emp_date[(request.employee_id, day)] = (leave_type.code, days, portion)
 
+    from app.models.leave import LeaveTransaction, LeaveType
+
+    sandwich_rows = (
+        await session.execute(
+            select(LeaveTransaction, LeaveType)
+            .join(
+                LeaveType,
+                (LeaveType.tenant_id == LeaveTransaction.tenant_id)
+                & (LeaveType.id == LeaveTransaction.leave_type_id),
+            )
+            .where(
+                LeaveTransaction.tenant_id == tenant_id,
+                LeaveTransaction.source == "SANDWICH",
+                LeaveTransaction.calendar_date >= start_date,
+                LeaveTransaction.calendar_date <= end_date,
+            )
+        )
+    ).all()
+    for transaction, leave_type in sandwich_rows:
+        if transaction.employee_id not in employee_ids or transaction.calendar_date is None:
+            continue
+        key = (transaction.employee_id, transaction.calendar_date)
+        if key not in leave_by_emp_date:
+            leave_by_emp_date[key] = (leave_type.code, Decimal(transaction.days), "FULL")
+
     # 5. Branch holidays
     h_stmt = select(Holiday).where(
         Holiday.tenant_id == tenant_id,

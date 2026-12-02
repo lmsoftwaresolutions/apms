@@ -72,6 +72,7 @@ class LeaveRequest(Base):
     reason: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), default="PENDING")
     approver_user_id: Mapped[UUID | None] = mapped_column(default=None)
+    approver_comment: Mapped[str | None] = mapped_column(Text, default=None)
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
 

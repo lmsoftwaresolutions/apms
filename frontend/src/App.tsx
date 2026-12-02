@@ -20,6 +20,7 @@ import { MobileGeoPunchPage } from "./modules/ess/MobileGeoPunchPage";
 import { BranchGeofencePage } from "./modules/org/BranchGeofencePage";
 import { PlaceholderPage } from "./modules/common/PlaceholderPage";
 import { PoliciesPage } from "./modules/policies/PoliciesPage";
+import { RequestsPage } from "./modules/requests/RequestsPage";
 import { NotFoundPage } from "./modules/common/NotFoundPage";
 
 function HomeRedirect() {
@@ -164,11 +165,7 @@ export function App() {
             path="/requests"
             element={
               <RequirePermission permissions={["leave.request.review", "attendance.regularization.review"]}>
-                <PlaceholderPage
-                  title="Leaves & Regularization"
-                  moduleName="Approvals"
-                  description="Double-entry leave ledger, sandwich rule validation, and punch regularization requests coming soon."
-                />
+                <RequestsPage />
               </RequirePermission>
             }
           />

@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -8,7 +8,13 @@ from app.core.errors import ProblemError
 from app.models.leave import Holiday, LeaveRequest, LeaveTransaction, LeaveType
 from app.modules.branches import repository as branch_repo
 from app.modules.employees.repository import get_employee_by_id
-from app.modules.leave.ledger import balance, request_span, split_shortfall
+from app.modules.leave.ledger import (
+    balance,
+    choose_sandwich_leave_type,
+    request_span,
+    sandwiched_dates,
+    split_shortfall,
+)
 from app.modules.leave.repository import (
     get_leave_type,
     get_request,
@@ -16,6 +22,8 @@ from app.modules.leave.repository import (
     insert_leave_type,
     insert_request,
     insert_transaction,
+    list_holidays,
+    list_leave_types,
     list_transactions,
 )
 
@@ -238,6 +246,7 @@ async def review_leave_request(
     request_id: UUID,
     approver_user_id: UUID,
     approve: bool,
+    comment: str | None = None,
 ) -> LeaveRequest:
     row = await get_request(session, tenant_id, request_id)
     if row is None:
@@ -246,6 +255,7 @@ async def review_leave_request(
         raise ProblemError(409, "Leave request is closed", "Only a pending request can be reviewed.")
     now = datetime.now(UTC)
     row.approver_user_id = approver_user_id
+    row.approver_comment = comment.strip() if comment and comment.strip() else None
     row.updated_at = now
     if not approve:
         row.status = "REJECTED"
@@ -298,3 +308,134 @@ async def review_leave_request(
     row.status = "APPROVED"
     await session.flush()
     return row
+
+
+SANDWICH_SOURCE = "SANDWICH"
+SANDWICH_LOOKAROUND_DAYS = 45
+
+
+async def post_sandwich_gap(
+    session: AsyncSession,
+    tenant_id: UUID,
+    employee_id: UUID,
+    calendar_date: date,
+) -> list[date]:
+    """Debit leave for weekly offs and holidays between two stored absences.
+
+    A day with no attendance record is not treated as absent. An approved leave
+    on either side does not sandwich the gap.
+    """
+    types = [row for row in await list_leave_types(session, tenant_id) if row.sandwich_enabled]
+    if not types:
+        return []
+    employee = await get_employee_by_id(session, tenant_id, employee_id)
+    if employee is None:
+        return []
+
+    transactions = await list_transactions(session, tenant_id, employee_id)
+    balances = {
+        leave_type.id: balance(
+            [
+                (item.entry_type, Decimal(item.days))
+                for item in transactions
+                if item.leave_type_id == leave_type.id
+            ]
+        )
+        for leave_type in types
+    }
+    chosen_id = choose_sandwich_leave_type(
+        [(str(leave_type.id), balances[leave_type.id], leave_type.allow_negative_balance) for leave_type in types]
+    )
+    leave_type = next(row for row in types if str(row.id) == chosen_id)
+
+    start = calendar_date - timedelta(days=SANDWICH_LOOKAROUND_DAYS)
+    end = calendar_date + timedelta(days=SANDWICH_LOOKAROUND_DAYS)
+    from app.modules.attendance.repository import list_attendance_records
+    from app.modules.roster.repository import list_dated_shift_instances
+
+    shifts = await list_dated_shift_instances(
+        session, tenant_id, employee_id=employee_id, start_date=start, end_date=end
+    )
+    rest_dates = {row.calendar_date for row in shifts if row.is_rest_day or row.status == "REST_DAY"}
+    holidays = await list_holidays(session, tenant_id, employee.branch_id, start, end)
+    holiday_dates = {row.calendar_date for row in holidays}
+    records = await list_attendance_records(
+        session, tenant_id, employee_id=employee_id, start_date=start, end_date=end
+    )
+    status_by_date = {row.calendar_date: row.status for row in records}
+    from app.modules.leave.repository import approved_leave_marks
+
+    marks = await approved_leave_marks(session, tenant_id, start, end)
+    leave_dates: set[date] = set()
+    for request, _leave_type in marks:
+        if request.employee_id != employee_id:
+            continue
+        cursor = max(request.start_date, start)
+        last = min(request.end_date, end)
+        while cursor <= last:
+            leave_dates.add(cursor)
+            cursor += timedelta(days=1)
+
+    days: list[tuple[date, str, str]] = []
+    cursor = start
+    while cursor <= end:
+        if cursor in holiday_dates:
+            kind = "HOLIDAY"
+        elif cursor in rest_dates:
+            kind = "WEEKLY_OFF"
+        else:
+            kind = "WORK"
+        if cursor in leave_dates:
+            status = "LEAVE"
+        elif kind == "WORK":
+            status = status_by_date.get(cursor, "UNKNOWN")
+        else:
+            status = ""
+        days.append((cursor, kind, status))
+        cursor += timedelta(days=1)
+
+    existing = {
+        row.calendar_date
+        for row in transactions
+        if row.source == SANDWICH_SOURCE and row.calendar_date is not None
+    }
+    posted: list[date] = []
+    now = datetime.now(UTC)
+    current = balances[leave_type.id]
+    for gap_date in sandwiched_dates(days):
+        if gap_date in existing:
+            continue
+        debit_days, lop_days = split_shortfall(current, Decimal("1"), leave_type.allow_negative_balance)
+        if debit_days > 0:
+            await insert_transaction(
+                session,
+                LeaveTransaction(
+                    id=uuid4(),
+                    tenant_id=tenant_id,
+                    employee_id=employee_id,
+                    leave_type_id=leave_type.id,
+                    calendar_date=gap_date,
+                    entry_type="DEBIT",
+                    days=debit_days,
+                    source=SANDWICH_SOURCE,
+                    created_at=now,
+                ),
+            )
+            current -= debit_days
+        if lop_days > 0:
+            await insert_transaction(
+                session,
+                LeaveTransaction(
+                    id=uuid4(),
+                    tenant_id=tenant_id,
+                    employee_id=employee_id,
+                    leave_type_id=leave_type.id,
+                    calendar_date=gap_date,
+                    entry_type="LOP",
+                    days=lop_days,
+                    source=SANDWICH_SOURCE,
+                    created_at=now,
+                ),
+            )
+        posted.append(gap_date)
+    return posted
