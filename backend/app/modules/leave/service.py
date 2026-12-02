@@ -8,7 +8,13 @@ from app.core.errors import ProblemError
 from app.models.leave import Holiday, LeaveRequest, LeaveTransaction, LeaveType
 from app.modules.branches import repository as branch_repo
 from app.modules.employees.repository import get_employee_by_id
-from app.modules.leave.ledger import balance, request_span, sandwiched_dates, split_shortfall
+from app.modules.leave.ledger import (
+    balance,
+    choose_sandwich_leave_type,
+    request_span,
+    sandwiched_dates,
+    split_shortfall,
+)
 from app.modules.leave.repository import (
     get_leave_type,
     get_request,
@@ -240,6 +246,7 @@ async def review_leave_request(
     request_id: UUID,
     approver_user_id: UUID,
     approve: bool,
+    comment: str | None = None,
 ) -> LeaveRequest:
     row = await get_request(session, tenant_id, request_id)
     if row is None:
@@ -248,6 +255,7 @@ async def review_leave_request(
         raise ProblemError(409, "Leave request is closed", "Only a pending request can be reviewed.")
     now = datetime.now(UTC)
     row.approver_user_id = approver_user_id
+    row.approver_comment = comment.strip() if comment and comment.strip() else None
     row.updated_at = now
     if not approve:
         row.status = "REJECTED"
@@ -303,6 +311,7 @@ async def review_leave_request(
 
 
 SANDWICH_SOURCE = "SANDWICH"
+SANDWICH_LOOKAROUND_DAYS = 45
 
 
 async def post_sandwich_gap(
@@ -319,13 +328,28 @@ async def post_sandwich_gap(
     types = [row for row in await list_leave_types(session, tenant_id) if row.sandwich_enabled]
     if not types:
         return []
-    leave_type = types[0]
     employee = await get_employee_by_id(session, tenant_id, employee_id)
     if employee is None:
         return []
 
-    start = calendar_date - timedelta(days=8)
-    end = calendar_date + timedelta(days=8)
+    transactions = await list_transactions(session, tenant_id, employee_id)
+    balances = {
+        leave_type.id: balance(
+            [
+                (item.entry_type, Decimal(item.days))
+                for item in transactions
+                if item.leave_type_id == leave_type.id
+            ]
+        )
+        for leave_type in types
+    }
+    chosen_id = choose_sandwich_leave_type(
+        [(str(leave_type.id), balances[leave_type.id], leave_type.allow_negative_balance) for leave_type in types]
+    )
+    leave_type = next(row for row in types if str(row.id) == chosen_id)
+
+    start = calendar_date - timedelta(days=SANDWICH_LOOKAROUND_DAYS)
+    end = calendar_date + timedelta(days=SANDWICH_LOOKAROUND_DAYS)
     from app.modules.attendance.repository import list_attendance_records
     from app.modules.roster.repository import list_dated_shift_instances
 
@@ -372,18 +396,12 @@ async def post_sandwich_gap(
 
     existing = {
         row.calendar_date
-        for row in await list_transactions(session, tenant_id, employee_id)
+        for row in transactions
         if row.source == SANDWICH_SOURCE and row.calendar_date is not None
     }
     posted: list[date] = []
     now = datetime.now(UTC)
-    current = balance(
-        [
-            (item.entry_type, Decimal(item.days))
-            for item in await list_transactions(session, tenant_id, employee_id)
-            if item.leave_type_id == leave_type.id
-        ]
-    )
+    current = balances[leave_type.id]
     for gap_date in sandwiched_dates(days):
         if gap_date in existing:
             continue

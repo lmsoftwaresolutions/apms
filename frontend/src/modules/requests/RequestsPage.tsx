@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { api, Employee, LeaveRequestItem, LeaveType, RegularizationItem } from "../../api";
+import { api, LeaveRequestItem, LeaveType, RegularizationItem } from "../../api";
 import { Badge } from "../../components/common/Badge";
 import { Button } from "../../components/common/Button";
 import { ConfirmModal } from "../../components/common/ConfirmModal";
@@ -39,10 +39,12 @@ export function RequestsPage() {
   const [queue, setQueue] = useState<Queue>("PENDING");
   const [leaveRows, setLeaveRows] = useState<LeaveRequestItem[]>([]);
   const [regularizationRows, setRegularizationRows] = useState<RegularizationItem[]>([]);
-  const [employees, setEmployees] = useState<Employee[]>([]);
   const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [leaveError, setLeaveError] = useState("");
+  const [regularizationError, setRegularizationError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [noticeIsError, setNoticeIsError] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [approveTarget, setApproveTarget] = useState<{ kind: Kind; id: string; label: string } | null>(null);
@@ -52,43 +54,36 @@ export function RequestsPage() {
 
   async function load() {
     setLoading(true);
-    setError("");
-    const [leaveResult, regularizationResult, employeeResult, typeResult] = await Promise.allSettled([
+    const [leaveResult, regularizationResult, typeResult] = await Promise.allSettled([
       api.leaveRequests(),
       api.regularizations(),
-      api.employeesList({ is_active: true }),
       api.leaveTypes(),
     ]);
-    const failures: string[] = [];
-    if (leaveResult.status === "fulfilled") setLeaveRows(leaveResult.value);
-    else failures.push(leaveResult.reason instanceof Error ? leaveResult.reason.message : "Leave requests failed");
-    if (regularizationResult.status === "fulfilled") setRegularizationRows(regularizationResult.value);
-    else {
-      failures.push(
+    if (leaveResult.status === "fulfilled") {
+      setLeaveRows(leaveResult.value);
+      setLeaveError("");
+    } else {
+      setLeaveRows([]);
+      setLeaveError(leaveResult.reason instanceof Error ? leaveResult.reason.message : "Leave requests could not be loaded");
+    }
+    if (regularizationResult.status === "fulfilled") {
+      setRegularizationRows(regularizationResult.value);
+      setRegularizationError("");
+    } else {
+      setRegularizationRows([]);
+      setRegularizationError(
         regularizationResult.reason instanceof Error
           ? regularizationResult.reason.message
-          : "Regularization requests failed",
+          : "Regularization requests could not be loaded",
       );
     }
-    if (employeeResult.status === "fulfilled") setEmployees(employeeResult.value);
     if (typeResult.status === "fulfilled") setLeaveTypes(typeResult.value);
-    if (failures.length > 0 && leaveResult.status === "rejected" && regularizationResult.status === "rejected") {
-      setError(failures.join(" "));
-    }
     setLoading(false);
   }
 
   useEffect(() => {
     void load();
   }, []);
-
-  const employeeName = useMemo(() => {
-    const names = new Map<string, string>();
-    for (const employee of employees) {
-      names.set(employee.id, `${employee.employee_code} · ${employee.full_name}`);
-    }
-    return names;
-  }, [employees]);
 
   const leaveTypeName = useMemo(() => {
     const names = new Map<string, string>();
@@ -99,22 +94,35 @@ export function RequestsPage() {
   const visibleLeave = leaveRows.filter((row) => queue === "ALL" || row.status === queue);
   const visibleRegularization = regularizationRows.filter((row) => queue === "ALL" || row.status === queue);
 
-  function person(employeeId: string): string {
-    return employeeName.get(employeeId) ?? employeeId.slice(0, 8);
+  function person(code?: string, name?: string): string {
+    if (code && name) return `${code} · ${name}`;
+    if (name) return name;
+    if (code) return code;
+    return "Unknown employee";
   }
 
   async function decide(kind: Kind, id: string, approve: boolean, comment?: string) {
     setBusyId(id);
-    setError("");
+    setNotice("");
+    setNoticeIsError(false);
     try {
-      if (kind === "leave") await api.reviewLeaveRequest(id, approve);
-      else await api.reviewRegularization(id, approve, comment);
+      if (kind === "leave") {
+        const result = await api.reviewLeaveRequest(id, approve, comment);
+        if (result.skipped_dates.length > 0) {
+          setNotice(
+            `Leave saved. These dates have no roster shift, so attendance was not recalculated: ${result.skipped_dates.join(", ")}.`,
+          );
+        }
+      } else {
+        await api.reviewRegularization(id, approve, comment);
+      }
       setApproveTarget(null);
       setRejectTarget(null);
       setRemark("");
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "The review could not be saved");
+      setNoticeIsError(true);
+      setNotice(err instanceof Error ? err.message : "The review could not be saved");
     } finally {
       setBusyId(null);
     }
@@ -172,9 +180,9 @@ export function RequestsPage() {
         </div>
       </div>
 
-      {error ? (
-        <p style={{ color: "var(--color-danger)", marginTop: 0 }} role="alert">
-          {error}
+      {notice ? (
+        <p style={{ color: noticeIsError ? "var(--color-danger)" : "var(--text-secondary)", marginTop: 0 }} role={noticeIsError ? "alert" : "status"}>
+          {notice}
         </p>
       ) : null}
 
@@ -184,6 +192,10 @@ export function RequestsPage() {
         </div>
         {loading ? (
           <p style={{ color: "var(--text-muted)" }}>Loading leave requests…</p>
+        ) : leaveError ? (
+          <p style={{ color: "var(--color-danger)" }} role="alert">
+            {leaveError}
+          </p>
         ) : visibleLeave.length === 0 ? (
           <EmptyState title="No leave requests" description="Nothing in this queue." />
         ) : (
@@ -204,7 +216,7 @@ export function RequestsPage() {
               <tbody>
                 {visibleLeave.map((row) => (
                   <tr key={row.id}>
-                    <td>{person(row.employee_id)}</td>
+                    <td>{person(row.employee_code, row.employee_name)}</td>
                     <td>{row.leave_type_id ? leaveTypeName.get(row.leave_type_id) ?? "—" : "—"}</td>
                     <td>
                       {row.start_date}
@@ -212,13 +224,18 @@ export function RequestsPage() {
                     </td>
                     <td>{PORTION_LABEL[row.portion] ?? row.portion}</td>
                     <td>{row.days}</td>
-                    <td>{row.reason || "—"}</td>
+                    <td>
+                      {row.reason || "—"}
+                      {row.approver_comment ? (
+                        <div style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>{row.approver_comment}</div>
+                      ) : null}
+                    </td>
                     <td>
                       <Badge variant={statusVariant(row.status)} size="sm">
                         {row.status}
                       </Badge>
                     </td>
-                    <td>{actions("leave", row.id, row.status, person(row.employee_id), canReviewLeave)}</td>
+                    <td>{actions("leave", row.id, row.status, person(row.employee_code, row.employee_name), canReviewLeave)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -233,6 +250,10 @@ export function RequestsPage() {
         </div>
         {loading ? (
           <p style={{ color: "var(--text-muted)" }}>Loading regularization requests…</p>
+        ) : regularizationError ? (
+          <p style={{ color: "var(--color-danger)" }} role="alert">
+            {regularizationError}
+          </p>
         ) : visibleRegularization.length === 0 ? (
           <EmptyState title="No regularization requests" description="Nothing in this queue." />
         ) : (
@@ -253,7 +274,7 @@ export function RequestsPage() {
               <tbody>
                 {visibleRegularization.map((row) => (
                   <tr key={row.id}>
-                    <td>{person(row.employee_id)}</td>
+                    <td>{person(row.employee_code, row.employee_name)}</td>
                     <td>{row.calendar_date}</td>
                     <td>{row.request_type}</td>
                     <td>{formatWhen(row.requested_in)}</td>
@@ -274,7 +295,7 @@ export function RequestsPage() {
                         "regularization",
                         row.id,
                         row.status,
-                        person(row.employee_id),
+                        person(row.employee_code, row.employee_name),
                         canReviewRegularization,
                       )}
                     </td>
@@ -295,9 +316,11 @@ export function RequestsPage() {
         }}
         title="Approve request"
         message={
-          approveTarget
-            ? `Approve this request for ${approveTarget.label}? The affected day is recalculated. Recorded punches are not changed.`
-            : ""
+          approveTarget?.kind === "leave"
+            ? `Approve this leave for ${approveTarget.label}? Each covered day that has a roster shift is recalculated. Punches already recorded stay as they are. A day with no shift is approved and is not recalculated.`
+            : approveTarget
+              ? `Approve this regularization for ${approveTarget.label}? The requested punches are added and that day is recalculated. Punches already on the day stay as they are. If the day has no roster shift, nothing is saved and the request stays pending.`
+              : ""
         }
         confirmText="Approve"
         confirmVariant="primary"
@@ -312,8 +335,8 @@ export function RequestsPage() {
       >
         <form id="reject-request" onSubmit={submitReject}>
           <p style={{ marginTop: 0 }}>
-            {rejectTarget ? `Reject this request for ${rejectTarget.label}.` : ""} A remark is required. It is stored
-            on a regularization. A leave rejection records the decision.
+            {rejectTarget ? `Reject this request for ${rejectTarget.label}.` : ""} A remark is required and is stored
+            on the request.
           </p>
           <Field label="Remark" required error={remarkError} htmlFor="reject-remark">
             <textarea

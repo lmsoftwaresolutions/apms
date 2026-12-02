@@ -37,6 +37,23 @@ def split_shortfall(current: Decimal, requested: Decimal, allow_negative: bool) 
     return debit, requested - debit
 
 
+def choose_sandwich_leave_type(options: list[tuple[str, Decimal, bool]]) -> str | None:
+    """Choose which sandwich-enabled type pays for a gap day.
+
+    Each option is (leave type id, balance, allow negative). A type that can
+    cover one day wins over a type that cannot. Among those, the larger balance
+    wins. If none can cover a day, a type that allows a negative balance wins.
+    Otherwise the larger balance is used and the shortfall becomes loss of pay.
+    """
+    if not options:
+        return None
+    covering = [item for item in options if item[1] >= Decimal("1")]
+    allowed = [item for item in options if item[2]]
+    pool = covering or allowed or options
+    pool.sort(key=lambda item: item[1], reverse=True)
+    return pool[0][0]
+
+
 def leave_session_target(portion: str | None, existing: str | None) -> str | None:
     """Map an approved leave onto the session waiver. An existing waiver wins."""
     if existing in {"FIRST_HALF", "SECOND_HALF", "BOTH"}:

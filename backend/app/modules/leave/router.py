@@ -47,6 +47,7 @@ class LeaveRequestCreate(BaseModel):
 
 class LeaveReview(BaseModel):
     approve: bool
+    comment: str | None = None
 
 
 class LeaveCredit(BaseModel):
@@ -163,10 +164,13 @@ async def requests(
             return []
         employee_id = own.id
     rows = await list_requests(session, current.tenant_id, employee_id)
+    labels = await emp_repo.list_employee_labels(session, current.tenant_id, [row.employee_id for row in rows])
     return [
         {
             "id": str(row.id),
             "employee_id": str(row.employee_id),
+            "employee_code": labels.get(row.employee_id, ("", ""))[0],
+            "employee_name": labels.get(row.employee_id, ("", ""))[1],
             "start_date": row.start_date.isoformat(),
             "end_date": row.end_date.isoformat(),
             "portion": row.portion,
@@ -174,6 +178,7 @@ async def requests(
             "status": row.status,
             "reason": row.reason,
             "leave_type_id": str(row.leave_type_id),
+            "approver_comment": row.approver_comment or "",
         }
         for row in rows
     ]
@@ -185,10 +190,16 @@ async def review(
     payload: LeaveReview,
     session: SessionDep,
     current: Annotated[CurrentUser, Depends(require_permission("leave.request.review"))],
-) -> dict[str, str]:
+) -> dict[str, object]:
     row = await review_leave_request(
-        session, current.tenant_id, request_id, current.user.id, payload.approve
+        session,
+        current.tenant_id,
+        request_id,
+        current.user.id,
+        payload.approve,
+        payload.comment,
     )
+    skipped: list[str] = []
     if payload.approve:
         from datetime import timedelta
 
@@ -200,7 +211,9 @@ async def review(
             instance = await get_dated_shift_instance_by_employee_and_date(
                 session, current.tenant_id, row.employee_id, day
             )
-            if instance is not None:
+            if instance is None:
+                skipped.append(day.isoformat())
+            else:
                 await calculate_and_save_daily_attendance(
                     session=session,
                     tenant_id=current.tenant_id,
@@ -208,7 +221,7 @@ async def review(
                     calendar_date=day,
                 )
             day += timedelta(days=1)
-    return {"id": str(row.id), "status": row.status}
+    return {"id": str(row.id), "status": row.status, "skipped_dates": skipped}
 
 
 @router.post("/credits", status_code=201)

@@ -42,6 +42,21 @@ async def get_active_employee_id_by_code(
     return await session.scalar(stmt)
 
 
+async def list_employee_labels(
+    session: AsyncSession,
+    tenant_id: UUID,
+    employee_ids: Sequence[UUID],
+) -> dict[UUID, tuple[str, str]]:
+    if not employee_ids:
+        return {}
+    stmt = select(Employee.id, Employee.employee_code, Employee.full_name).where(
+        Employee.tenant_id == tenant_id,
+        Employee.id.in_(list(employee_ids)),
+    )
+    rows = (await session.execute(stmt)).all()
+    return {row.id: (row.employee_code, row.full_name) for row in rows}
+
+
 async def get_employee_by_id(session: AsyncSession, tenant_id: UUID, employee_id: UUID) -> Employee | None:
     emp = await session.get(Employee, employee_id)
     if emp is None or emp.tenant_id != tenant_id:

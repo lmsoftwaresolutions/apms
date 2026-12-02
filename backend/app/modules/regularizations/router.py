@@ -37,9 +37,11 @@ class RegularizationOut(BaseModel):
     requested_in: datetime | None = None
     requested_out: datetime | None = None
     approver_comment: str | None = None
+    employee_code: str = ""
+    employee_name: str = ""
 
 
-def _out(row) -> RegularizationOut:
+def _out(row, label: tuple[str, str] = ("", "")) -> RegularizationOut:
     return RegularizationOut(
         id=row.id,
         employee_id=row.employee_id,
@@ -50,6 +52,8 @@ def _out(row) -> RegularizationOut:
         requested_in=row.requested_in,
         requested_out=row.requested_out,
         approver_comment=row.approver_comment,
+        employee_code=label[0],
+        employee_name=label[1],
     )
 
 
@@ -67,6 +71,7 @@ async def create(
         employee_id = own.id
     elif employee_id is None:
         raise ProblemError(422, "Employee required", "A reviewer must name the employee.")
+    labels = await emp_repo.list_employee_labels(session, current.tenant_id, [employee_id] if employee_id else [])
     row = await create_request(
         session,
         current.tenant_id,
@@ -77,7 +82,7 @@ async def create(
         payload.requested_out,
         payload.reason,
     )
-    return _out(row)
+    return _out(row, labels.get(row.employee_id, ("", "")))
 
 
 @router.get("", response_model=list[RegularizationOut])
@@ -92,7 +97,8 @@ async def list_all(
             return []
         employee_id = own.id
     rows = await list_requests(session, current.tenant_id, employee_id)
-    return [_out(row) for row in rows]
+    labels = await emp_repo.list_employee_labels(session, current.tenant_id, [row.employee_id for row in rows])
+    return [_out(row, labels.get(row.employee_id, ("", ""))) for row in rows]
 
 
 @router.post("/{request_id}/review", response_model=RegularizationOut)
@@ -110,4 +116,5 @@ async def review(
         payload.approve,
         payload.comment,
     )
-    return _out(row)
+    labels = await emp_repo.list_employee_labels(session, current.tenant_id, [row.employee_id])
+    return _out(row, labels.get(row.employee_id, ("", "")))
