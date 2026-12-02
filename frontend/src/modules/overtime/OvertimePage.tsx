@@ -51,7 +51,24 @@ function person(row: OvertimeRecord): string {
 
 function compOffDays(minutes: number, minutesPerDay: number | null): string | null {
   if (minutesPerDay === null || minutesPerDay <= 0) return null;
-  return (Math.round((minutes / minutesPerDay) * 10) / 10).toFixed(1);
+  // Same half-even rounding as Decimal round(..., 1) on the server.
+  const scaled = minutes * 10;
+  const tenths = Math.floor(scaled / minutesPerDay);
+  const remainder = scaled % minutesPerDay;
+  const halfway = remainder * 2 === minutesPerDay;
+  const roundUp = remainder * 2 > minutesPerDay || (halfway && tenths % 2 === 1);
+  return ((tenths + (roundUp ? 1 : 0)) / 10).toFixed(1);
+}
+
+function overtimeMinutes(row: OvertimeRecord): { primary: string; recorded: string } {
+  if (row.status === "UNREVIEWED") {
+    return { primary: minutesLabel(row.raw_overtime_minutes), recorded: "" };
+  }
+  const recorded =
+    row.approved_overtime_minutes === row.raw_overtime_minutes
+      ? ""
+      : `of ${minutesLabel(row.raw_overtime_minutes)} recorded`;
+  return { primary: minutesLabel(row.approved_overtime_minutes), recorded };
 }
 
 export function OvertimePage() {
@@ -209,6 +226,7 @@ export function OvertimePage() {
 
   const approveMinutesNumber = Number(approveMinutes);
   const cap = approveRow?.quarterly_ot_cap_minutes ?? null;
+  const dailyCap = approveRow?.max_ot_minutes_per_day ?? null;
   const countedOnThisRecord =
     approveRow && (approveRow.status === "APPROVED_FOR_PAY" || approveRow.status === "CONVERTED_TO_COMPOFF")
       ? approveRow.approved_overtime_minutes
@@ -217,10 +235,14 @@ export function OvertimePage() {
   const projected = otherUsed + (Number.isInteger(approveMinutesNumber) ? approveMinutesNumber : 0);
   const capWarning =
     approveRow && cap !== null && Number.isInteger(approveMinutesNumber) && projected > cap
-      ? `This approval is ${minutesLabel(projected)} and the policy cap is ${minutesLabel(cap)}. It will be refused.`
+      ? `This approval is ${minutesLabel(projected)} and the quarterly cap is ${minutesLabel(cap)}. It will be refused.`
       : approveRow && cap !== null && Number.isInteger(approveMinutesNumber) && projected >= cap * 0.8
         ? `This approval reaches ${minutesLabel(projected)} of the ${minutesLabel(cap)} quarterly cap on the policy.`
         : "";
+  const dailyWarning =
+    approveRow && dailyCap !== null && Number.isInteger(approveMinutesNumber) && approveMinutesNumber > dailyCap
+      ? `This approval is ${minutesLabel(approveMinutesNumber)} and the daily cap is ${minutesLabel(dailyCap)}. It will be refused.`
+      : "";
 
   const convertMinutes =
     convertRow && convertRow.approved_overtime_minutes > 0
@@ -301,13 +323,20 @@ export function OvertimePage() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row) => (
+                {rows.map((row) => {
+                  const overtime = overtimeMinutes(row);
+                  return (
                   <tr key={row.id}>
                     <td>{person(row)}</td>
                     <td>{row.overtime_date}</td>
                     <td>{minutesLabel(row.scheduled_minutes)}</td>
                     <td>{minutesLabel(row.worked_minutes)}</td>
-                    <td>{minutesLabel(row.raw_overtime_minutes)}</td>
+                    <td>
+                      {overtime.primary}
+                      {overtime.recorded ? (
+                        <div style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>{overtime.recorded}</div>
+                      ) : null}
+                    </td>
                     <td>{payLabel(row)}</td>
                     <td>
                       <Badge variant={statusVariant(row.status)} size="sm">
@@ -342,7 +371,8 @@ export function OvertimePage() {
                       ) : null}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -356,6 +386,11 @@ export function OvertimePage() {
               {person(approveRow)} on {approveRow.overtime_date}. The day already recorded {minutesLabel(approveRow.raw_overtime_minutes)} of overtime.
               Pay rate: {payLabel(approveRow)}.
             </p>
+            {dailyCap === null ? (
+              <p style={{ color: "var(--text-muted)" }}>This policy has no daily overtime cap.</p>
+            ) : (
+              <p>Daily cap on this policy: {minutesLabel(dailyCap)}.</p>
+            )}
             {cap === null ? (
               <p style={{ color: "var(--text-muted)" }}>This policy has no quarterly overtime cap.</p>
             ) : (
@@ -363,6 +398,11 @@ export function OvertimePage() {
                 Other approved overtime this quarter: {minutesLabel(otherUsed)} of {minutesLabel(cap)}.
               </p>
             )}
+            {dailyWarning ? (
+              <p style={{ color: "var(--color-danger)" }} role="alert">
+                {dailyWarning}
+              </p>
+            ) : null}
             {capWarning ? (
               <p style={{ color: "var(--color-warning, var(--color-danger))" }} role="status">
                 {capWarning}

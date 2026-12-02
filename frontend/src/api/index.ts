@@ -591,6 +591,7 @@ export type OvertimeRecord = {
   scheduled_minutes: number | null;
   quarterly_ot_minutes_used: number | null;
   quarterly_ot_cap_minutes: number | null;
+  max_ot_minutes_per_day: number | null;
   comp_off_minutes_per_day: number | null;
 };
 
