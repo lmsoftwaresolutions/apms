@@ -1,0 +1,716 @@
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { Pencil, Plus, Search, SlidersHorizontal, Trash2 } from "lucide-react";
+import {
+  api,
+  AttendancePolicy,
+  Department,
+  Designation,
+  EffectivePolicy,
+  Employee,
+  OtApprovalMode,
+  PolicyOverride,
+  PolicyScopeType,
+  ShiftTemplate,
+} from "../../api";
+import { Badge } from "../../components/common/Badge";
+import { Button } from "../../components/common/Button";
+import { ConfirmModal } from "../../components/common/ConfirmModal";
+import { EmptyState } from "../../components/common/EmptyState";
+import { Field } from "../../components/common/Field";
+import { LoadingRow } from "../../components/common/Spinner";
+import { Modal } from "../../components/common/Modal";
+import { useAuth } from "../../context/AuthContext";
+import { PolicyFormModal } from "./PolicyFormModal";
+
+const SCOPE_RANK: Record<PolicyScopeType, string> = {
+  EMPLOYEE: "1 · Employee",
+  DESIGNATION: "2 · Designation",
+  DEPARTMENT: "3 · Department",
+};
+
+function minutesLabel(value: number | null | undefined): string {
+  if (value === null || value === undefined) return "—";
+  return `${value} min`;
+}
+
+function flagLabel(value: boolean | null): string {
+  if (value === null) return "Inherit";
+  return value ? "Yes" : "No";
+}
+
+function TriState({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: "" | "true" | "false";
+  onChange: (value: "" | "true" | "false") => void;
+}) {
+  return (
+    <Field label={label}>
+      <select className="select" value={value} onChange={(e) => onChange(e.target.value as "" | "true" | "false")}>
+        <option value="">Inherit</option>
+        <option value="true">Yes</option>
+        <option value="false">No</option>
+      </select>
+    </Field>
+  );
+}
+
+function toNullableBool(value: "" | "true" | "false"): boolean | null {
+  if (value === "") return null;
+  return value === "true";
+}
+
+function triFromBool(value: boolean | null): "" | "true" | "false" {
+  if (value === null) return "";
+  return value ? "true" : "false";
+}
+
+export function PoliciesPage() {
+  const { can, canAny } = useAuth();
+  const canCreate = can("policy.master.create");
+  const canUpdate = can("policy.master.update");
+  const canDelete = can("policy.master.delete");
+  const canCreateOverride = canAny("policy.override.create", "policy.master.create");
+  const canUpdateOverride = canAny("policy.override.update", "policy.master.update");
+  const canDeleteOverride = canAny("policy.override.delete", "policy.master.delete");
+
+  const [policies, setPolicies] = useState<AttendancePolicy[]>([]);
+  const [overrides, setOverrides] = useState<PolicyOverride[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [designations, setDesignations] = useState<Designation[]>([]);
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [shifts, setShifts] = useState<ShiftTemplate[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
+  const [editing, setEditing] = useState<AttendancePolicy | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [deactivateTarget, setDeactivateTarget] = useState<AttendancePolicy | null>(null);
+  const [deactivateSaving, setDeactivateSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<AttendancePolicy | null>(null);
+  const [deleteSaving, setDeleteSaving] = useState(false);
+
+  const [overrideOpen, setOverrideOpen] = useState(false);
+  const [editingOverride, setEditingOverride] = useState<PolicyOverride | null>(null);
+  const [removeOverrideTarget, setRemoveOverrideTarget] = useState<PolicyOverride | null>(null);
+  const [removeOverrideSaving, setRemoveOverrideSaving] = useState(false);
+  const [previewEmployeeId, setPreviewEmployeeId] = useState("");
+  const [preview, setPreview] = useState<EffectivePolicy | null>(null);
+  const [previewError, setPreviewError] = useState("");
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [scopeType, setScopeType] = useState<PolicyScopeType>("EMPLOYEE");
+  const [scopeId, setScopeId] = useState("");
+  const [overridePolicyId, setOverridePolicyId] = useState("");
+  const [allowWfh, setAllowWfh] = useState<"" | "true" | "false">("");
+  const [allowOvertime, setAllowOvertime] = useState<"" | "true" | "false">("");
+  const [allowWfhOt, setAllowWfhOt] = useState<"" | "true" | "false">("");
+  const [wfhOtApproval, setWfhOtApproval] = useState<"" | "true" | "false">("");
+  const [otMode, setOtMode] = useState<"" | OtApprovalMode>("");
+  const [wfhQuota, setWfhQuota] = useState("");
+  const [quotaMode, setQuotaMode] = useState<"ABSOLUTE" | "ADDITIVE">("ABSOLUTE");
+  const [overrideError, setOverrideError] = useState("");
+  const [overrideSaving, setOverrideSaving] = useState(false);
+
+  async function load() {
+    setLoading(true);
+    try {
+      const [policyRows, overrideRows, departmentRows, designationRows, employeeRows, shiftRows] = await Promise.all([
+        api.policies(),
+        api.policyOverrides().catch(() => [] as PolicyOverride[]),
+        api.departments().catch(() => [] as Department[]),
+        api.designations().catch(() => [] as Designation[]),
+        api.employeesList({ is_active: true }).catch(() => [] as Employee[]),
+        api.shiftTemplates(false).catch(() => [] as ShiftTemplate[]),
+      ]);
+      setPolicies(policyRows);
+      setOverrides(overrideRows);
+      setDepartments(departmentRows);
+      setDesignations(designationRows);
+      setEmployees(employeeRows);
+      setShifts(shiftRows);
+      setError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load attendance policies");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const filtered = policies.filter((policy) => {
+    if (statusFilter === "ACTIVE" && !policy.is_active) return false;
+    if (statusFilter === "INACTIVE" && policy.is_active) return false;
+    if (search.trim()) {
+      const query = search.trim().toLowerCase();
+      if (!policy.code.toLowerCase().includes(query) && !policy.name.toLowerCase().includes(query)) return false;
+    }
+    return true;
+  });
+
+  const departmentName = useMemo(() => new Map(departments.map((row) => [row.id, `${row.code} · ${row.name}`])), [departments]);
+  const designationName = useMemo(
+    () => new Map(designations.map((row) => [row.id, `${row.code} · ${row.name}`])),
+    [designations],
+  );
+  const employeeName = useMemo(
+    () => new Map(employees.map((row) => [row.id, `${row.employee_code} · ${row.full_name}`])),
+    [employees],
+  );
+  const policyName = useMemo(() => new Map(policies.map((row) => [row.id, `${row.code} · ${row.name}`])), [policies]);
+  const shiftsByPolicy = useMemo(() => {
+    const grouped = new Map<string, ShiftTemplate[]>();
+    for (const shift of shifts) {
+      if (!shift.policy_id) continue;
+      const current = grouped.get(shift.policy_id) ?? [];
+      current.push(shift);
+      grouped.set(shift.policy_id, current);
+    }
+    return grouped;
+  }, [shifts]);
+
+  function scopeLabel(override: PolicyOverride): string {
+    if (override.scope_type === "EMPLOYEE") return employeeName.get(override.scope_id) ?? override.scope_id;
+    if (override.scope_type === "DESIGNATION") return designationName.get(override.scope_id) ?? override.scope_id;
+    return departmentName.get(override.scope_id) ?? override.scope_id;
+  }
+
+  const scopeOptions =
+    scopeType === "EMPLOYEE"
+      ? employees.map((row) => ({ id: row.id, label: `${row.employee_code} · ${row.full_name}` }))
+      : scopeType === "DESIGNATION"
+        ? designations.map((row) => ({ id: row.id, label: `${row.code} · ${row.name}` }))
+        : departments.map((row) => ({ id: row.id, label: `${row.code} · ${row.name}` }));
+
+  function openCreate() {
+    setEditing(null);
+    setFormOpen(true);
+  }
+
+  function openEdit(policy: AttendancePolicy) {
+    setEditing(policy);
+    setFormOpen(true);
+  }
+
+  async function confirmDeactivate() {
+    if (!deactivateTarget) return;
+    setDeactivateSaving(true);
+    try {
+      await api.updatePolicy(deactivateTarget.id, { is_active: false });
+      setDeactivateTarget(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not deactivate the policy");
+    } finally {
+      setDeactivateSaving(false);
+    }
+  }
+
+  async function activate(policy: AttendancePolicy) {
+    try {
+      await api.updatePolicy(policy.id, { is_active: true });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not activate the policy");
+    }
+  }
+
+  function fillOverride(override: PolicyOverride | null) {
+    setEditingOverride(override);
+    setScopeType(override?.scope_type ?? "EMPLOYEE");
+    setScopeId(override?.scope_id ?? "");
+    setOverridePolicyId(override?.policy_id ?? "");
+    setAllowWfh(override ? triFromBool(override.allow_wfh) : "");
+    setAllowOvertime(override ? triFromBool(override.allow_overtime) : "");
+    setAllowWfhOt(override ? triFromBool(override.allow_wfh_overtime) : "");
+    setWfhOtApproval(override ? triFromBool(override.wfh_ot_requires_approval) : "");
+    setOtMode(override?.ot_approval_mode ?? "");
+    setWfhQuota(override?.wfh_monthly_quota == null ? "" : String(override.wfh_monthly_quota));
+    setQuotaMode(override?.wfh_quota_mode ?? "ABSOLUTE");
+    setOverrideError("");
+    setOverrideOpen(true);
+  }
+
+  async function saveOverride(event: FormEvent) {
+    event.preventDefault();
+    if (!scopeId) {
+      setOverrideError("Choose who this override applies to.");
+      return;
+    }
+    const quota = wfhQuota.trim();
+    if (quota && (!Number.isInteger(Number(quota)) || Number(quota) < 0)) {
+      setOverrideError("Work-from-home quota must be a whole number, or left blank.");
+      return;
+    }
+    setOverrideSaving(true);
+    setOverrideError("");
+    try {
+      const payload = {
+        policy_id: overridePolicyId || null,
+        allow_wfh: toNullableBool(allowWfh),
+        allow_overtime: toNullableBool(allowOvertime),
+        allow_wfh_overtime: toNullableBool(allowWfhOt),
+        wfh_ot_requires_approval: toNullableBool(wfhOtApproval),
+        ot_approval_mode: otMode || null,
+        wfh_monthly_quota: quota ? Number(quota) : null,
+        wfh_quota_mode: quotaMode,
+        is_active: editingOverride ? editingOverride.is_active : true,
+      };
+      if (editingOverride) {
+        await api.updatePolicyOverride(editingOverride.id, payload);
+      } else {
+        await api.createPolicyOverride({ ...payload, scope_type: scopeType, scope_id: scopeId });
+      }
+      setOverrideOpen(false);
+      await load();
+    } catch (err) {
+      setOverrideError(err instanceof Error ? err.message : "Could not save the override.");
+    } finally {
+      setOverrideSaving(false);
+    }
+  }
+
+  async function toggleOverride(override: PolicyOverride) {
+    try {
+      await api.updatePolicyOverride(override.id, { is_active: !override.is_active });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update the override");
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setDeleteSaving(true);
+    try {
+      await api.deletePolicy(deleteTarget.id);
+      setDeleteTarget(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete the policy");
+      setDeleteTarget(null);
+    } finally {
+      setDeleteSaving(false);
+    }
+  }
+
+  async function confirmRemoveOverride() {
+    if (!removeOverrideTarget) return;
+    setRemoveOverrideSaving(true);
+    try {
+      await api.deletePolicyOverride(removeOverrideTarget.id);
+      setRemoveOverrideTarget(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove the override");
+      setRemoveOverrideTarget(null);
+    } finally {
+      setRemoveOverrideSaving(false);
+    }
+  }
+
+  async function showPreview() {
+    if (!previewEmployeeId) {
+      setPreviewError("Choose an employee.");
+      setPreview(null);
+      return;
+    }
+    setPreviewLoading(true);
+    setPreviewError("");
+    try {
+      setPreview(await api.effectivePolicy(previewEmployeeId));
+    } catch (err) {
+      setPreview(null);
+      setPreviewError(err instanceof Error ? err.message : "Could not resolve the policy");
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
+  return (
+    <div>
+      <div className="card-header" style={{ marginBottom: "1rem", flexWrap: "wrap", gap: "0.75rem" }}>
+        <div>
+          <h2 className="card-title">Attendance policies</h2>
+          <p style={{ margin: "0.25rem 0 0", fontSize: "0.875rem", color: "var(--text-muted)" }}>
+            These are the policies a shift can use. Day length is entered here. Unlinked days keep the standard ratio bands.
+          </p>
+        </div>
+        {canCreate ? (
+          <Button variant="primary" icon={<Plus size={16} />} onClick={openCreate}>
+            Add policy
+          </Button>
+        ) : null}
+      </div>
+
+      {error ? (
+        <div className="alert alert-error" style={{ marginBottom: "1rem" }}>
+          {error}
+        </div>
+      ) : null}
+
+      <div style={{ marginBottom: "0.875rem", display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+        <div style={{ position: "relative", flex: "1 1 260px", maxWidth: "340px" }}>
+          <Search
+            size={15}
+            color="var(--text-muted)"
+            style={{ position: "absolute", left: "0.75rem", top: "50%", transform: "translateY(-50%)" }}
+          />
+          <input
+            className="input"
+            placeholder="Search policy code or name"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            style={{ paddingLeft: "2.2rem" }}
+          />
+        </div>
+        <select
+          className="select"
+          style={{ width: "auto", minWidth: "140px" }}
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as "ALL" | "ACTIVE" | "INACTIVE")}
+        >
+          <option value="ALL">All statuses</option>
+          <option value="ACTIVE">Active</option>
+          <option value="INACTIVE">Inactive</option>
+        </select>
+      </div>
+
+      {loading ? (
+        <div className="table-container">
+          <table className="data-table">
+            <tbody>
+              <LoadingRow cols={8} />
+            </tbody>
+          </table>
+        </div>
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          icon={<SlidersHorizontal size={36} />}
+          title="No attendance policies"
+          description="Create a policy with both day lengths, then attach it on a shift template."
+          action={canCreate ? { label: "Add policy", onClick: openCreate, icon: <Plus size={16} /> } : undefined}
+        />
+      ) : (
+        <div className="table-container">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Policy</th>
+                <th>Half day</th>
+                <th>Full day</th>
+                <th>Late grace</th>
+                <th>Pairing</th>
+                <th>Used by</th>
+                <th>Status</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((policy) => (
+                <tr key={policy.id}>
+                  <td>
+                    <div style={{ fontWeight: 600 }}>{policy.name}</div>
+                    <div style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>{policy.code}</div>
+                  </td>
+                  <td>{minutesLabel(policy.half_day_work_duration_minutes)}</td>
+                  <td>{minutesLabel(policy.full_day_work_duration_minutes)}</td>
+                  <td>{minutesLabel(policy.late_arrival_allow_minutes)}</td>
+                  <td>{policy.in_out_rule === "ALL_IN_OUT" ? "All pairs" : "First in, last out"}</td>
+                  <td>
+                    {(shiftsByPolicy.get(policy.id) ?? []).length === 0
+                      ? "No shift"
+                      : (shiftsByPolicy.get(policy.id) ?? []).map((shift) => shift.code).join(", ")}
+                  </td>
+                  <td>
+                    <Badge variant={policy.is_active ? "success" : "neutral"} size="sm">
+                      {policy.is_active ? "Active" : "Inactive"}
+                    </Badge>
+                  </td>
+                  <td>
+                    <div style={{ display: "flex", gap: "0.35rem", justifyContent: "flex-end" }}>
+                      {canUpdate ? (
+                        <Button variant="secondary" icon={<Pencil size={14} />} onClick={() => openEdit(policy)}>
+                          Edit
+                        </Button>
+                      ) : null}
+                      {canUpdate && policy.is_active ? (
+                        <Button variant="secondary" onClick={() => setDeactivateTarget(policy)}>
+                          Deactivate
+                        </Button>
+                      ) : null}
+                      {canUpdate && !policy.is_active ? (
+                        <Button variant="secondary" onClick={() => void activate(policy)}>
+                          Activate
+                        </Button>
+                      ) : null}
+                      {canDelete && (shiftsByPolicy.get(policy.id) ?? []).length === 0 ? (
+                        <Button variant="secondary" icon={<Trash2 size={14} />} onClick={() => setDeleteTarget(policy)}>
+                          Delete
+                        </Button>
+                      ) : null}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="card-panel" style={{ marginTop: "1.25rem" }}>
+        <div className="card-header" style={{ flexWrap: "wrap", gap: "0.75rem" }}>
+          <div>
+            <h3 className="card-title">Scoped overrides</h3>
+            <p style={{ margin: "0.25rem 0 0", fontSize: "0.875rem", color: "var(--text-muted)" }}>
+              Employee overrides win over designation, then department. A blank choice inherits the policy on the shift.
+            </p>
+          </div>
+          {canCreateOverride ? (
+            <Button variant="secondary" icon={<Plus size={16} />} onClick={() => fillOverride(null)}>
+              Add override
+            </Button>
+          ) : null}
+        </div>
+        {overrides.length === 0 ? (
+          <p style={{ margin: "0.75rem 0 0", color: "var(--text-muted)" }}>No overrides yet.</p>
+        ) : (
+          <div className="table-container" style={{ marginTop: "0.75rem" }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Priority</th>
+                  <th>Applies to</th>
+                  <th>Policy</th>
+                  <th>WFH</th>
+                  <th>Overtime</th>
+                  <th>Status</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {overrides.map((override) => (
+                  <tr key={override.id}>
+                    <td>{SCOPE_RANK[override.scope_type] ?? override.scope_type}</td>
+                    <td>{scopeLabel(override)}</td>
+                    <td>{override.policy_id ? policyName.get(override.policy_id) ?? "Linked policy" : "Shift policy"}</td>
+                    <td>{flagLabel(override.allow_wfh)}</td>
+                    <td>{flagLabel(override.allow_overtime)}</td>
+                    <td>
+                      <Badge variant={override.is_active ? "success" : "neutral"} size="sm">
+                        {override.is_active ? "Active" : "Inactive"}
+                      </Badge>
+                    </td>
+                    <td>
+                      <div style={{ display: "flex", gap: "0.35rem", justifyContent: "flex-end" }}>
+                        {canUpdateOverride ? (
+                          <Button variant="secondary" icon={<Pencil size={14} />} onClick={() => fillOverride(override)}>
+                            Edit
+                          </Button>
+                        ) : null}
+                        {canUpdateOverride ? (
+                          <Button variant="secondary" onClick={() => void toggleOverride(override)}>
+                            {override.is_active ? "Deactivate" : "Activate"}
+                          </Button>
+                        ) : null}
+                        {canDeleteOverride ? (
+                          <Button variant="secondary" icon={<Trash2 size={14} />} onClick={() => setRemoveOverrideTarget(override)}>
+                            Remove
+                          </Button>
+                        ) : null}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div style={{ marginTop: "1rem", display: "grid", gap: "0.75rem" }}>
+          <h3 className="card-title">What applies to one employee</h3>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.75rem", alignItems: "end" }}>
+            <Field label="Employee">
+              <select className="select" value={previewEmployeeId} onChange={(e) => setPreviewEmployeeId(e.target.value)}>
+                <option value="">Choose</option>
+                {employees.map((employee) => (
+                  <option key={employee.id} value={employee.id}>
+                    {employee.employee_code} · {employee.full_name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Button type="button" variant="secondary" loading={previewLoading} onClick={() => void showPreview()}>
+              Show resolved rules
+            </Button>
+          </div>
+          {previewError ? <div className="alert alert-error">{previewError}</div> : null}
+          {preview ? (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "0.75rem" }}>
+              <div>
+                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>Work from home</div>
+                <div>{preview.effective_allow_wfh ? "Allowed" : "Not allowed"}</div>
+              </div>
+              <div>
+                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>WFH quota</div>
+                <div>{preview.effective_wfh_quota == null ? "None" : `${preview.effective_wfh_quota} / month`}</div>
+              </div>
+              <div>
+                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>Overtime</div>
+                <div>{preview.effective_allow_overtime ? "Allowed" : "Not allowed"}</div>
+              </div>
+              <div>
+                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>Approval</div>
+                <div>{preview.effective_ot_approval_mode.replaceAll("_", " ").toLowerCase()}</div>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <PolicyFormModal
+        isOpen={formOpen}
+        policy={editing}
+        onClose={() => setFormOpen(false)}
+        onSaved={load}
+      />
+
+      <ConfirmModal
+        isOpen={deactivateTarget !== null}
+        onClose={() => setDeactivateTarget(null)}
+        onConfirm={confirmDeactivate}
+        title="Deactivate policy"
+        message={
+          deactivateTarget
+            ? `${deactivateTarget.name} will no longer be available for new shift links. Existing shifts keep the link until you change them.`
+            : ""
+        }
+        confirmText="Deactivate"
+        loading={deactivateSaving}
+      />
+
+      <ConfirmModal
+        isOpen={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={confirmDelete}
+        title="Delete policy"
+        message={
+          deleteTarget
+            ? `${deleteTarget.name} is not attached to a shift. Deleting it removes the policy.`
+            : ""
+        }
+        confirmText="Delete"
+        loading={deleteSaving}
+      />
+
+      <ConfirmModal
+        isOpen={removeOverrideTarget !== null}
+        onClose={() => setRemoveOverrideTarget(null)}
+        onConfirm={confirmRemoveOverride}
+        title="Remove override"
+        message="This person, designation, or department will follow the policy on the shift again."
+        confirmText="Remove"
+        loading={removeOverrideSaving}
+      />
+
+      <Modal
+        isOpen={overrideOpen}
+        onClose={() => setOverrideOpen(false)}
+        title={editingOverride ? "Edit scoped override" : "Add a scoped override"}
+        size="lg"
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={() => setOverrideOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="override-form" variant="primary" loading={overrideSaving}>
+              {editingOverride ? "Update override" : "Save override"}
+            </Button>
+          </>
+        }
+      >
+        <form id="override-form" onSubmit={saveOverride} style={{ display: "grid", gap: "0.85rem" }}>
+          {overrideError ? <div className="alert alert-error">{overrideError}</div> : null}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.75rem" }}>
+            <Field label="Who it applies to" required>
+              <select
+                className="select"
+                value={scopeType}
+                disabled={editingOverride !== null}
+                onChange={(e) => {
+                  setScopeType(e.target.value as PolicyScopeType);
+                  setScopeId("");
+                }}
+              >
+                <option value="EMPLOYEE">Employee (highest)</option>
+                <option value="DESIGNATION">Designation</option>
+                <option value="DEPARTMENT">Department</option>
+              </select>
+            </Field>
+            <Field label="Record" required>
+              <select
+                className="select"
+                value={scopeId}
+                disabled={editingOverride !== null}
+                onChange={(e) => setScopeId(e.target.value)}
+                required
+              >
+                <option value="">Choose</option>
+                {scopeOptions.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Replace the shift policy" help="Leave as the shift policy to change only the flags below.">
+              <select className="select" value={overridePolicyId} onChange={(e) => setOverridePolicyId(e.target.value)}>
+                <option value="">Use the shift policy</option>
+                {policies
+                  .filter((policy) => policy.is_active)
+                  .map((policy) => (
+                    <option key={policy.id} value={policy.id}>
+                      {policy.code} · {policy.name}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+            <TriState label="Allow work from home" value={allowWfh} onChange={setAllowWfh} />
+            <TriState label="Allow overtime" value={allowOvertime} onChange={setAllowOvertime} />
+            <TriState label="Allow WFH overtime" value={allowWfhOt} onChange={setAllowWfhOt} />
+            <TriState label="WFH overtime needs approval" value={wfhOtApproval} onChange={setWfhOtApproval} />
+            <Field label="Overtime approval mode">
+              <select className="select" value={otMode} onChange={(e) => setOtMode(e.target.value as "" | OtApprovalMode)}>
+                <option value="">Inherit</option>
+                <option value="ALWAYS_REQUIRE_APPROVAL">Always require approval</option>
+                <option value="AUTO_APPROVE_ALL">Auto-approve all</option>
+                <option value="AUTO_APPROVE_BELOW_THRESHOLD">Auto-approve below a threshold</option>
+                <option value="WFH_ONLY">Work from home only</option>
+                <option value="THRESHOLD_BASED">Threshold based</option>
+                <option value="DISABLED">Disabled</option>
+              </select>
+            </Field>
+            <Field label="WFH monthly quota" help="Blank inherits the policy quota.">
+              <input className="input" inputMode="numeric" value={wfhQuota} onChange={(e) => setWfhQuota(e.target.value)} />
+            </Field>
+            <Field label="Quota mode">
+              <select
+                className="select"
+                value={quotaMode}
+                onChange={(e) => setQuotaMode(e.target.value as "ABSOLUTE" | "ADDITIVE")}
+              >
+                <option value="ABSOLUTE">Replace the policy quota</option>
+                <option value="ADDITIVE">Add to the policy quota</option>
+              </select>
+            </Field>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

@@ -35,6 +35,131 @@ export type PolicySummary = {
   full_day_work_duration_minutes: number;
 };
 
+export type ExtraHoursUnit = "MINUTE" | "HOUR" | "DAY";
+
+export type OtApprovalMode =
+  | "ALWAYS_REQUIRE_APPROVAL"
+  | "AUTO_APPROVE_ALL"
+  | "AUTO_APPROVE_BELOW_THRESHOLD"
+  | "WFH_ONLY"
+  | "THRESHOLD_BASED"
+  | "DISABLED";
+
+export type LatePenaltyAction = "WARNING" | "DEDUCT_LEAVE_HALF_DAY" | "LOSS_OF_PAY";
+
+export type AttendancePolicy = PolicySummary & {
+  tenant_id: string;
+  description: string | null;
+  early_arrival_ignore_minutes: number;
+  late_departure_ignore_minutes: number;
+  half_day_late_cutoff_minutes: number | null;
+  absent_late_cutoff_minutes: number | null;
+  ot_minimum_minutes: number;
+  ot_multiplier: string | number | null;
+  extra_hours_amount: string | number | null;
+  extra_hours_amount_unit: ExtraHoursUnit | null;
+  max_ot_minutes_per_day: number | null;
+  in_out_rule: "FIRST_IN_LAST_OUT" | "ALL_IN_OUT";
+  allow_wfh: boolean;
+  wfh_auto_approval_enabled: boolean;
+  wfh_monthly_auto_quota: number | null;
+  allow_overtime: boolean;
+  overtime_auto_approval_enabled: boolean;
+  allow_wfh_overtime: boolean;
+  wfh_ot_requires_approval: boolean;
+  ot_approval_mode: OtApprovalMode;
+  ot_auto_approve_threshold_minutes: number | null;
+  quarterly_ot_cap_minutes: number | null;
+  comp_off_minutes_per_day: number | null;
+  max_free_lates_per_month: number;
+  late_penalty_action: LatePenaltyAction;
+  late_penalty_leave_type_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PolicyWriteInput = {
+  code?: string;
+  name: string;
+  description?: string | null;
+  is_active: boolean;
+  late_arrival_allow_minutes: number;
+  early_departure_allow_minutes: number;
+  early_arrival_ignore_minutes: number;
+  late_departure_ignore_minutes: number;
+  half_day_work_duration_minutes: number;
+  full_day_work_duration_minutes: number;
+  half_day_late_cutoff_minutes?: number | null;
+  absent_late_cutoff_minutes?: number | null;
+  ot_minimum_minutes: number;
+  ot_multiplier?: string | number | null;
+  extra_hours_amount?: string | number | null;
+  extra_hours_amount_unit?: ExtraHoursUnit | null;
+  max_ot_minutes_per_day?: number | null;
+  in_out_rule: "FIRST_IN_LAST_OUT" | "ALL_IN_OUT";
+  allow_wfh: boolean;
+  wfh_auto_approval_enabled: boolean;
+  wfh_monthly_auto_quota?: number | null;
+  allow_overtime: boolean;
+  overtime_auto_approval_enabled: boolean;
+  allow_wfh_overtime: boolean;
+  wfh_ot_requires_approval: boolean;
+  ot_approval_mode: OtApprovalMode;
+  ot_auto_approve_threshold_minutes?: number | null;
+  quarterly_ot_cap_minutes?: number | null;
+  comp_off_minutes_per_day?: number | null;
+  max_free_lates_per_month: number;
+  late_penalty_action: LatePenaltyAction;
+  late_penalty_leave_type_id?: string | null;
+};
+
+export type PolicyScopeType = "EMPLOYEE" | "DEPARTMENT" | "DESIGNATION";
+
+export type PolicyOverride = {
+  id: string;
+  tenant_id: string;
+  policy_id: string | null;
+  scope_type: PolicyScopeType;
+  scope_id: string;
+  allow_wfh: boolean | null;
+  wfh_monthly_quota: number | null;
+  wfh_quota_mode: "ABSOLUTE" | "ADDITIVE";
+  allow_overtime: boolean | null;
+  ot_approval_mode: OtApprovalMode | null;
+  allow_wfh_overtime: boolean | null;
+  wfh_ot_requires_approval: boolean | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type EffectivePolicy = {
+  employee_id: string;
+  effective_allow_wfh: boolean;
+  effective_wfh_auto_approval_enabled: boolean;
+  effective_wfh_quota: number | null;
+  effective_allow_overtime: boolean;
+  effective_overtime_auto_approval_enabled: boolean;
+  effective_ot_approval_mode: string;
+  effective_allow_wfh_overtime: boolean;
+  effective_wfh_ot_requires_approval: boolean;
+  sources: Record<string, string>;
+};
+
+export type PolicyOverrideWriteInput = {
+  policy_id?: string | null;
+  scope_type?: PolicyScopeType;
+  scope_id?: string;
+  allow_wfh?: boolean | null;
+  wfh_monthly_quota?: number | null;
+  wfh_quota_mode?: "ABSOLUTE" | "ADDITIVE";
+  allow_overtime?: boolean | null;
+  ot_approval_mode?: OtApprovalMode | null;
+  allow_wfh_overtime?: boolean | null;
+  wfh_ot_requires_approval?: boolean | null;
+  is_active?: boolean;
+};
+
 export type ShiftSessionInput = {
   session_order: number;
   name: string;
@@ -804,9 +929,36 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   policies: (isActive?: boolean) =>
-    request<PolicySummary[]>(
+    request<AttendancePolicy[]>(
       isActive !== undefined ? `/api/v1/policies?is_active=${String(isActive)}` : "/api/v1/policies",
     ),
+  createPolicy: (payload: PolicyWriteInput) =>
+    request<AttendancePolicy>("/api/v1/policies", {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify(payload),
+    }),
+  updatePolicy: (id: string, payload: Partial<PolicyWriteInput>) =>
+    request<AttendancePolicy>(`/api/v1/policies/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deletePolicy: (id: string) => request<void>(`/api/v1/policies/${id}`, { method: "DELETE" }),
+  policyOverrides: () => request<PolicyOverride[]>("/api/v1/policies/overrides"),
+  createPolicyOverride: (payload: PolicyOverrideWriteInput) =>
+    request<PolicyOverride>("/api/v1/policies/overrides", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updatePolicyOverride: (id: string, payload: PolicyOverrideWriteInput) =>
+    request<PolicyOverride>(`/api/v1/policies/overrides/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deletePolicyOverride: (id: string) =>
+    request<void>(`/api/v1/policies/overrides/${id}`, { method: "DELETE" }),
+  effectivePolicy: (employeeId: string) =>
+    request<EffectivePolicy>(`/api/v1/policies/effective-config?employee_id=${encodeURIComponent(employeeId)}`),
   shiftTemplates: (activeOnly = false) =>
     request<ShiftTemplate[]>(`/api/v1/shifts/templates?active_only=${String(activeOnly)}`),
   shiftTemplate: (id: string) => request<ShiftTemplate>(`/api/v1/shifts/templates/${id}`),
