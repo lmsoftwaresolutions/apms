@@ -77,3 +77,19 @@ Reviewed https://github.com/lmsoftwaresolutions/apms/pull/1 (177 files, full pre
 3. Change requirement shall/should → update `SRS.md`; bump status in `OPEN_QUESTIONS` if decision.  
 4. Never copy invariant lists into new files — link `CONTEXT` §3.  
 5. New ADR → file under `docs/decisions/adr/` + row in `DECISION_REGISTER.md`.
+
+## 6. Direction review — 2026-11-29
+
+PO decisions `Q24`–`Q27` and `Q29` reset the goal: workforce platform with industry editions, platform admin console, React Native mobile, release order R2 → R3 → R4. `Q28` remains the Android face terminal.
+
+| Drift | Evidence | Resolution |
+| :--- | :--- | :--- |
+| Three different product identities | `CONTEXT` "not an HRMS, HRMS post-GA"; `PRODUCT.md` "people… performance… operations"; PO wants full HRMS + industry UIs | One goal in `CONTEXT` §1: workforce platform → full HRMS after payroll (`Q25`); editions, not industry ERP (`Q24`) |
+| Later capture mixed into the factory core | CCTV, live GPS, field tracking, and student attendance were listed beside the factory core | Those stay in later releases. Branch geofence and the Android face terminal stay in the current release (`Q28`) |
+| Platform admin undecided | `DEVELOPMENT_PLAN` open item "SUPER_ADMIN UI in V1?" | `Q26` CONFIRMED; `ADR-32`; `PLT-08`–`PLT-14` |
+| No edition concept | Industries listed by priority only; UI hardcodes "Employee" | M22 + `ADR-33`; `EDN-01`–`EDN-06` |
+| Frontend ADR vs code | `ADR-10` claimed Tailwind / TanStack / Radix; code uses plain CSS, React 19 | `ADR-10` amended to as-built |
+| Queue accepted but absent | `ADR-11` ACCEPTED; ingest recalculates inline | Called out in `CONTEXT` §3; built in R2 phase 2.1 (`NFR-06`) |
+| Stale "built" tables | `SYSTEM_ARCHITECTURE` said departments…muster "not built" | Updated to as-built |
+| DoD referenced as `CONTEXT` §9 | DoD lives at end of §11 | Agent files and skills now point to §11 |
+

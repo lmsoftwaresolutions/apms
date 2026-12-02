@@ -6,7 +6,7 @@ This register tracks all fundamental architectural, technology, and engineering 
 
 ---
 
-## 2. Architecture Decisions Index (ADR-01 to ADR-31)
+## 2. Architecture Decisions Index (ADR-01 to ADR-35)
 
 | ADR ID | Decision Title | Status | Primary Technology / Pattern | Module |
 | :--- | :--- | :--- | :--- | :--- |
@@ -19,7 +19,7 @@ This register tracks all fundamental architectural, technology, and engineering 
 | **ADR-07** | Attendance Decoupled from Payroll | ACCEPTED | Daily attendance ledger acts as input; payroll never mutates punches | Attendance / Payroll |
 | **ADR-08** | Double-Entry Leave Ledger | ACCEPTED | Append-only transaction ledger (`leave_transaction`) | Leave Management |
 | **ADR-09** | Guided 10-Step Pay Run Wizard | ACCEPTED | Step-by-step state machine with pre-run audit locks | Payroll Engine |
-| **ADR-10** | React 18+ and Vite for Web Frontend | ACCEPTED | TypeScript, Tailwind CSS, TanStack Query, Radix UI primitives | Frontend |
+| **ADR-10** | React and Vite for Web Frontend | ACCEPTED (amended 2026-11-29) | React 19 + TypeScript + Vite, react-router, plain CSS + theme context, lucide icons — as built. Tailwind / TanStack Query / Radix were never adopted; adding them needs a new ADR | Frontend |
 | **ADR-11** | Redis and Celery/ARQ for Background Tasks | ACCEPTED | Distributed task queue for punch processing, rollups, reports | Background Queue |
 | **ADR-12** | Local Python Edge Sync Agent | ACCEPTED | On-premises daemon buffering biometrics during network outages | Hardware Ingestion |
 | **ADR-13** | Field-Level AES-256 Envelope Encryption | ACCEPTED | Encrypted bank accounts, Aadhaar, PAN, and salary fields | Security |
@@ -41,6 +41,10 @@ This register tracks all fundamental architectural, technology, and engineering 
 | **ADR-29** | Out-of-Order Punch Recalculation Triggers | ACCEPTED | Event-driven recalculation of affected daily attendance records | Attendance Engine |
 | **ADR-30** | Antigravity-Native Agent Infrastructure | ACCEPTED | Workspace rules, domain skills, and specialized agents | Dev Infrastructure |
 | **ADR-31** | Permission-keyed RBAC | PROPOSED | `{module}.{resource}.{action}` keys; roles are bundles; RLS remains isolation | IAM / M03 |
+| **ADR-32** | Platform Admin Console, Plans & Feature Flags | PROPOSED | Separate platform realm + console; plan bundles + tenant overrides; API-enforced flags | Platform / M01, M02 |
+| **ADR-33** | Industry Editions as Configuration | PROPOSED | Edition = terminology + navigation + dashboards + default templates; engines never fork | Platform / M22 |
+| **ADR-34** | React Native (Expo) Mobile App | PROPOSED | Expo-managed RN app; shared generated API client; on-device liveness; offline queue | Mobile / M19 |
+| **ADR-35** | S3-Compatible Object Storage | PROPOSED | Storage interface over S3/MinIO for payslips, CCTV evidence, and documents; retention by class. Face images stay off the cloud | Platform / Storage |
 
 ---
 
@@ -52,4 +56,5 @@ This register tracks all fundamental architectural, technology, and engineering 
 - **N66c**: Half-Day / Partial Leave Mapping $\rightarrow$ See `ADR-19` and `BUSINESS_RULES.md#BR-ROL-04`.
 - **N66d**: Employer-Cancelled Sessions $\rightarrow$ See `ADR-20` and `BUSINESS_RULES.md#BR-ROL-05`.
 - **N67**: Ad-Hoc Same-Day Schedule Modifications $\rightarrow$ See `ADR-21` and `BUSINESS_RULES.md#BR-ROL-06`.
+- **Q24–Q27 and Q29–Q35** (2026-11-29 direction review, renumbered so `Q28` stays the Android face terminal): Editions, identity, platform console, release order, React Native, and the rule that a face punch does not carry the image → See `CONTEXT.md` §1, §11 and `ADR-32`–`ADR-35`.
 

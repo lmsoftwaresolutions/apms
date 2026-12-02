@@ -1,62 +1,89 @@
-# V1 development plan
+# Development roadmap
 
-Planning only. Product truth stays in [`CONTEXT.md`](../../CONTEXT.md). This file sequences engineering work. Do not start a later phase until the previous phase gate is green.
+Planning only. Product truth stays in [`CONTEXT.md`](../../CONTEXT.md) (§1 goal, §11 release plan). This file sequences engineering work release by release. Do not start a later phase until the previous phase gate is green. Internal name remains **APMS**; external framing stays in [`PRODUCT.md`](../../PRODUCT.md).
 
-**Horizon:** V1 explainable paid day and muster (`CONTEXT.md` §10). Payroll is V2. Internal name remains **APMS**. External framing stays in [`PRODUCT.md`](../../PRODUCT.md).
+**Goal (CONTEXT §1):** one workforce core — attendance, leave, payroll, later HRMS — that each tenant sees in its own industry's language, controlled from a platform admin console.
 
-**First UI job:** a shift supervisor sees who is in and who is late on this shift, then corrects today's roster or punches.
-
-**Code already present:** tenant IAM and branch CRUD (`backend/`, `frontend/`, `docker-compose.yml`). Treat it as P0 evidence, not as the finished product.
-
-## Success
-
-- RLS fail-closed between tenants.
-- Every route checks a permission key (`ADR-31`).
-- Append-only punches; attendance math never lives in adapters; payroll never mutates punches.
-- Each daily result stores an explanation trace.
-- Supervisor live board is the first product screen after the data exists.
-
-## Phase sequence
+**Release order:** R1 Attendance Core → **R2 Platform Foundation (next)** → R3 Mobile App → R4 Payroll (CONFIRMED, `Q27`) → R5 Field tracking → R6 CCTV → R7 Industry depth → R8 HRMS (RECOMMENDED).
 
 ```mermaid
 flowchart LR
-  P0[P0_VerifyIAM] --> P1[P1_OrgEmployee]
-  P1 --> P2[P2_ShiftsRoster]
-  P2 --> P3[P3_CaptureIngest]
-  P3 --> P4[P4_AttendanceExplain]
-  P4 --> P5[P5_LeaveMuster]
-  P5 --> P6[P6_LiveShiftUI]
-  P6 --> V1[V1_DoD]
-  V1 -.-> V2[V2_PayrollLater]
+  R1[R1_AttendanceCore] --> R2[R2_PlatformFoundation]
+  R2 --> R3[R3_MobileApp]
+  R3 --> R4[R4_Payroll]
+  R4 -.-> R5[R5_FieldTracking]
+  R5 -.-> R6[R6_CCTV]
+  R6 -.-> R7[R7_IndustryDepth]
+  R7 -.-> R8[R8_FullHRMS]
 ```
 
-| Phase | Outcome | Gate |
-| :--- | :--- | :--- |
-| P0 Verify | Compose, Postgres, RLS, and the branch/IAM matrix run | Two tenants cannot read each other; supervisor cannot delete a branch or edit roles |
-| P1 Org and employee | Departments, employees, tenant display name and logo | `org.*` and `employee.*` keys enforced |
-| P2 Shifts and roster | Dated shift instances and same-day N67 edits | Supervisor can fix today's roster |
-| P3 Capture | Adapter SPI, append-only envelopes, CSV plus one OEM path | No punch dropped or rewritten |
-| P4 Attendance | Pairing, N65/N66, traces, single-punch review | Recalc is deterministic and explained |
-| P5 Leave and muster | Leave ledger and site muster export | Export has status, hours, overtime hours, reason; no salary math |
-| P6 Live shift UI | Supervisor board: in, late, missing | Task finishes in under a minute on seeded data |
-| V1 DoD | CONTEXT MVP list | RLS, no punch drops, deterministic recalc, trace per day, alternate punch path, consent/notice logged |
+## Rules for every release
 
-Each phase: confirm the spec links, implement, wire permission keys, test, then run locally. V2 payroll starts only after V1 DoD.
+- RLS fail-closed between tenants; every route checks a permission key (`ADR-31`) **and**, from R2, its feature flag (`ADR-32`).
+- Append-only punches; attendance math never lives in adapters or apps; payroll never mutates punches.
+- No hardcoded industry words in UI from R2 on — use edition terminology (`ADR-33`).
+- Update the docs in `CONTEXT.md` §13 in the same PR as the code they describe.
+
+## R1 — Attendance Core (built, two items left)
+
+| Phase | Outcome | State |
+| :--- | :--- | :--- |
+| P0 Verify | Compose, Postgres, RLS, IAM matrix | Done |
+| P1 Org and employee | Departments, designations, employees, PII vault, tenant name + logo | Done |
+| P2 Shifts and roster | Dated instances, N67, continuous duties | Done |
+| P3 Capture | Adapter SPI, append-only envelopes, CSV + ZKTeco + eTimeOffice | Done (Edge upload loop, device heartbeat open) |
+| P4 Attendance | Pairing, N65/N66, traces, single-punch review, cutoff | Done |
+| P5 Leave and muster | Ledger, sandwich, comp-off, OT approval, muster export | Done |
+| P6 Live shift UI | Supervisor board: in, late, missing | **Open — moved into R2 phase 2.6** |
+
+R1 DoD: RLS, no punch drops, deterministic recalc, trace per day, alternate punch path, consent/notice logged.
+
+## R2 — Platform Foundation (next)
+
+Outcome: a platform admin onboards a hospital, school, factory, or office tenant from the console; each tenant sees its own words, menus, and enabled modules; punch ingest no longer recalculates inside the request.
+
+| Phase | Build | Gate | Refs |
+| :--- | :--- | :--- | :--- |
+| 2.1 Job queue | Redis + worker (Celery or ARQ — pick in the PR); move attendance recalculation, cutoff, and exports to jobs | Ingest returns before recalculation; replaying a job is a no-op | `ADR-11`, `NFR-06` |
+| 2.2 Tenant model | `edition`, `plan_code`, `status`, plans, plan features, tenant overrides; migration + seed | RLS tests still green; existing tenants default to `FACTORY` + current plan | `ADR-32`, `PLT-10`, `PLT-11` |
+| 2.3 Feature enforcement | `require_feature` on every flag-controlled router; `GET /api/v1/tenant/config` | Disabled module → refused on every route (parametrised test) | `PLT-12`, `PLT-13` |
+| 2.4 Platform console | Platform users (MFA), platform JWT, tenant create / suspend / change plan / override flags, audited support session | Tenant JWT cannot reach platform routes and vice versa; every support read audited | `PLT-08`, `PLT-09`, `PLT-14` |
+| 2.5 Editions | Edition definitions for the launch set (PO decides, `Q30`; proposed Factory, Hospital, Education, Office); terminology helper in web; per-edition navigation + dashboard; default templates at tenant creation | No hardcoded industry words in `frontend/src`; same punches → same results under every edition | `ADR-33`, `EDN-01`–`EDN-06` |
+| 2.6 R1 leftovers | Supervisor live board (in / late / missing); device heartbeat | Supervisor task under a minute on seeded data | `P6`, `DEV-02` |
+| 2.7 Mobile groundwork | Object storage interface (MinIO locally); generated TypeScript API client package shared by web | Web builds against the generated client | `ADR-35`, `ADR-34` |
+
+## R3 — Mobile App
+
+Outcome: employees self-serve from the React Native app. A matched face submits one punch with geo and the match outcome, and no face image. Branch geofence and the Android face terminal are already in the current release. Scope `MOB-01`–`MOB-07`. Phases to be detailed when R2 phase 2.5 is green: app shell + sign-in + tenant config → ESS screens → on-device match into the existing punch adapter → offline queue → push → store release.
+
+## R4 — Payroll
+
+Outcome: exact-paisa India payroll. Scope M12–M14, `PAY-01`–`PAY-07`; payslips on web and mobile. Detailed plan written before R4 starts; golden statutory vectors first.
+
+## R5–R8 (RECOMMENDED order)
+
+| Release | Scope | Open questions to close first |
+| :--- | :--- | :--- |
+| R5 Field & live tracking | M20, live map, PostGIS | `Q35` |
+| R6 CCTV attendance | Edge CCTV service → `adapter.cctv_frame` | Camera hardware pilot site |
+| R7 Industry depth | M23 student attendance, hospital duty packs, retail/security editions, RFID, kiosk, more OEMs | `Q34` |
+| R8 Full HRMS | H01–H10, M18, M21 | Which HRMS modules customers pay for first |
 
 ## Risks
 
 | Risk | Mitigation |
 | :--- | :--- |
-| `schema.dbml` still has `user_role_enum` | Follow ADR-31; revise the draft schema in P0 notes, not by silent dual checks |
-| V1 scope in CONTEXT is wide | Build order in `MODULE_BUILD_ORDER.md` is the engineering cut; do not start payroll |
-| No Docker on some developer machines | P0 gate is "tests ran on Postgres", not "docs claim they ran" |
-| Brand rename mid-build | Keep APMS in code until a trademark ADR |
+| Feature checks forgotten on a new router | Parametrised test over all routers; review checklist item |
+| Edition logic leaking into engines | `EDN-05`; the "same results under every edition" test |
+| Platform console is a high-value target | Separate realm, MFA, audit (`ADR-32`) |
+| Mobile before payroll delays revenue from payroll-led buyers | PO accepted (`Q27`); keep payroll golden vectors design-ready during R3 |
+| Scope creep into industry ERP | `Q24`: no patients, fees, exams |
 
 ## Open (do not mark CONFIRMED here)
 
-- MFA timing (`SEC-04` is Should).
-- Whether platform `SUPER_ADMIN` has a UI in V1 (seed and migrate stay operator-only until decided).
+- MFA timing for tenant admins (`SEC-04` is Should); platform console MFA is required by `ADR-32`.
 - Legal product name versus APMS.
+- Celery vs ARQ (decide in R2 phase 2.1 PR).
 
 ## Links
 
@@ -65,5 +92,4 @@ Each phase: confirm the spec links, implement, wire permission keys, test, then 
 - Architecture: [`SYSTEM_ARCHITECTURE.md`](SYSTEM_ARCHITECTURE.md)
 - Access control: [`IAM_RBAC.md`](IAM_RBAC.md)
 - Module order: [`MODULE_BUILD_ORDER.md`](MODULE_BUILD_ORDER.md)
-- Diagrams: [`diagrams.md`](diagrams.md)
-- Decision: [`ADR-31`](../decisions/adr/ADR-31-permission-keyed-rbac.md)
+- Decisions: [`ADR-31`](../decisions/adr/ADR-31-permission-keyed-rbac.md) · [`ADR-32`](../decisions/adr/ADR-32-platform-admin-console-and-feature-flags.md) · [`ADR-33`](../decisions/adr/ADR-33-industry-editions-as-configuration.md) · [`ADR-34`](../decisions/adr/ADR-34-react-native-expo-mobile-app.md) · [`ADR-35`](../decisions/adr/ADR-35-object-storage.md)

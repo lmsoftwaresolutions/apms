@@ -1,6 +1,6 @@
 # APMS Rebuild
 
-**Automated Payroll & Attendance Management System** — India-first, multi-tenant SaaS for complex shifts, vendor-agnostic punch capture (biometric, mobile geo, RFID, CCTV adapters), deterministic attendance, leave ledgers, and statutory payroll.
+**Automated Payroll & Attendance Management System** — India-first, multi-tenant **workforce platform**: complex shifts, vendor-agnostic punch capture (biometric, on-device face match with geo, RFID, CCTV adapters), deterministic attendance, leave ledgers, statutory payroll, and later full HRMS. Each customer sees it in its own industry's language (Factory, Hospital, Education, Office editions), managed from a platform admin console.
 
 ## Start here
 
@@ -13,7 +13,7 @@
 | [`docs/requirements/BUSINESS_RULES.md`](docs/requirements/BUSINESS_RULES.md) | Attendance & payroll formulas |
 | [`docs/SANITATION_AUDIT.md`](docs/SANITATION_AUDIT.md) | What was removed and why |
 | [`AGENTS.md`](AGENTS.md) | Rules for coding agents |
-| [`docs/engineering/DEVELOPMENT_PLAN.md`](docs/engineering/DEVELOPMENT_PLAN.md) | V1 engineering sequence (docs before the next code phase) |
+| [`docs/engineering/DEVELOPMENT_PLAN.md`](docs/engineering/DEVELOPMENT_PLAN.md) | Roadmap: R1 attendance core (built) → R2 platform foundation (next) → R3 mobile → R4 payroll → R5–R8 |
 
 ## Architecture (summary)
 
@@ -27,7 +27,7 @@ CCTV is a **separate connector + frame-extraction adapter**; it does not live in
 
 ## Status
 
-Discovery docs remain the source of truth. The first runnable slice is tenant IAM plus branch CRUD.
+Release 1 (attendance core) is built: IAM, org, employees, shifts, roster, punch ingest, attendance engine, regularization, leave, OT hours, muster, and ESS web. Release 2 (platform console, plans, feature flags, industry editions, job queue) is next. See `CONTEXT.md` §11.
 
 Permissions are keys such as `org.branch.read`. A role is a bundle of those keys. Every tenant table has row-level security. The signed-in request sets `app.current_tenant_id`.
 

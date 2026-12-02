@@ -1,6 +1,8 @@
 # APMS — Attendance MVP Sequential Implementation Plan
 
-> **Normative Roadmap.** Defines the dependency-ordered, step-by-step execution plan for the APMS Attendance MVP (Phase 1 through Phase 5).  
+> **Historical (Release 1).** Kept for issue traceability. The status below may be out of date; current roadmap and status: [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md) and `CONTEXT.md` §10–§11. "V2 payroll" here = Release 4.
+
+> **Historical roadmap (superseded by `DEVELOPMENT_PLAN.md`).** Defined the dependency-ordered, step-by-step execution plan for the APMS Attendance MVP (Phase 1 through Phase 5).  
 > **Master Reference:** [`CONTEXT.md`](../../CONTEXT.md) · **Requirements:** [`docs/product/SRS.md`](../product/SRS.md) · **Formulas:** [`docs/requirements/BUSINESS_RULES.md`](../requirements/BUSINESS_RULES.md)
 
 ---

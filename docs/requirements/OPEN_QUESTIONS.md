@@ -11,7 +11,7 @@ This document registers all product questions, architectural decisions, and doma
 
 ---
 
-## 2. Core Architectural & Domain Questions (`Q1`–`Q25`)
+## 2. Core Architectural & Domain Questions (`Q1`–`Q35`)
 
 | ID | Topic | Question / Decision Summary | Recommended / Confirmed Decision | Status |
 | :--- | :--- | :--- | :--- | :--- |
@@ -38,7 +38,18 @@ This document registers all product questions, architectural decisions, and doma
 | `Q21` | OSH Code OT default | Post 21-Nov-2025 Labour Codes: default OT multiplier and state caps? | Default **2.0×** ordinary wage (OSH Code s.27); state caps in versioned tables; counsel to confirm state rules. | RECOMMENDED |
 | `Q22` | DPDP biometric basis | Consent ledger vs s.7(i) employment legitimate use for workplace biometrics? | Keep explicit consent ledger through SPDI→DPDP transition; notice always; counsel memo before GA privacy copy. | OPEN |
 | `Q23` | Vertical WTP validation | Confirm Capture ₹39 / Workforce ₹69 / Command ₹109 vs MSME floors ₹15–45? | Run 10 payroll-admin interviews (factory + hospital); adjust packs only after data. | OPEN |
-| `Q28` | Android face terminal in MVP 1 | Is an Android phone, used as a face attendance machine with geo, in MVP 1, and do all sources share one adapter boundary? | Yes. The phone enrolls and matches on-device. The tenant can disable the source. Each source adapter, including vendor biometric devices, emits the canonical punch. Cloud storage keeps the punch, not the face template. | CONFIRMED |
+| `Q24` | Industry editions | What does "looks like hospital / school software" mean? | **Workforce product in the industry's language**: same core (attendance, leave, payroll, later HRMS) with edition-specific terms, menus, dashboards, defaults; student attendance as an Education module. **No industry ERP** (no patients/OPD/billing, no fees/exams/admissions). PO, 2026-11-29. | CONFIRMED |
+| `Q25` | Product identity | Attendance specialist, full HRMS now, or workforce platform growing into HRMS? | **Workforce platform first → full HRMS after payroll ships** (Release 8). PO, 2026-11-29. | CONFIRMED |
+| `Q26` | Platform admin console | Does platform `SUPER_ADMIN` get a UI, and what does it control? | **Yes.** Platform admin console manages tenants, lifecycle, editions, plans, feature flags, and audited support access. Resolves the open item in `DEVELOPMENT_PLAN.md`. PO, 2026-11-29. | CONFIRMED |
+| `Q27` | Release order | What comes after Release 1? | **R2 Platform Foundation → R3 Mobile App → R4 Payroll.** R5 Field tracking → R6 CCTV → R7 Industry depth → R8 HRMS is RECOMMENDED. The current release already includes branch geofence and the Android face terminal (`Q28`). PO, 2026-11-29. | CONFIRMED (R2–R4) |
+| `Q28` | Android face terminal in MVP 1 | Is an Android phone, used as a face attendance machine with geo, in MVP 1, and do all sources share one adapter boundary? | Yes. The phone enrolls and matches on-device. The tenant can disable the source. Each source adapter, including vendor biometric devices, emits the canonical punch. Cloud storage keeps the punch, not the face image or template. | CONFIRMED |
+| `Q29` | Mobile technology | Native, PWA, or cross-platform? | **React Native.** Expo recommended (`ADR-34`, PROPOSED). PO, 2026-11-29. | CONFIRMED |
+| `Q30` | Launch editions | Which editions ship in Release 2? | Proposed: Factory, Hospital, Education, Office (as listed by PO). Retail and Security later. **PO will decide** the launch set before R2 phase 2.5. | OPEN |
+| `Q31` | Edition change after go-live | Can a tenant switch edition later? | Platform-admin action only, audited; history untouched (`EDN-06`). Mixed organisations (e.g. hospital with a nursing college) use one edition per tenant until multi-edition demand is proven. PO, 2026-11-29. | CONFIRMED |
+| `Q32` | Suspended tenant punches | When a tenant is suspended (e.g. unpaid), are device punches still accepted? | Keep accepting and storing punches (no punch drops), block sign-in and processing UI; resume recalculation on reactivation. PO, 2026-11-29. | CONFIRMED |
+| `Q33` | Face match location | Where does a phone face match run, and what does the cloud store? | The match runs on the phone. The punch carries geo and the match outcome. It does not carry the face image or the template (`Q28`, `BR-BIO-02`). The on-device SDK is still OPEN. | RECOMMENDED |
+| `Q34` | Student data | Students are minors: consent and retention for student attendance? | Guardian consent (`PRV-03`); students stored separately from employees; no biometric for minors without guardian consent; counsel memo before Release 7. | OPEN |
+| `Q35` | Live tracking limits | When and how often may field staff be tracked? | Duty hours only, employee-visible indicator, explicit consent, configurable ping interval; no off-duty tracking. PO, 2026-11-29; counsel to confirm the consent wording. | CONFIRMED |
 
 ---
 

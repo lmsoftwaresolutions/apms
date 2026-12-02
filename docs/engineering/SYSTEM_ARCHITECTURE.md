@@ -1,20 +1,24 @@
 # System architecture
 
-Engineering view of the V1 system. Product boundaries stay in [`CONTEXT.md`](../../CONTEXT.md) §2 and §3. Stack is the accepted set: Python 3.12 FastAPI, PostgreSQL 16 RLS, Redis, Celery or ARQ, React 18 TypeScript Vite, Edge agent, Docker Compose locally.
+Engineering view of the system today and the target for Releases 2–3. Product boundaries stay in [`CONTEXT.md`](../../CONTEXT.md) §2 and §3; release plan in §11. Stack: Python 3.12 FastAPI, PostgreSQL 16 RLS, Redis + Celery or ARQ (R2), React 19 TypeScript Vite (web), React Native / Expo (mobile, R3), S3-compatible object storage (R2), Edge agent, Docker Compose locally.
 
 ## System context
 
 ```mermaid
 flowchart TB
+  platformAdmin[PlatformAdmin]
   supervisor[ShiftSupervisor]
   owner[Owner]
+  employee[EmployeeMobile_R3]
   devices[DevicesAndFiles]
   apms[APMS_WebAndAPI]
   workers[AttendanceWorkers]
   db[(Postgres_RLS)]
   edge[EdgeAgent]
+  platformAdmin --> apms
   supervisor --> apms
   owner --> apms
+  employee --> apms
   devices --> edge
   edge --> apms
   devices --> apms
@@ -23,25 +27,31 @@ flowchart TB
   workers --> db
 ```
 
-Supervisors and owners use the web app. Devices and files enter through adapters. The edge agent buffers site devices. Workers compute attendance. Payroll workers are not in the V1 deploy.
+Platform admins use the platform console (R2). Supervisors and owners use the tenant web app; employees will also use the mobile app (R3). Devices and files enter through adapters. The edge agent buffers site devices. Workers compute attendance (today inline in the ingest request; moved to the job queue in R2). Payroll workers arrive in R4.
 
 ## Containers
 
 ```mermaid
 flowchart LR
-  web[ReactConsole]
+  web[ReactTenantApp]
+  console[PlatformConsole_R2]
+  mobile[ReactNativeApp_R3]
   api[FastAPI]
-  redis[(Redis)]
-  worker[CeleryOrARQ]
+  redis[(Redis_R2)]
+  worker[CeleryOrARQ_R2]
   pg[(PostgreSQL16)]
+  store[(ObjectStorage_R2)]
   web --> api
+  console --> api
+  mobile --> api
   api --> pg
   api --> redis
+  api --> store
   worker --> redis
   worker --> pg
 ```
 
-The API sets `app.current_tenant_id` from the JWT on every tenant session and connects as `apms_app` (`NOBYPASSRLS`). Migrations and seed use a superuser or `BYPASSRLS` role.
+Tenant routes (`/api/v1`) and platform routes (`/api/platform/v1`, R2) use separate JWT audiences (`ADR-32`). The API sets `app.current_tenant_id` from the tenant JWT on every tenant session and connects as `apms_app` (`NOBYPASSRLS`). Migrations and seed use a superuser or `BYPASSRLS` role.
 
 ## Processors
 
@@ -51,7 +61,7 @@ flowchart LR
   calculate[AttendanceCalculate]
   explain[ExplanationTrace]
   act[SupervisorAct]
-  payroll[PayrollV2]
+  payroll[Payroll_R4]
   capture --> calculate --> explain --> act
   explain -.-> payroll
 ```
@@ -79,6 +89,11 @@ Login uses `iam_lookup_user` (security definer) so the lookup is not blocked by 
 
 | Piece | State |
 | :--- | :--- |
-| IAM, roles, permissions, branches | Implemented |
-| Departments, employees, shifts, punches, attendance, leave, muster | Specified, not built |
-| Payroll | V2 |
+| IAM, roles, permissions, branches, departments, designations | Implemented |
+| Employees + PII vault, shifts, roster, punch ingest (ZKTeco, eTimeOffice, CSV), attendance engine, regularization, leave, OT hours, muster, ESS web | Implemented |
+| Edge agent | SQLite buffer only; upload loop not built |
+| Job queue (Redis + worker) | Accepted (`ADR-11`), not built — R2 |
+| Platform console, plans, flags, editions | Not built — R2 (`ADR-32`, `ADR-33`) |
+| Object storage | Not built — R2 (`ADR-35`) |
+| Mobile app | Not built — R3 (`ADR-34`) |
+| Payroll | R4 |

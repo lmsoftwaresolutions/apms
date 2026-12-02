@@ -1,19 +1,22 @@
 # Module build order
 
-Maps CONTEXT modules M01–M21 onto the phases in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md). Permission modules follow [`IAM_RBAC.md`](IAM_RBAC.md).
+Maps CONTEXT modules M01–M23 onto the releases in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md) and [`CONTEXT.md`](../../CONTEXT.md) §11. Permission modules follow [`IAM_RBAC.md`](IAM_RBAC.md); feature keys follow [`ADR-32`](../decisions/adr/ADR-32-platform-admin-console-and-feature-flags.md).
 
 ```mermaid
 flowchart TD
-  org[P1_org_employee]
-  shift[P2_shift_roster]
-  capture[P3_capture]
-  att[P4_attendance]
-  leave[P5_leave_muster]
-  live[P6_live_board]
-  org --> shift --> capture --> att --> leave --> live
+  r1[R1_AttendanceCore]
+  r2[R2_PlatformFoundation]
+  r3[R3_MobileApp]
+  r4[R4_Payroll]
+  r5[R5_FieldTracking]
+  r6[R6_CCTV]
+  r7[R7_IndustryDepth]
+  r8[R8_FullHRMS]
+  r1 --> r2 --> r3 --> r4
+  r4 -.-> r5 -.-> r6 -.-> r7 -.-> r8
 ```
 
-## Supervisor day
+## Supervisor day (unchanged)
 
 ```mermaid
 flowchart LR
@@ -24,22 +27,21 @@ flowchart LR
   openShift --> see --> fix --> recalc
 ```
 
-## Phase map
+## Release map
 
-| Phase | CONTEXT modules | Build | Permission module |
+| Release | CONTEXT modules | Build | Permission / feature module |
 | :--- | :--- | :--- | :--- |
-| P0 | M03 IAM (partial), M05 branch | Verify the existing slice | `iam`, `org.branch`, `org.tenant` |
-| P1 | M01 tenant profile, M04 employee, M05 department | Master data the roster needs | `org`, `employee` |
-| P2 | M07 shifts, M08 roster | Dated instances, N67 same-day change | `shift`, `roster` |
-| P3 | M09 raw punch and adapters | CSV, then one biometric OEM, adapter SPI | `capture` |
-| P4 | M10 attendance | Pairing, N65, N66, traces, Q4 review | `attendance` |
-| P5 | M11 leave, M17 muster only | Ledger, sandwich, comp-off bank, muster export | `leave`, `muster` |
-| P6 | Supervisor UI on M10 | Live in / late / missing | uses `attendance` and `roster` read keys |
-| Later V1 depth | M19 mobile geo, M20 field, hospital and coaching calendars | After the plant muster path works | extend `capture` and `shift` |
-| V2 | M12 OT pay, M13 allowances, M14 payroll | Not in this plan's build | none until a V2 plan |
+| R1 (built) | M03 IAM, M04 employee, M05 org, M06 policies (thin), M07 shifts, M08 roster, M09 capture, M10 attendance, M11 leave, M12 OT hours only, M15 ESS web, M17 muster only | Factory-first paid day and muster | `iam`, `org`, `employee`, `shift`, `roster`, `capture`, `attendance`, `leave`, `muster` |
+| R2 | M01 platform console + tenants, M02 plans & flags, M22 editions; job queue; object storage; live board; M16 device heartbeat | Platform foundation | platform realm (not tenant permissions); feature keys per module |
+| R3 | M19 mobile app & selfie punch; M18 push notifications (basic) | React Native app | `capture` (mobile source), `ess` |
+| R4 | M12 OT pay, M13 allowances, M14 payroll | India statutory payroll | `payroll` |
+| R5 | M20 field tracking | Live location for field/sales | `field` |
+| R6 | M09 CCTV adapter + edge CCTV service | CCTV attendance | `capture` |
+| R7 | M23 student attendance, edition depth, RFID / kiosk / more OEM adapters | Industry depth | `student`, `capture` |
+| R8 | H01–H10, M18 workflows depth, M21 lifecycle | Full HRMS | per HRMS module |
 
-## Explicitly not in the V1 build order
+## Notes
 
-M15 ESS beyond stubs, M16 telemetry, M18 WhatsApp workflows, M21 lifecycle automation, H01–H10 HRMS, SSO, and salary math.
-
-M02 feature flags and M06 policy engine stay thin until a phase needs a toggle or an effective-dated rule. Do not block P0–P3 on a full policy product.
+- M02 flags and M22 editions must exist before R3, so the mobile app is built against tenant config from day one.
+- M06 policy engine grows when a release needs an effective-dated rule; edition default templates (R2) are policy seeds, not edition code.
+- Later (DEFERRED): SSO/SCIM, WhatsApp, analytics beyond muster, non-India payroll.

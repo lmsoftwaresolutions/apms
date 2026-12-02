@@ -93,6 +93,11 @@
    - [PII Field Encryption (AES-256-GCM)](#pii-field-encryption-aes-256-gcm)
    - [Blind Index / SHA-256 HMAC Fingerprint](#blind-index--sha-256-hmac-fingerprint)
    - [DPDP Act 2023 & Consent Ledger](#dpdp-act-2023--consent-ledger)
+   - [Platform Admin Console (M01, ADR-32)](#platform-admin-console-m01-adr-32)
+   - [Plan / Pack and Feature Flag (M02)](#plan--pack-and-feature-flag-m02)
+   - [Industry Edition (M22, ADR-33)](#industry-edition-m22-adr-33)
+   - [Terminology Dictionary](#terminology-dictionary)
+   - [Release (R1–R8)](#release-r1r8)
 
 ---
 
@@ -416,6 +421,21 @@ PAN, Aadhaar, bank account, IFSC, UAN, and ESIC numbers are encrypted in `backen
 
 ### DPDP Act 2023 & Consent Ledger
 Digital Personal Data Protection Act, 2023 (India). APMS enforces explicit employee consent notice before biometric capture, provides non-biometric alternative paths (RFID / Mobile PIN), and records all consent grants/withdrawals in an immutable audit ledger.
+
+### Platform Admin Console (M01, ADR-32)
+The APMS-staff-only web console with its own sign-in, used to create and suspend tenants, choose each tenant's edition and plan, override feature flags, and open audited support sessions. Platform staff are not tenant users and hold no tenant roles. Decision `Q26` (CONFIRMED); design `ADR-32` (PROPOSED).
+
+### Plan / Pack and Feature Flag (M02)
+A **plan** (commercial name: pack — Capture, Workforce, Command, Education; `CONTEXT.md` §6.3) is a bundle of feature keys. A **feature flag** is a per-tenant override on top of the plan (trial, early access, kill switch). Effective features = plan ± overrides, enforced by the API (`PLT-11`, `PLT-12`).
+
+### Industry Edition (M22, ADR-33)
+The industry face of a tenant — `FACTORY`, `HOSPITAL`, `EDUCATION`, `OFFICE` at launch. An edition sets terminology, navigation, home dashboard, default modules, and default policy/shift templates. It never changes attendance, leave, or payroll math (`EDN-05`). Decision `Q24` (CONFIRMED). Not an industry ERP: no patients, fees, or exams.
+
+### Terminology Dictionary
+Per-edition mapping from stable keys (`term.employee`, `term.branch`, `term.shift`) to the words a tenant sees (e.g. Staff / Teacher, Plant / Ward / Campus, Duty). Web and mobile render labels from it (`EDN-02`).
+
+### Release (R1–R8)
+The build sequence in `CONTEXT.md` §11: R1 Attendance Core, R2 Platform Foundation, R3 Mobile App, R4 Payroll (order CONFIRMED, `Q27`), then R5 Field & Live Tracking, R6 CCTV, R7 Industry Depth, R8 Full HRMS (RECOMMENDED). Replaces the older "V1 / V2" labels (V2 payroll = R4).
 
 ---
 
