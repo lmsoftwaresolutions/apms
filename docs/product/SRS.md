@@ -13,7 +13,7 @@ APMS shall provide multi-tenant workforce attendance, shift/roster management, l
 
 ### 1.2 In scope (V1)
 - Multi-tenant org, shifts/rosters, and an explainable paid day with muster export
-- Device adapters: eSSL, ZKTeco, CSV, CCTV frames, face-on-phone, RFID, kiosk, and further brands on the same SPI
+- Device adapters: eSSL, ZKTeco, CSV, CCTV frames, an Android face-and-geo terminal, RFID, kiosk, and further brands on the same SPI
 - Geofence, live GPS, and field tracking
 - Overnight, split-session, and hospital 24/36-hour duties
 - Coaching timetables and student attendance
@@ -68,7 +68,8 @@ APMS shall provide multi-tenant workforce attendance, shift/roster management, l
 | CAP-04 | Shall debounce duplicate punches (default 60s) | P0 | Capture |
 | CAP-05 | Shall detect device clock drift > ±5 minutes | P0 | Capture |
 | CAP-06 | Should support mobile geofenced punch + mock-location detection | P1 | Workforce |
-| CAP-07 | Should support on-device mobile face/fingerprint attestation signals (not cloud templates) | P1 | Workforce |
+| CAP-07 | Shall support an Android phone as an attendance terminal: on-device enrollment from a photo chosen on that phone or from a live capture on that phone, on-device recognition, and geo on the punch. A tenant can enable or disable this source. The cloud stores the punch and match outcome only | P0 | Capture |
+| CAP-11 | Shall map every capture source through its own adapter into the canonical punch event before attendance runs. Sources include the Android face-and-geo terminal and vendor fingerprint, face, and geo devices. The attendance processor shall not read vendor payload shapes | P0 | Capture |
 | CAP-08 | Should support RFID/card adapters | P1 | Workforce |
 | CAP-09 | Shall provide CCTV adapter SPI: connect vendor/branch device → extract timed frames → emit punches | P2 | Command |
 | CAP-10 | May support vein/iris terminals via generic biometrics adapter | P3 | Command |
