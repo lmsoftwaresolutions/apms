@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { MapPin, Navigation, Wifi, Save, RefreshCw, CheckCircle2, AlertTriangle, ShieldCheck } from "lucide-react";
+import { MapPin, Navigation, Save, RefreshCw, CheckCircle2, AlertTriangle, ShieldCheck } from "lucide-react";
 import { api, Branch } from "../../api";
 import { useAuth } from "../../context/AuthContext";
 import { Button } from "../../components/common/Button";
@@ -29,7 +29,6 @@ export function BranchGeofencePage() {
   const [lat, setLat] = useState<string>("");
   const [lon, setLon] = useState<string>("");
   const [radiusM, setRadiusM] = useState<string>("150");
-  const [bssids, setBssids] = useState<string>("");
   const [submitting, setFormSubmitting] = useState(false);
 
   // Browser Geolocation Tester State
@@ -62,7 +61,6 @@ export function BranchGeofencePage() {
     setLat(b.geofence_latitude != null ? String(b.geofence_latitude) : "");
     setLon(b.geofence_longitude != null ? String(b.geofence_longitude) : "");
     setRadiusM(b.geofence_radius_m != null ? String(b.geofence_radius_m) : "150");
-    setBssids(b.allowed_bssids && b.allowed_bssids.length > 0 ? b.allowed_bssids.join(", ") : "");
     setSuccessMsg("");
     setTestDistance(null);
   }
@@ -84,19 +82,14 @@ export function BranchGeofencePage() {
     const parsedLat = lat.trim() ? parseFloat(lat.trim()) : null;
     const parsedLon = lon.trim() ? parseFloat(lon.trim()) : null;
     const parsedRadius = radiusM.trim() ? parseInt(radiusM.trim(), 10) : 150;
-    const parsedBssids = bssids
-      .split(/[\n,]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
 
     try {
       await api.updateBranch(selectedBranchId, {
         geofence_latitude: parsedLat,
         geofence_longitude: parsedLon,
         geofence_radius_m: parsedRadius,
-        allowed_bssids: parsedBssids.length > 0 ? parsedBssids : null,
       });
-      setSuccessMsg("Geofence boundary and allowed BSSIDs saved successfully.");
+      setSuccessMsg("Geofence boundary saved.");
       await loadBranches();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save geofence configuration");
@@ -153,7 +146,7 @@ export function BranchGeofencePage() {
             Branch Geofence Registry (M19)
           </h1>
           <p style={{ margin: "0.25rem 0 0 0", color: "var(--text-secondary)", fontSize: "0.875rem" }}>
-            Configure geographic validation boundaries and allowed Wi-Fi BSSIDs for mobile punch capture.
+            Set the coordinates and radius that a mobile punch must fall inside.
           </p>
         </div>
         <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
@@ -253,21 +246,6 @@ export function BranchGeofencePage() {
             </Field>
           </div>
 
-          {/* Allowed Wi-Fi BSSIDs */}
-          <Field
-            label="Allowed Wi-Fi BSSIDs (Secondary Validation)"
-            help="Comma or newline-separated MAC addresses (e.g. D4:20:B0:11:22:33, AA:BB:CC:DD:EE:FF). Punches connected to these access points will verify even if GPS is degraded."
-          >
-            <textarea
-              className="input"
-              rows={2}
-              placeholder="00:11:22:33:44:55, AA:BB:CC:DD:EE:FF"
-              value={bssids}
-              onChange={(e) => setBssids(e.target.value)}
-              style={{ fontFamily: "monospace", fontSize: "0.85rem" }}
-            />
-          </Field>
-
           {/* Action Row */}
           {can("org.branch.update") && (
             <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.75rem", marginTop: "0.5rem" }}>
@@ -349,7 +327,7 @@ export function BranchGeofencePage() {
       {/* Branches Geofence Directory Table */}
       <div className="card-panel" style={{ padding: "1.25rem" }}>
         <h2 style={{ fontSize: "1.1rem", fontWeight: 600, margin: "0 0 1rem 0", display: "flex", alignItems: "center", gap: "0.5rem" }}>
-          <Wifi size={18} style={{ color: "var(--color-primary)" }} />
+          <MapPin size={18} style={{ color: "var(--color-primary)" }} />
           All Branch Geofence Registries
         </h2>
 
@@ -361,17 +339,16 @@ export function BranchGeofencePage() {
                 <th style={{ width: "90px" }}>Code</th>
                 <th>Coordinates (Lat, Lon)</th>
                 <th style={{ width: "110px" }}>Radius</th>
-                <th style={{ width: "120px" }}>Wi-Fi BSSIDs</th>
                 <th style={{ width: "130px" }}>Geofence Status</th>
                 <th style={{ width: "100px", textAlign: "right" }}>Action</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <LoadingRow cols={7} />
+                <LoadingRow cols={6} />
               ) : branches.length === 0 ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: "center", padding: "2rem", color: "var(--text-muted)" }}>
+                  <td colSpan={6} style={{ textAlign: "center", padding: "2rem", color: "var(--text-muted)" }}>
                     No branches found for this tenant.
                   </td>
                 </tr>
@@ -391,15 +368,6 @@ export function BranchGeofencePage() {
                         )}
                       </td>
                       <td>{b.geofence_radius_m ? `${b.geofence_radius_m}m` : "—"}</td>
-                      <td>
-                        {b.allowed_bssids && b.allowed_bssids.length > 0 ? (
-                          <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                            {b.allowed_bssids.length} allowed
-                          </span>
-                        ) : (
-                          <span style={{ color: "var(--text-muted)" }}>None</span>
-                        )}
-                      </td>
                       <td>
                         <Badge variant={hasGeo ? "success" : "neutral"}>
                           {hasGeo ? "CONFIGURED" : "PENDING"}
