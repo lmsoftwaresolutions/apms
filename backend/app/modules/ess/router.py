@@ -65,7 +65,7 @@ async def today(
     trace = None
     if record is not None:
         trace_row = await get_trace_by_record_id(session, current.tenant_id, record.id)
-        trace = trace_row.trace_json if trace_row is not None else None
+        trace = trace_row.trace_payload if trace_row is not None else None
 
     return {
         "employee_id": str(emp.id),
@@ -156,7 +156,7 @@ async def attendance_trace(
         "worked_duration_minutes": record.worked_duration_minutes,
         "overtime_minutes": record.overtime_minutes,
         "anomaly_code": record.anomaly_code,
-        "trace": trace.trace_json if trace is not None else None,
+        "trace": trace.trace_payload if trace is not None else None,
     }
 
 
