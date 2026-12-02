@@ -822,6 +822,7 @@ async def test_overtime_rest_api_and_ess():
                 half_day_work_duration_minutes=240,
                 full_day_work_duration_minutes=540,
                 quarterly_ot_cap_minutes=7500,
+                max_ot_minutes_per_day=180,
                 comp_off_minutes_per_day=480,
             ),
         )
@@ -843,6 +844,7 @@ async def test_overtime_rest_api_and_ess():
         session.add(ot_rec)
         await session.commit()
         ot_id = ot_rec.id
+        emp_code = emp.employee_code
 
     transport = ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -885,7 +887,11 @@ async def test_overtime_rest_api_and_ess():
         # 6. Supervisor lists pending overtime
         pending_resp = await client.get("/api/v1/attendance/overtime/pending", headers=sup_headers)
         assert pending_resp.status_code == 200
-        assert any(r["id"] == str(ot_id) for r in pending_resp.json())
+        pending_row = next(r for r in pending_resp.json() if r["id"] == str(ot_id))
+        assert pending_row["employee_code"] == emp_code
+        assert pending_row["employee_name"] == "ESS Overtime Employee"
+        assert pending_row["worked_minutes"] == 540
+        assert pending_row["scheduled_minutes"] == 480
 
         # 7. Supervisor gets overtime detail with quarterly cap info
         detail_resp = await client.get(f"/api/v1/attendance/overtime/{ot_id}", headers=sup_headers)
@@ -893,6 +899,11 @@ async def test_overtime_rest_api_and_ess():
         detail_data = detail_resp.json()
         assert detail_data["quarterly_ot_cap_minutes"] == 7500
         assert detail_data["quarterly_ot_minutes_used"] == 0
+        assert detail_data["max_ot_minutes_per_day"] == 180
+        assert detail_data["comp_off_minutes_per_day"] == 480
+        assert detail_data["employee_code"] == emp_code
+        assert detail_data["worked_minutes"] == 540
+        assert detail_data["scheduled_minutes"] == 480
 
         # 8. Supervisor approves overtime
         approve_resp = await client.post(

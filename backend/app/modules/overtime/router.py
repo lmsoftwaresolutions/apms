@@ -140,10 +140,12 @@ async def get_overtime_detail(
 
     policy = await _policy_for_day(session, current.tenant_id, rec.employee_id, rec.overtime_date)
     cap_mins = getattr(policy, "quarterly_ot_cap_minutes", None) if policy is not None else None
+    daily_cap = getattr(policy, "max_ot_minutes_per_day", None) if policy is not None else None
 
     out = (await _with_context(session, current.tenant_id, [rec]))[0]
     out.quarterly_ot_minutes_used = used_mins
     out.quarterly_ot_cap_minutes = cap_mins
+    out.max_ot_minutes_per_day = daily_cap
     out.comp_off_minutes_per_day = (
         getattr(policy, "comp_off_minutes_per_day", None) if policy is not None else None
     )
