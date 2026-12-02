@@ -553,6 +553,8 @@ export type LeaveRequestItem = {
   portion: string;
   days: string;
   status: string;
+  reason?: string;
+  leave_type_id?: string;
 };
 
 export type RegularizationItem = {
@@ -562,6 +564,9 @@ export type RegularizationItem = {
   request_type: string;
   status: string;
   reason: string;
+  requested_in?: string | null;
+  requested_out?: string | null;
+  approver_comment?: string | null;
 };
 
 export type Department = {
@@ -1155,6 +1160,11 @@ export const api = {
         : "/api/v1/leave/balances",
     ),
   leaveRequests: () => request<LeaveRequestItem[]>("/api/v1/leave/requests"),
+  reviewLeaveRequest: (id: string, approve: boolean) =>
+    request<{ id: string; status: string }>(`/api/v1/leave/requests/${id}/review`, {
+      method: "POST",
+      body: JSON.stringify({ approve }),
+    }),
   createLeaveRequest: (payload: {
     employee_id?: string | null;
     leave_type_id: string;
@@ -1168,6 +1178,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   regularizations: () => request<RegularizationItem[]>("/api/v1/attendance/regularizations"),
+  reviewRegularization: (id: string, approve: boolean, comment?: string) =>
+    request<RegularizationItem>(`/api/v1/attendance/regularizations/${id}/review`, {
+      method: "POST",
+      body: JSON.stringify({ approve, comment: comment ?? null }),
+    }),
   createRegularization: (payload: {
     employee_id?: string | null;
     calendar_date: string;

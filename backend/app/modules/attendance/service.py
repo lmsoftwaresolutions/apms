@@ -45,6 +45,7 @@ async def calculate_and_save_daily_attendance(
     shift_contract: ShiftInstanceContract | None = None,
     theta_present: float = 0.90,
     theta_half_day: float = 0.50,
+    apply_sandwich: bool = True,
 ) -> tuple[AttendanceDailyRecord, AttendanceExplanationTrace]:
     # Resolve shift contract from dated_shift_instances; fail with 422 if unscheduled
     if shift_contract is None:
@@ -133,6 +134,18 @@ async def calculate_and_save_daily_attendance(
     approved_modes = await list_approved_work_modes(session, tenant_id, employee_id, calendar_date)
     work_mode_code, session_target = work_mode_coverage(approved_modes)
 
+    from app.modules.leave.ledger import leave_session_target
+    from app.modules.leave.repository import approved_leave_marks
+
+    leave_marks = await approved_leave_marks(session, tenant_id, calendar_date, calendar_date)
+    leave_portion = next(
+        (request.portion for request, _leave_type in leave_marks if request.employee_id == employee_id),
+        None,
+    )
+    previous_target = session_target
+    session_target = leave_session_target(leave_portion, session_target)
+    leave_waived = session_target != previous_target and session_target in {"FIRST_HALF", "SECOND_HALF", "BOTH"}
+
     cover = await _post_duty_cover(session, tenant_id, employee_id, calendar_date)
 
     # 1. Fetch punches for the calendar date, overnight margin, and any continuous tour
@@ -180,6 +193,8 @@ async def calculate_and_save_daily_attendance(
             work_mode=work_mode_code,
             session_target=session_target,
         )
+        if leave_waived:
+            decision.explanation += " Approved leave waives the targeted session (N66c)."
 
     # 3.1 Monthly Late Count & Penalty Action (BR-ATT-18 / Issue #39)
     late_penalty_info = None
@@ -370,6 +385,25 @@ async def calculate_and_save_daily_attendance(
 
     if cover is None:
         await _write_post_duty_rest_days(session, tenant_id, employee_id, calendar_date, shift_contract, now)
+
+    if apply_sandwich and decision.status == "ABSENT":
+        from app.modules.leave.service import post_sandwich_gap
+        from app.modules.roster.repository import get_dated_shift_instance_by_employee_and_date
+
+        extra_dates = await post_sandwich_gap(session, tenant_id, employee_id, calendar_date)
+        for extra_date in extra_dates:
+            instance = await get_dated_shift_instance_by_employee_and_date(
+                session, tenant_id, employee_id, extra_date
+            )
+            if instance is None:
+                continue
+            await calculate_and_save_daily_attendance(
+                session=session,
+                tenant_id=tenant_id,
+                employee_id=employee_id,
+                calendar_date=extra_date,
+                apply_sandwich=False,
+            )
 
     return record, trace
 

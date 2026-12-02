@@ -172,6 +172,8 @@ async def requests(
             "portion": row.portion,
             "days": str(row.days),
             "status": row.status,
+            "reason": row.reason,
+            "leave_type_id": str(row.leave_type_id),
         }
         for row in rows
     ]
@@ -187,6 +189,25 @@ async def review(
     row = await review_leave_request(
         session, current.tenant_id, request_id, current.user.id, payload.approve
     )
+    if payload.approve:
+        from datetime import timedelta
+
+        from app.modules.attendance.service import calculate_and_save_daily_attendance
+        from app.modules.roster.repository import get_dated_shift_instance_by_employee_and_date
+
+        day = row.start_date
+        while day <= row.end_date:
+            instance = await get_dated_shift_instance_by_employee_and_date(
+                session, current.tenant_id, row.employee_id, day
+            )
+            if instance is not None:
+                await calculate_and_save_daily_attendance(
+                    session=session,
+                    tenant_id=current.tenant_id,
+                    employee_id=row.employee_id,
+                    calendar_date=day,
+                )
+            day += timedelta(days=1)
     return {"id": str(row.id), "status": row.status}
 
 

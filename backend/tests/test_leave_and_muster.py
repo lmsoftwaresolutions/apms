@@ -4,7 +4,13 @@ from uuid import uuid4
 
 import pytest
 
-from app.modules.leave.ledger import balance, request_span, sandwiched_dates, split_shortfall
+from app.modules.leave.ledger import (
+    balance,
+    leave_session_target,
+    request_span,
+    sandwiched_dates,
+    split_shortfall,
+)
 from app.modules.muster.rows import muster_lines
 
 
@@ -31,6 +37,13 @@ def test_half_day_is_one_session_and_a_full_span_counts_inclusive_dates() -> Non
     assert request_span(day, date(2026, 11, 26), "FULL") == Decimal("3")
     with pytest.raises(ValueError):
         request_span(day, date(2026, 11, 25), "SECOND_HALF")
+
+
+def test_approved_leave_targets_one_session_and_a_full_day_covers_both() -> None:
+    assert leave_session_target("FIRST_HALF", None) == "FIRST_HALF"
+    assert leave_session_target("FULL", None) == "BOTH"
+    assert leave_session_target("SECOND_HALF", "FIRST_HALF") == "FIRST_HALF"
+    assert leave_session_target("FULL", "BOTH") == "BOTH"
 
 
 def test_sandwich_converts_the_gap_only_when_both_workdays_are_absent() -> None:

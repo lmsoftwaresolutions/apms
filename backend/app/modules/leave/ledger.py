@@ -37,6 +37,17 @@ def split_shortfall(current: Decimal, requested: Decimal, allow_negative: bool) 
     return debit, requested - debit
 
 
+def leave_session_target(portion: str | None, existing: str | None) -> str | None:
+    """Map an approved leave onto the session waiver. An existing waiver wins."""
+    if existing in {"FIRST_HALF", "SECOND_HALF", "BOTH"}:
+        return existing
+    if portion == "FULL":
+        return "BOTH"
+    if portion in HALF_PORTIONS:
+        return portion
+    return existing
+
+
 def request_span(start: date, end: date, portion: str) -> Decimal:
     if portion in HALF_PORTIONS:
         if start != end:

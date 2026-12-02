@@ -1,0 +1,342 @@
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { api, Employee, LeaveRequestItem, LeaveType, RegularizationItem } from "../../api";
+import { Badge } from "../../components/common/Badge";
+import { Button } from "../../components/common/Button";
+import { ConfirmModal } from "../../components/common/ConfirmModal";
+import { EmptyState } from "../../components/common/EmptyState";
+import { Field } from "../../components/common/Field";
+import { Modal } from "../../components/common/Modal";
+import { useAuth } from "../../context/AuthContext";
+
+type Queue = "PENDING" | "APPROVED" | "REJECTED" | "ALL";
+type Kind = "leave" | "regularization";
+
+const PORTION_LABEL: Record<string, string> = {
+  FULL: "Full day",
+  FIRST_HALF: "First half",
+  SECOND_HALF: "Second half",
+};
+
+function statusVariant(status: string): "success" | "danger" | "warning" | "neutral" {
+  if (status === "APPROVED") return "success";
+  if (status === "REJECTED") return "danger";
+  if (status === "PENDING") return "warning";
+  return "neutral";
+}
+
+function formatWhen(value: string | null | undefined): string {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleString();
+}
+
+export function RequestsPage() {
+  const { can } = useAuth();
+  const canReviewLeave = can("leave.request.review");
+  const canReviewRegularization = can("attendance.regularization.review");
+
+  const [queue, setQueue] = useState<Queue>("PENDING");
+  const [leaveRows, setLeaveRows] = useState<LeaveRequestItem[]>([]);
+  const [regularizationRows, setRegularizationRows] = useState<RegularizationItem[]>([]);
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const [approveTarget, setApproveTarget] = useState<{ kind: Kind; id: string; label: string } | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<{ kind: Kind; id: string; label: string } | null>(null);
+  const [remark, setRemark] = useState("");
+  const [remarkError, setRemarkError] = useState("");
+
+  async function load() {
+    setLoading(true);
+    setError("");
+    const [leaveResult, regularizationResult, employeeResult, typeResult] = await Promise.allSettled([
+      api.leaveRequests(),
+      api.regularizations(),
+      api.employeesList({ is_active: true }),
+      api.leaveTypes(),
+    ]);
+    const failures: string[] = [];
+    if (leaveResult.status === "fulfilled") setLeaveRows(leaveResult.value);
+    else failures.push(leaveResult.reason instanceof Error ? leaveResult.reason.message : "Leave requests failed");
+    if (regularizationResult.status === "fulfilled") setRegularizationRows(regularizationResult.value);
+    else {
+      failures.push(
+        regularizationResult.reason instanceof Error
+          ? regularizationResult.reason.message
+          : "Regularization requests failed",
+      );
+    }
+    if (employeeResult.status === "fulfilled") setEmployees(employeeResult.value);
+    if (typeResult.status === "fulfilled") setLeaveTypes(typeResult.value);
+    if (failures.length > 0 && leaveResult.status === "rejected" && regularizationResult.status === "rejected") {
+      setError(failures.join(" "));
+    }
+    setLoading(false);
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const employeeName = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const employee of employees) {
+      names.set(employee.id, `${employee.employee_code} · ${employee.full_name}`);
+    }
+    return names;
+  }, [employees]);
+
+  const leaveTypeName = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const leaveType of leaveTypes) names.set(leaveType.id, leaveType.code);
+    return names;
+  }, [leaveTypes]);
+
+  const visibleLeave = leaveRows.filter((row) => queue === "ALL" || row.status === queue);
+  const visibleRegularization = regularizationRows.filter((row) => queue === "ALL" || row.status === queue);
+
+  function person(employeeId: string): string {
+    return employeeName.get(employeeId) ?? employeeId.slice(0, 8);
+  }
+
+  async function decide(kind: Kind, id: string, approve: boolean, comment?: string) {
+    setBusyId(id);
+    setError("");
+    try {
+      if (kind === "leave") await api.reviewLeaveRequest(id, approve);
+      else await api.reviewRegularization(id, approve, comment);
+      setApproveTarget(null);
+      setRejectTarget(null);
+      setRemark("");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The review could not be saved");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function submitReject(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = remark.trim();
+    if (trimmed.length < 3) {
+      setRemarkError("Enter a remark of at least 3 characters.");
+      return;
+    }
+    if (!rejectTarget) return;
+    void decide(rejectTarget.kind, rejectTarget.id, false, trimmed);
+  }
+
+  function actions(kind: Kind, id: string, status: string, label: string, allowed: boolean) {
+    if (!allowed || status !== "PENDING") return null;
+    return (
+      <div style={{ display: "flex", gap: "0.4rem" }}>
+        <Button size="sm" variant="primary" loading={busyId === id} onClick={() => setApproveTarget({ kind, id, label })}>
+          Approve
+        </Button>
+        <Button
+          size="sm"
+          variant="danger"
+          loading={busyId === id}
+          onClick={() => {
+            setRemark("");
+            setRemarkError("");
+            setRejectTarget({ kind, id, label });
+          }}
+        >
+          Reject
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <div className="card-header" style={{ marginBottom: "1rem", flexWrap: "wrap", gap: "0.75rem" }}>
+        <div>
+          <h2 className="card-title">Leaves and regularization</h2>
+          <p style={{ margin: "0.25rem 0 0", fontSize: "0.875rem", color: "var(--text-muted)" }}>
+            Approving leave recalculates the covered days. Approving a missed punch adds the requested punches and recalculates that day. Existing punches stay as they were.
+          </p>
+        </div>
+        <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+          {(["PENDING", "APPROVED", "REJECTED", "ALL"] as Queue[]).map((item) => (
+            <Button key={item} size="sm" variant={queue === item ? "primary" : "secondary"} onClick={() => setQueue(item)}>
+              {item === "ALL" ? "All" : item[0] + item.slice(1).toLowerCase()}
+            </Button>
+          ))}
+        </div>
+      </div>
+
+      {error ? (
+        <p style={{ color: "var(--color-danger)", marginTop: 0 }} role="alert">
+          {error}
+        </p>
+      ) : null}
+
+      <section className="card-panel" style={{ marginBottom: "1rem" }}>
+        <div className="card-header">
+          <h3 className="card-title">Leave</h3>
+        </div>
+        {loading ? (
+          <p style={{ color: "var(--text-muted)" }}>Loading leave requests…</p>
+        ) : visibleLeave.length === 0 ? (
+          <EmptyState title="No leave requests" description="Nothing in this queue." />
+        ) : (
+          <div className="table-container">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th>Type</th>
+                  <th>Dates</th>
+                  <th>Portion</th>
+                  <th>Days</th>
+                  <th>Reason</th>
+                  <th>Status</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {visibleLeave.map((row) => (
+                  <tr key={row.id}>
+                    <td>{person(row.employee_id)}</td>
+                    <td>{row.leave_type_id ? leaveTypeName.get(row.leave_type_id) ?? "—" : "—"}</td>
+                    <td>
+                      {row.start_date}
+                      {row.end_date !== row.start_date ? ` – ${row.end_date}` : ""}
+                    </td>
+                    <td>{PORTION_LABEL[row.portion] ?? row.portion}</td>
+                    <td>{row.days}</td>
+                    <td>{row.reason || "—"}</td>
+                    <td>
+                      <Badge variant={statusVariant(row.status)} size="sm">
+                        {row.status}
+                      </Badge>
+                    </td>
+                    <td>{actions("leave", row.id, row.status, person(row.employee_id), canReviewLeave)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="card-panel">
+        <div className="card-header">
+          <h3 className="card-title">Regularization</h3>
+        </div>
+        {loading ? (
+          <p style={{ color: "var(--text-muted)" }}>Loading regularization requests…</p>
+        ) : visibleRegularization.length === 0 ? (
+          <EmptyState title="No regularization requests" description="Nothing in this queue." />
+        ) : (
+          <div className="table-container">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th>Date</th>
+                  <th>Type</th>
+                  <th>In</th>
+                  <th>Out</th>
+                  <th>Reason</th>
+                  <th>Status</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {visibleRegularization.map((row) => (
+                  <tr key={row.id}>
+                    <td>{person(row.employee_id)}</td>
+                    <td>{row.calendar_date}</td>
+                    <td>{row.request_type}</td>
+                    <td>{formatWhen(row.requested_in)}</td>
+                    <td>{formatWhen(row.requested_out)}</td>
+                    <td>
+                      {row.reason}
+                      {row.approver_comment ? (
+                        <div style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>{row.approver_comment}</div>
+                      ) : null}
+                    </td>
+                    <td>
+                      <Badge variant={statusVariant(row.status)} size="sm">
+                        {row.status}
+                      </Badge>
+                    </td>
+                    <td>
+                      {actions(
+                        "regularization",
+                        row.id,
+                        row.status,
+                        person(row.employee_id),
+                        canReviewRegularization,
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <ConfirmModal
+        isOpen={approveTarget !== null}
+        onClose={() => setApproveTarget(null)}
+        onConfirm={() => {
+          if (!approveTarget) return;
+          return decide(approveTarget.kind, approveTarget.id, true);
+        }}
+        title="Approve request"
+        message={
+          approveTarget
+            ? `Approve this request for ${approveTarget.label}? The affected day is recalculated. Recorded punches are not changed.`
+            : ""
+        }
+        confirmText="Approve"
+        confirmVariant="primary"
+        loading={busyId !== null}
+      />
+
+      <Modal
+        isOpen={rejectTarget !== null}
+        onClose={() => setRejectTarget(null)}
+        title="Reject request"
+        size="lg"
+      >
+        <form id="reject-request" onSubmit={submitReject}>
+          <p style={{ marginTop: 0 }}>
+            {rejectTarget ? `Reject this request for ${rejectTarget.label}.` : ""} A remark is required. It is stored
+            on a regularization. A leave rejection records the decision.
+          </p>
+          <Field label="Remark" required error={remarkError} htmlFor="reject-remark">
+            <textarea
+              id="reject-remark"
+              className="input"
+              rows={3}
+              value={remark}
+              onChange={(event) => {
+                setRemark(event.target.value);
+                setRemarkError("");
+              }}
+            />
+          </Field>
+        </form>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem", marginTop: "1rem" }}>
+          <Button variant="secondary" onClick={() => setRejectTarget(null)}>
+            Cancel
+          </Button>
+          <Button variant="danger" type="submit" form="reject-request" loading={busyId !== null}>
+            Reject
+          </Button>
+        </div>
+      </Modal>
+    </div>
+  );
+}

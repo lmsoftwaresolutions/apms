@@ -34,6 +34,9 @@ class RegularizationOut(BaseModel):
     request_type: str
     status: str
     reason: str
+    requested_in: datetime | None = None
+    requested_out: datetime | None = None
+    approver_comment: str | None = None
 
 
 def _out(row) -> RegularizationOut:
@@ -44,6 +47,9 @@ def _out(row) -> RegularizationOut:
         request_type=row.request_type,
         status=row.status,
         reason=row.reason,
+        requested_in=row.requested_in,
+        requested_out=row.requested_out,
+        approver_comment=row.approver_comment,
     )
 
 
