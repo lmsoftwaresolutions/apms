@@ -1,4 +1,9 @@
-export type Tenant = { id: string; display_name: string; logo_url: string | null };
+export type Tenant = {
+  id: string;
+  display_name: string;
+  logo_url: string | null;
+  android_face_terminal_enabled: boolean;
+};
 
 export type Me = {
   id: string;
@@ -819,7 +824,11 @@ export const api = {
       body: JSON.stringify({ current_password, new_password }),
     }),
   me: () => request<Me>("/api/v1/auth/me"),
-  updateTenant: (payload: { display_name?: string | null; logo_url?: string | null }) =>
+  updateTenant: (payload: {
+    display_name?: string | null;
+    logo_url?: string | null;
+    android_face_terminal_enabled?: boolean;
+  }) =>
     request<Tenant>("/api/v1/auth/tenant", { method: "PATCH", body: JSON.stringify(payload) }),
   branches: () => request<Branch[]>("/api/v1/branches"),
   createBranch: (name: string, code: string) =>
@@ -1250,6 +1259,7 @@ export const api = {
       employee_id: string;
       employee_code: string;
       full_name: string;
+      android_face_terminal_enabled: boolean;
       branch: {
         id: string;
         name: string;
@@ -1288,6 +1298,25 @@ export const api = {
         is_duplicate: boolean;
       };
     }>("/api/v1/ess/mobile-punch", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  essFacePunch: (payload: {
+    punch_direction: "IN" | "OUT";
+    latitude: number;
+    longitude: number;
+    accuracy_m?: number | null;
+    match_outcome: "MATCHED" | "UNMATCHED";
+  }) =>
+    request<{
+      punch_time: string;
+      punch_direction: string;
+      match_outcome: string;
+      distance_m: number | null;
+      branch_radius_m: number | null;
+      geofence_verified: boolean;
+      ingest: { source: string; active_punches: number };
+    }>("/api/v1/ess/face-punch", {
       method: "POST",
       body: JSON.stringify(payload),
     }),

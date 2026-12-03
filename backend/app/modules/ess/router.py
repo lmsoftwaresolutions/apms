@@ -4,7 +4,7 @@ from typing import Annotated
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import CurrentUser, SessionDep, require_permission
 from app.core.errors import ProblemError
@@ -24,6 +24,7 @@ from app.modules.overtime.repository import list_overtime_records
 from app.modules.overtime.schemas import OvertimeRecordOut
 from app.modules.privacy.repository import list_consent_events
 from app.modules.punches.repository import list_punch_events
+from app.models.iam import Tenant
 from app.modules.punches.service import process_and_ingest_punches
 from app.modules.roster.repository import list_dated_shift_instances
 from app.modules.work_modes.schemas import WorkModeApply, WorkModeOut
@@ -286,6 +287,16 @@ class MobilePunchRequest(BaseModel):
     accuracy_m: float | None = Field(default=None, ge=0.0)
 
 
+class FacePunchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    punch_direction: str = Field(default="IN", pattern=r"^(IN|OUT)$")
+    latitude: float = Field(ge=-90.0, le=90.0)
+    longitude: float = Field(ge=-180.0, le=180.0)
+    accuracy_m: float | None = Field(default=None, ge=0.0)
+    match_outcome: str = Field(pattern=r"^(MATCHED|UNMATCHED)$")
+
+
 def _require_inside_geofence(branch: object | None, latitude: float, longitude: float) -> tuple[float, int]:
     """Accept a mobile punch only when the server's own distance is inside the saved radius."""
     latitude_value = getattr(branch, "geofence_latitude", None)
@@ -328,6 +339,8 @@ async def ess_mobile_punch_context(
     punches = await list_punch_events(
         session, current.tenant_id, employee_id=emp.id, start_time=start, end_time=end
     )
+    tenant = await session.get(Tenant, current.tenant_id)
+    face_enabled = bool(tenant.android_face_terminal_enabled) if tenant is not None else False
     return {
         "employee_id": str(emp.id),
         "employee_code": emp.employee_code,
@@ -342,6 +355,7 @@ async def ess_mobile_punch_context(
             "geofence_longitude": branch.geofence_longitude,
             "geofence_radius_m": branch.geofence_radius_m,
         },
+        "android_face_terminal_enabled": face_enabled,
         "today_punches": [
             {
                 "id": str(p.id),
@@ -394,6 +408,69 @@ async def ess_mobile_punch(
     return {
         "punch_time": punch_time.isoformat(),
         "punch_direction": payload.punch_direction,
+        "distance_m": distance_m,
+        "branch_radius_m": branch_radius_m,
+        "geofence_verified": True,
+        "ingest": ingest_res.model_dump(mode="json"),
+    }
+
+
+@router.post("/face-punch")
+async def ess_face_punch(
+    payload: FacePunchRequest,
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("ess.calendar.read"))],
+) -> dict[str, object]:
+    """Record one punch after the phone has matched a face (Q28, BR-BIO-02).
+
+    The request carries geo and the match outcome. Enrollment and the template
+    stay on the phone. A disabled source writes nothing.
+    """
+    if payload.match_outcome != "MATCHED":
+        raise ProblemError(
+            422,
+            "Face was not recognized",
+            "Only a match on the phone can record a punch. Nothing was recorded.",
+        )
+    tenant = await session.get(Tenant, current.tenant_id)
+    if tenant is None or not tenant.android_face_terminal_enabled:
+        raise ProblemError(
+            403,
+            "Face terminal is off",
+            "This company has turned off the Android face terminal. Nothing was recorded.",
+        )
+    emp = await _own_employee(session, current, require_active=True)
+    branch = (
+        await branch_repo.get_branch_by_id(session, current.tenant_id, emp.branch_id)
+        if emp.branch_id is not None
+        else None
+    )
+    distance_m, branch_radius_m = _require_inside_geofence(branch, payload.latitude, payload.longitude)
+    punch_time = datetime.now(UTC)
+    raw_payload = {
+        "employee_code": emp.employee_code,
+        "punch_time": punch_time.isoformat(),
+        "punch_direction": payload.punch_direction,
+        "latitude": payload.latitude,
+        "longitude": payload.longitude,
+        "accuracy_m": payload.accuracy_m,
+        "match_outcome": "MATCHED",
+        "distance_m": distance_m,
+        "geofence_verified": True,
+        "branch_id": str(branch.id) if branch else None,
+        "branch_radius_m": branch_radius_m,
+    }
+    ingest_res = await process_and_ingest_punches(
+        session=session,
+        tenant_id=current.tenant_id,
+        source="ANDROID_FACE_GEO",
+        raw_payload=raw_payload,
+        device_identifier="android_face_terminal",
+    )
+    return {
+        "punch_time": punch_time.isoformat(),
+        "punch_direction": payload.punch_direction,
+        "match_outcome": "MATCHED",
         "distance_m": distance_m,
         "branch_radius_m": branch_radius_m,
         "geofence_verified": True,

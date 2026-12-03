@@ -35,6 +35,12 @@ async def ingest_punches_endpoint(
             "Use the mobile punch endpoint",
             "Mobile geofence punches must be submitted through the employee punch endpoint.",
         )
+    if body.source.strip().upper() == "ANDROID_FACE_GEO":
+        raise ProblemError(
+            422,
+            "Use the face punch endpoint",
+            "Face punches must be submitted through the employee face punch endpoint.",
+        )
     result = await process_and_ingest_punches(
         session=session,
         tenant_id=current.tenant_id,

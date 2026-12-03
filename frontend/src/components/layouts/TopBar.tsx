@@ -43,6 +43,7 @@ export function TopBar({ onOpenMobileSidebar }: TopBarProps) {
   const [isBrandingOpen, setIsBrandingOpen] = useState(false);
   const [displayName, setDisplayName] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
+  const [faceTerminalEnabled, setFaceTerminalEnabled] = useState(false);
   const [brandingSubmitting, setBrandingSubmitting] = useState(false);
   const [brandingError, setBrandingError] = useState("");
 
@@ -50,6 +51,7 @@ export function TopBar({ onOpenMobileSidebar }: TopBarProps) {
     if (!me?.tenant) return;
     setDisplayName(me.tenant.display_name);
     setLogoUrl(me.tenant.logo_url || "");
+    setFaceTerminalEnabled(me.tenant.android_face_terminal_enabled);
     setBrandingError("");
     setIsBrandingOpen(true);
   }
@@ -72,6 +74,7 @@ export function TopBar({ onOpenMobileSidebar }: TopBarProps) {
       await api.updateTenant({
         display_name: trimmedName,
         logo_url: trimmedLogo || null,
+        android_face_terminal_enabled: faceTerminalEnabled,
       });
       await refreshMe();
       setIsBrandingOpen(false);
@@ -207,8 +210,8 @@ export function TopBar({ onOpenMobileSidebar }: TopBarProps) {
           setIsBrandingOpen(false);
           setBrandingError("");
         }}
-        title="Workspace Branding"
-        description="Customize your organization display name and sidebar logo."
+        title="Workspace settings"
+        description="Organization name, logo, and whether this company uses the Android face terminal."
         footer={
           <>
             <Button
@@ -269,6 +272,20 @@ export function TopBar({ onOpenMobileSidebar }: TopBarProps) {
               maxLength={500}
             />
           </Field>
+
+          <label style={{ display: "flex", gap: "0.6rem", alignItems: "flex-start", fontSize: "0.875rem" }}>
+            <input
+              type="checkbox"
+              checked={faceTerminalEnabled}
+              onChange={(e) => setFaceTerminalEnabled(e.target.checked)}
+            />
+            <span>
+              Android face terminal
+              <span style={{ display: "block", color: "var(--text-muted)", fontSize: "0.8rem" }}>
+                When this is off, a face match records no punch. The photo and template stay on the phone.
+              </span>
+            </span>
+          </label>
         </form>
       </Modal>
     </header>

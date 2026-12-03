@@ -326,6 +326,12 @@ export function MobileGeoPunchPage() {
             {submittingPunch === "OUT" ? "Recording OUT..." : "PUNCH OUT"}
           </Button>
         </div>
+
+        <p style={{ margin: "1rem 0 0", fontSize: "0.875rem", color: "var(--text-muted)" }}>
+          {context?.android_face_terminal_enabled
+            ? "This company accepts the Android face terminal. Matching stays on that phone, and the punch sends the location and the match result. The buttons above are the non-biometric punch."
+            : "The Android face terminal is off, so a face match records nothing. The buttons above remain the non-biometric punch."}
+        </p>
       </div>
 
       {/* Today's Punches Feed Table */}

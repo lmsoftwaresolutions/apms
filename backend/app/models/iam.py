@@ -17,6 +17,7 @@ class Tenant(Base):
     display_name: Mapped[str]
     logo_url: Mapped[str | None]
     is_active: Mapped[bool]
+    android_face_terminal_enabled: Mapped[bool] = mapped_column(default=False, server_default="false")
     created_at: Mapped[datetime]
 
 
