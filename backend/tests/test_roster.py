@@ -592,3 +592,94 @@ def test_rest_weekdays_rejected_with_roster_pattern() -> None:
             rest_weekdays=[6],
         )
 
+
+@pytest.mark.asyncio
+async def test_materialize_uses_department_over_branch_weekly_off() -> None:
+    """When rest_weekdays is omitted, department weekly_off_days overrides branch weekly_off_days."""
+    from datetime import datetime, timezone
+
+    from app.core.security import create_access_token
+    from app.models.branch import Branch
+    from app.models.department import Department
+    from app.models.employee import Employee
+    from app.models.iam import Tenant, User
+
+    async with MigrateSession() as session:
+        tenant = await session.scalar(select(Tenant).where(Tenant.subdomain == "northmill"))
+        assert tenant is not None
+        branch = await session.scalar(select(Branch).where(Branch.tenant_id == tenant.id, Branch.is_active.is_(True)))
+        admin_user = await session.scalar(
+            select(User).where(User.tenant_id == tenant.id, User.email == "admin@northmill.example")
+        )
+        if admin_user is None:
+            admin_user = await session.scalar(select(User).where(User.tenant_id == tenant.id, User.is_active.is_(True)))
+        assert branch is not None and admin_user is not None
+
+        dept = Department(
+            id=uuid4(),
+            tenant_id=tenant.id,
+            branch_id=branch.id,
+            name="Friday Off Dept",
+            code=f"FRI_{uuid4().hex[:4].upper()}",
+            weekly_off_days=[4],
+            is_active=True,
+            created_at=datetime.now(timezone.utc),
+        )
+        session.add(dept)
+        await session.flush()
+
+        emp = Employee(
+            id=uuid4(),
+            tenant_id=tenant.id,
+            employee_code=f"WO_{uuid4().hex[:4].upper()}",
+            full_name="Weekly Off Tester",
+            date_of_joining=date(2026, 1, 1),
+            branch_id=branch.id,
+            department_id=dept.id,
+            is_active=True,
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
+        )
+        session.add(emp)
+        await session.commit()
+        tenant_id, emp_id = tenant.id, emp.id
+        headers = {"Authorization": f"Bearer {create_access_token(admin_user.id, tenant_id)}"}
+
+    transport = ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        shift_resp = await client.post(
+            "/api/v1/shifts/templates",
+            headers={**headers, "Idempotency-Key": str(uuid4())},
+            json={
+                "code": f"WO_{uuid4().hex[:4].upper()}",
+                "name": "Weekly Off Shift",
+                "sessions": [{"session_order": 1, "start_time": "09:00:00", "end_time": "18:00:00"}],
+            },
+        )
+        assert shift_resp.status_code == 201, shift_resp.text
+        template_id = shift_resp.json()["id"]
+
+        # 2026-11-06 is Friday (weekday=4); 2026-11-08 is Sunday (weekday=6)
+        mat_resp = await client.post(
+            "/api/v1/roster/materialize",
+            headers=headers,
+            json={
+                "employee_ids": [str(emp_id)],
+                "start_date": "2026-11-06",
+                "days": 3,
+                "shift_template_id": template_id,
+            },
+        )
+        assert mat_resp.status_code == 201, mat_resp.text
+
+        inst_resp = await client.get(
+            f"/api/v1/roster/instances?employee_id={emp_id}&start_date=2026-11-06&end_date=2026-11-08",
+            headers=headers,
+        )
+        assert inst_resp.status_code == 200
+        rows = {row["calendar_date"]: row for row in inst_resp.json()}
+        assert rows["2026-11-06"]["status"] == "REST_DAY"
+        assert rows["2026-11-06"]["is_rest_day"] is True
+        assert rows["2026-11-08"]["status"] == "SCHEDULED"
+        assert rows["2026-11-08"]["is_rest_day"] is False
+

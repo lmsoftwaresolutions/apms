@@ -74,6 +74,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Shifts", to: "/shifts", icon: CalendarRange, permission: ["shift.template.read", "roster.instance.read"] },
       { label: "Roster Matrix", to: "/roster", icon: CalendarDays, permission: ["roster.instance.read", "roster.pattern.read", "attendance.rollup.read"] },
       { label: "Policies", to: "/policies", icon: Sliders, permission: "policy.master.read" },
+      { label: "Leave Config", to: "/leave-config", icon: CalendarCheck, permission: ["leave.type.manage", "leave.holiday.manage", "leave.ledger.credit", "org.branch.update", "org.department.update"] },
     ],
   },
   {

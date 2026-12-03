@@ -24,5 +24,6 @@ class Branch(Base):
     geofence_longitude: Mapped[float | None] = mapped_column(default=None)
     geofence_radius_m: Mapped[int | None] = mapped_column(default=None)
     allowed_bssids: Mapped[list[str] | None] = mapped_column(JSONB, default=None)
+    weekly_off_days: Mapped[list[int]] = mapped_column(JSONB, default=lambda: [6], server_default="[6]")
     is_active: Mapped[bool]
     created_at: Mapped[datetime]

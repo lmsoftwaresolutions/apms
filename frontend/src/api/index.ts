@@ -26,6 +26,7 @@ export type Branch = {
   geofence_longitude?: number | null;
   geofence_radius_m?: number | null;
   allowed_bssids?: string[] | null;
+  weekly_off_days?: number[];
   is_active: boolean;
 };
 
@@ -543,11 +544,19 @@ export type LeaveType = {
   sandwich_enabled: boolean;
 };
 
+export type HolidayItem = {
+  id: string;
+  branch_id?: string;
+  calendar_date: string;
+  name: string;
+};
+
 export type LeaveBalance = {
   leave_type_id: string;
-  code: string;
-  name: string;
-  balance: string;
+  balance_days?: string;
+  code?: string;
+  name?: string;
+  balance?: string;
 };
 
 export type LeaveRequestItem = {
@@ -606,6 +615,7 @@ export type Department = {
   name: string;
   code: string;
   parent_dept_id?: string | null;
+  weekly_off_days?: number[] | null;
   is_active: boolean;
 };
 
@@ -849,6 +859,7 @@ export const api = {
         | "geofence_longitude"
         | "geofence_radius_m"
         | "allowed_bssids"
+        | "weekly_off_days"
         | "is_active"
       >
     >,
@@ -864,7 +875,7 @@ export const api = {
     }),
   updateDepartment: (
     id: string,
-    body: Partial<Pick<Department, "name" | "code" | "branch_id" | "parent_dept_id" | "is_active">>,
+    body: Partial<Pick<Department, "name" | "code" | "branch_id" | "parent_dept_id" | "weekly_off_days" | "is_active">>,
   ) => request<Department>(`/api/v1/departments/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteDepartment: (id: string) => request(`/api/v1/departments/${id}`, { method: "DELETE" }),
   designations: (departmentId?: string) =>
@@ -1188,6 +1199,76 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   leaveTypes: () => request<LeaveType[]>("/api/v1/leave/types"),
+  createLeaveType: (payload: {
+    code: string;
+    name: string;
+    allow_negative_balance: boolean;
+    sandwich_enabled: boolean;
+  }) =>
+    request<{ id: string; code: string }>("/api/v1/leave/types", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateLeaveType: (
+    id: string,
+    payload: {
+      code?: string;
+      name?: string;
+      allow_negative_balance?: boolean;
+      sandwich_enabled?: boolean;
+    },
+  ) =>
+    request<LeaveType>(`/api/v1/leave/types/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteLeaveType: (id: string) =>
+    request<void>(`/api/v1/leave/types/${id}`, {
+      method: "DELETE",
+    }),
+  holidays: (branchId: string, startDate: string, endDate: string) =>
+    request<HolidayItem[]>(
+      `/api/v1/leave/holidays?branch_id=${encodeURIComponent(branchId)}&start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}`,
+    ),
+  createHoliday: (payload: { branch_id: string; calendar_date: string; name: string }) =>
+    request<{ id: string; name: string }>("/api/v1/leave/holidays", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateHoliday: (
+    id: string,
+    payload: { branch_id?: string; calendar_date?: string; name?: string },
+  ) =>
+    request<HolidayItem>(`/api/v1/leave/holidays/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteHoliday: (id: string) =>
+    request<void>(`/api/v1/leave/holidays/${id}`, {
+      method: "DELETE",
+    }),
+  creditLeave: (payload: {
+    employee_id: string;
+    leave_type_id: string;
+    days: number;
+    calendar_date: string;
+    entry_type: "ACCRUAL" | "CREDIT";
+  }) =>
+    request<{ id: string; entry_type: string; days: string }>("/api/v1/leave/credits", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  bulkCreditLeave: (payload: {
+    employee_ids: string[];
+    leave_type_id: string;
+    days: number;
+    calendar_date: string;
+    entry_type: "ACCRUAL" | "CREDIT";
+  }) =>
+    request<{ credited_count: number; days: string; entry_type: string }>("/api/v1/leave/credits/bulk", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   leaveBalances: (employeeId?: string) =>
     request<LeaveBalance[]>(
       employeeId
