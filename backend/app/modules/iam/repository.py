@@ -156,10 +156,13 @@ async def update_tenant(
     logo_url: str | None,
     *,
     update_logo: bool = False,
+    android_face_terminal_enabled: bool | None = None,
 ) -> Tenant:
     if display_name is not None:
         tenant.display_name = display_name
     if update_logo or logo_url is not None:
         tenant.logo_url = logo_url
+    if android_face_terminal_enabled is not None:
+        tenant.android_face_terminal_enabled = android_face_terminal_enabled
     await session.flush()
     return tenant

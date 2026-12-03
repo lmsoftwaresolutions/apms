@@ -95,7 +95,12 @@ async def get_current_user_profile(
         id=user_id,
         email=email,
         full_name=full_name,
-        tenant=TenantOut(id=tenant.id, display_name=tenant.display_name, logo_url=tenant.logo_url),
+        tenant=TenantOut(
+            id=tenant.id,
+            display_name=tenant.display_name,
+            logo_url=tenant.logo_url,
+            android_face_terminal_enabled=bool(tenant.android_face_terminal_enabled),
+        ),
         permissions=permissions,
         roles=roles,
         employee_id=emp.id if emp is not None else None,
@@ -134,5 +139,11 @@ async def update_tenant_profile(session: AsyncSession, tenant_id: UUID, payload:
         clean_name,
         clean_logo,
         update_logo=update_logo,
+        android_face_terminal_enabled=payload.android_face_terminal_enabled,
     )
-    return TenantOut(id=updated.id, display_name=updated.display_name, logo_url=updated.logo_url)
+    return TenantOut(
+        id=updated.id,
+        display_name=updated.display_name,
+        logo_url=updated.logo_url,
+        android_face_terminal_enabled=bool(updated.android_face_terminal_enabled),
+    )

@@ -5,15 +5,19 @@ from typing import Any
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
+from app.adapters.android_face_geo import AndroidFaceGeoAdapter
 from app.adapters.base import BasePunchAdapter, CanonicalPunch
 from app.adapters.csv_bulk import CSVBulkAdapter
 from app.adapters.etimeoffice import ETimeOfficeAdapter
 from app.adapters.mobile_geo import MobileGeoAdapter
 from app.adapters.zkteco import ZKTecoADMSAdapter
+from app.core.errors import ProblemError
+from app.models.iam import Tenant
 from app.models.punch import PunchEvent, RawEnvelope
 from app.modules.attendance.cutoff import record_rollup_failure
 from app.modules.attendance.service import calculate_and_save_daily_attendance
 from app.modules.privacy.repository import latest_consent_action
+from app.modules.punches.face_terminal import FACE_SOURCE, face_punch_block_reason
 from app.modules.punches.repository import (
     find_envelope_by_hash,
     find_recent_punch_within_window,
@@ -24,7 +28,7 @@ from app.modules.punches.repository import (
 from app.modules.punches.schemas import PunchIngestResult
 
 IST = ZoneInfo("Asia/Kolkata")
-BIOMETRIC_SOURCES = frozenset({"ZKTECO", "ADMS", "ETIMEOFFICE", "ETIME", "ESSL"})
+BIOMETRIC_SOURCES = frozenset({"ZKTECO", "ADMS", "ETIMEOFFICE", "ETIME", "ESSL", FACE_SOURCE})
 
 
 def punch_status_for_consent(source: str, consent_withdrawn: bool, duplicate: bool) -> str:
@@ -50,6 +54,8 @@ def get_adapter_for_source(source: str) -> BasePunchAdapter:
         return CSVBulkAdapter()
     elif src in ("MOBILE_GEO", "ESS_MOBILE"):
         return MobileGeoAdapter()
+    elif src == FACE_SOURCE:
+        return AndroidFaceGeoAdapter()
     # Default to eTime if JSON, CSV otherwise
     return ETimeOfficeAdapter()
 
@@ -71,6 +77,29 @@ async def process_and_ingest_punches(
     raw_payload: Any,
     device_identifier: str | None = None,
 ) -> PunchIngestResult:
+    if source.strip().upper() == FACE_SOURCE:
+        tenant = await session.get(Tenant, tenant_id)
+        enabled = bool(tenant.android_face_terminal_enabled) if tenant is not None else False
+        reason = face_punch_block_reason(enabled, raw_payload)
+        if reason == "biometric":
+            raise ProblemError(
+                422,
+                "Face image was not stored",
+                "A face punch cannot include an image or a template. Nothing was recorded.",
+            )
+        if reason == "unmatched":
+            raise ProblemError(
+                422,
+                "Face was not recognized",
+                "Only a match on the phone can record a punch. Nothing was recorded.",
+            )
+        if reason == "disabled":
+            raise ProblemError(
+                403,
+                "Face terminal is off",
+                "This company has turned off the Android face terminal. Nothing was recorded.",
+            )
+
     # 1. Compute SHA-256 hash for deduplication
     payload_hash = compute_payload_hash(raw_payload)
 

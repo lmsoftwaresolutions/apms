@@ -29,11 +29,13 @@ class TenantOut(BaseModel):
     id: UUID
     display_name: str
     logo_url: str | None
+    android_face_terminal_enabled: bool = False
 
 
 class TenantUpdate(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=200)
     logo_url: str | None = Field(default=None, max_length=500)
+    android_face_terminal_enabled: bool | None = None
 
 
 class MeOut(BaseModel):
