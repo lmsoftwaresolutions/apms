@@ -20,6 +20,7 @@ def branch_to_out(branch: Branch) -> BranchOut:
         geofence_longitude=branch.geofence_longitude,
         geofence_radius_m=branch.geofence_radius_m,
         allowed_bssids=branch.allowed_bssids,
+        weekly_off_days=list(branch.weekly_off_days) if branch.weekly_off_days is not None else [6],
         is_active=branch.is_active,
     )
 
@@ -40,6 +41,7 @@ async def create_branch(session: AsyncSession, tenant_id: UUID, payload: BranchC
         geofence_longitude=payload.geofence_longitude,
         geofence_radius_m=payload.geofence_radius_m,
         allowed_bssids=payload.allowed_bssids,
+        weekly_off_days=payload.weekly_off_days,
         is_active=True,
         created_at=datetime.now(UTC),
     )
@@ -73,6 +75,7 @@ async def update_branch(
             geofence_longitude=payload.geofence_longitude,
             geofence_radius_m=payload.geofence_radius_m,
             allowed_bssids=payload.allowed_bssids,
+            weekly_off_days=payload.weekly_off_days,
             update_geofence_fields=payload.model_fields_set,
         )
     except IntegrityError as exc:

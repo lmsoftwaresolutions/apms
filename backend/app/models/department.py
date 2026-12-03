@@ -2,6 +2,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import ForeignKey, ForeignKeyConstraint, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -31,6 +32,7 @@ class Department(Base):
     name: Mapped[str]
     code: Mapped[str]
     parent_dept_id: Mapped[UUID | None] = mapped_column(default=None)
+    weekly_off_days: Mapped[list[int] | None] = mapped_column(JSONB, default=None)
     is_active: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime]
 

@@ -25,6 +25,7 @@ def department_to_out(dept: Department) -> DepartmentOut:
         name=dept.name,
         code=dept.code,
         parent_dept_id=dept.parent_dept_id,
+        weekly_off_days=list(dept.weekly_off_days) if dept.weekly_off_days is not None else None,
         is_active=dept.is_active,
     )
 
@@ -76,6 +77,7 @@ async def create_department(
         name=payload.name,
         code=payload.code,
         parent_dept_id=payload.parent_dept_id,
+        weekly_off_days=payload.weekly_off_days,
         is_active=True,
         created_at=datetime.now(UTC),
     )
@@ -171,6 +173,8 @@ async def update_department(
             code=payload.code,
             parent_dept_id=payload.parent_dept_id,
             update_parent_dept_id=update_parent,
+            weekly_off_days=payload.weekly_off_days,
+            update_weekly_off_days="weekly_off_days" in payload.model_fields_set,
             is_active=payload.is_active,
         )
     except IntegrityError as exc:

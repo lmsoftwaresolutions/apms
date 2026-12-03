@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import ProblemError
 from app.models.roster import DatedShiftInstance, RosterPattern
 from app.models.shift import ShiftTemplate
+from app.modules.branches import repository as branch_repo
+from app.modules.departments import repository as dept_repo
 from app.modules.employees import repository as employee_repo
 from app.modules.roster.repository import (
     create_roster_pattern,
@@ -241,8 +243,40 @@ async def materialize_roster(
 
     total_created = 0
     now = datetime.now(timezone.utc)
+    emp_rest_cache: dict[UUID, list[int]] = {}
+    branch_off_cache: dict[UUID, list[int]] = {}
+    dept_off_cache: dict[UUID, list[int] | None] = {}
+
+    async def _effective_rest_weekdays(employee_id: UUID) -> list[int]:
+        if payload.rest_weekdays is not None:
+            return payload.rest_weekdays
+        if employee_id in emp_rest_cache:
+            return emp_rest_cache[employee_id]
+        emp = await employee_repo.get_employee_by_id(session, tenant_id, employee_id)
+        days: list[int] = []
+        if emp is not None:
+            if emp.department_id is not None:
+                if emp.department_id not in dept_off_cache:
+                    dept = await dept_repo.get_department_by_id(session, tenant_id, emp.department_id)
+                    dept_off_cache[emp.department_id] = (
+                        list(dept.weekly_off_days) if dept is not None and dept.weekly_off_days is not None else None
+                    )
+                dept_days = dept_off_cache[emp.department_id]
+                if dept_days is not None:
+                    emp_rest_cache[employee_id] = dept_days
+                    return dept_days
+            if emp.branch_id is not None:
+                if emp.branch_id not in branch_off_cache:
+                    branch = await branch_repo.get_branch_by_id(session, tenant_id, emp.branch_id)
+                    branch_off_cache[emp.branch_id] = (
+                        list(branch.weekly_off_days) if branch is not None and branch.weekly_off_days is not None else []
+                    )
+                days = branch_off_cache[emp.branch_id]
+        emp_rest_cache[employee_id] = days
+        return days
 
     for emp_id in payload.employee_ids:
+        employee_rest_weekdays = await _effective_rest_weekdays(emp_id) if single_template is not None else []
         for day_idx in range(payload.days):
             current_date = payload.start_date + timedelta(days=day_idx)
 
@@ -273,7 +307,7 @@ async def materialize_roster(
                     raw_tid = mapping_entry["shift_template_id"]
                     target_template_id = UUID(raw_tid) if isinstance(raw_tid, str) else raw_tid
             elif single_template is not None:
-                if payload.rest_weekdays and current_date.weekday() in payload.rest_weekdays:
+                if employee_rest_weekdays and current_date.weekday() in employee_rest_weekdays:
                     is_rest_day = True
                     status_val = "REST_DAY"
                 else:

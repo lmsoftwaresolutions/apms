@@ -20,6 +20,7 @@ import { MobileGeoPunchPage } from "./modules/ess/MobileGeoPunchPage";
 import { BranchGeofencePage } from "./modules/org/BranchGeofencePage";
 import { PlaceholderPage } from "./modules/common/PlaceholderPage";
 import { PoliciesPage } from "./modules/policies/PoliciesPage";
+import { LeaveConfigPage } from "./modules/leave/LeaveConfigPage";
 import { RequestsPage } from "./modules/requests/RequestsPage";
 import { OvertimePage } from "./modules/overtime/OvertimePage";
 import { NotFoundPage } from "./modules/common/NotFoundPage";
@@ -145,6 +146,14 @@ export function App() {
             element={
               <RequirePermission permissions={["policy.master.read"]}>
                 <PoliciesPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/leave-config"
+            element={
+              <RequirePermission permissions={["leave.type.manage", "leave.holiday.manage", "leave.ledger.credit", "org.branch.update", "org.department.update"]}>
+                <LeaveConfigPage />
               </RequirePermission>
             }
           />
