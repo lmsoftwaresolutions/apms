@@ -326,3 +326,73 @@ async def test_unpaid_leave_type_and_holiday_flags():
         assert hol_updated.is_paid is True
         await delete_holiday(session, tenant.id, hol.id)
         await session.rollback()
+
+
+@pytest.mark.asyncio
+async def test_get_holiday_by_id_endpoint():
+    import httpx
+    from httpx import ASGITransport
+    from sqlalchemy import select
+
+    from app.core.database import MigrateSession
+    from app.core.security import create_access_token
+    from app.main import app
+    from app.models.branch import Branch
+    from app.models.iam import Tenant, User
+
+    async with MigrateSession() as session:
+        tenant = await session.scalar(select(Tenant).where(Tenant.subdomain == "northmill"))
+        assert tenant is not None
+        branch = await session.scalar(select(Branch).where(Branch.tenant_id == tenant.id, Branch.is_active.is_(True)))
+        admin_user = await session.scalar(
+            select(User).where(User.tenant_id == tenant.id, User.email == "admin@northmill.example")
+        )
+        assert branch is not None and admin_user is not None
+        token = create_access_token(admin_user.id, tenant.id)
+
+    headers = {"Authorization": f"Bearer {token}"}
+    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        create_resp = await client.post(
+            "/api/v1/leave/holidays",
+            headers=headers,
+            json={
+                "branch_id": str(branch.id),
+                "calendar_date": "2099-11-14",
+                "name": "API Get Holiday",
+                "is_paid": True,
+            },
+        )
+        assert create_resp.status_code == 201
+        holiday_id = create_resp.json()["id"]
+
+        get_resp = await client.get(f"/api/v1/leave/holidays/{holiday_id}", headers=headers)
+        assert get_resp.status_code == 200
+        assert get_resp.json()["id"] == holiday_id
+        assert get_resp.json()["name"] == "API Get Holiday"
+
+        patch_resp = await client.patch(
+            f"/api/v1/leave/holidays/{holiday_id}",
+            headers=headers,
+            json={"calendar_date": "2099-11-15", "name": "API Edited Holiday"},
+        )
+        assert patch_resp.status_code == 200, patch_resp.text
+        assert patch_resp.json()["calendar_date"] == "2099-11-15"
+        assert patch_resp.json()["name"] == "API Edited Holiday"
+
+        del_resp = await client.delete(f"/api/v1/leave/holidays/{holiday_id}", headers=headers)
+        assert del_resp.status_code == 204
+
+        missing_resp = await client.get(f"/api/v1/leave/holidays/{holiday_id}", headers=headers)
+        assert missing_resp.status_code == 404
+
+        lt_code = f"DLT_{uuid4().hex[:4].upper()}"
+        lt_create = await client.post(
+            "/api/v1/leave/types",
+            headers=headers,
+            json={"code": lt_code, "name": "Deletable Leave Type"},
+        )
+        assert lt_create.status_code == 201, lt_create.text
+        lt_id = lt_create.json()["id"]
+
+        lt_del = await client.delete(f"/api/v1/leave/types/{lt_id}", headers=headers)
+        assert lt_del.status_code == 204

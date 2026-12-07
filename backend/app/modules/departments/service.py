@@ -186,6 +186,13 @@ async def update_department(
             409, "Department already exists", "A department with this code already exists in this branch."
         ) from exc
 
+    if "weekly_off_days" in payload.model_fields_set or (
+        "branch_id" in payload.model_fields_set and payload.branch_id is not None
+    ):
+        from app.modules.roster.service import sync_weekly_offs_for_scope
+
+        await sync_weekly_offs_for_scope(session, tenant_id, department_id=updated.id)
+
     return department_to_out(updated)
 
 

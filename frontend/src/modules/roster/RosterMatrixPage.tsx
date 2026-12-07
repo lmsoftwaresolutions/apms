@@ -16,6 +16,7 @@ import {
   DatedShiftInstance,
   Department,
   Employee,
+  HolidayItem,
   RosterPattern,
   ShiftTemplate,
 } from "../../api";
@@ -95,6 +96,7 @@ export function RosterMatrixPage() {
   const [templates, setTemplates] = useState<ShiftTemplate[]>([]);
   const [patterns, setPatterns] = useState<RosterPattern[]>([]);
   const [instances, setInstances] = useState<DatedShiftInstance[]>([]);
+  const [holidays, setHolidays] = useState<HolidayItem[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [savingFill, setSavingFill] = useState(false);
@@ -136,12 +138,19 @@ export function RosterMatrixPage() {
           api.rosterPatterns().catch(() => [] as RosterPattern[]),
           api.rosterInstances({ start_date: prevDayBeforeMonth, end_date: monthEnd }),
         ]);
+      const activeBranchList = branchList.filter((b) => b.is_active);
+      const holidayLists = await Promise.all(
+        activeBranchList.map((b) =>
+          api.holidays(b.id, monthStart, monthEnd).catch(() => [] as HolidayItem[]),
+        ),
+      );
       setBranches(branchList);
       setDepartments(deptList);
       setEmployees(empList);
       setTemplates(tplList);
       setPatterns(patternList);
       setInstances(instanceList);
+      setHolidays(holidayLists.flat());
       setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load roster matrix");
@@ -157,6 +166,9 @@ export function RosterMatrixPage() {
   const activeBranches = branches.filter((b) => b.is_active);
   const activeTemplates = templates.filter((t) => t.is_active);
   const templateMap = new Map(templates.map((t) => [t.id, t]));
+  const branchMap = new Map(branches.map((b) => [b.id, b]));
+  const deptMap = new Map(departments.map((d) => [d.id, d]));
+  const holidayMap = new Map(holidays.map((h) => [`${h.branch_id}::${h.calendar_date}`, h]));
 
   const instanceMap = new Map<string, DatedShiftInstance>();
   const empScheduleType = new Map<string, "FIXED" | "ROTATING" | "UNASSIGNED">();
@@ -680,7 +692,11 @@ export function RosterMatrixPage() {
             ))}
             <div style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
               <Badge variant="neutral">OFF</Badge>
-              <span style={{ color: "var(--text-muted)" }}>Rest Day</span>
+              <span style={{ color: "var(--text-muted)" }}>Rest Day / Weekly Off</span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
+              <Badge variant="warning">HOL</Badge>
+              <span style={{ color: "var(--text-muted)" }}>Branch Holiday</span>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
               <Badge variant="warning">CXL</Badge>
@@ -837,6 +853,16 @@ export function RosterMatrixPage() {
                     {/* Calendar Day Cells with Click-to-Select + Excel Horizontal Drag-Fill */}
                     {days.map((d, dayIdx) => {
                       const inst = instanceMap.get(`${emp.id}::${d.dateStr}`);
+                      const holiday = emp.branch_id
+                        ? holidayMap.get(`${emp.branch_id}::${d.dateStr}`)
+                        : undefined;
+                      const empDept = emp.department_id ? deptMap.get(emp.department_id) : undefined;
+                      const empBranch = emp.branch_id ? branchMap.get(emp.branch_id) : undefined;
+                      const effectiveWeeklyOffs =
+                        empDept?.weekly_off_days ?? empBranch?.weekly_off_days ?? [];
+                      const isConfiguredWeeklyOff = effectiveWeeklyOffs.includes(
+                        pythonWeekday(d.dateStr),
+                      );
                       const tpl =
                         inst && inst.shift_template_id
                           ? templateMap.get(inst.shift_template_id)
@@ -883,9 +909,11 @@ export function RosterMatrixPage() {
                               ? "rgba(37, 99, 235, 0.16)"
                               : isSelected
                                 ? "var(--color-primary-bg)"
-                                : d.isWeekend
-                                  ? "var(--bg-subtle)"
-                                  : undefined,
+                                : holiday
+                                  ? "rgba(245, 158, 11, 0.1)"
+                                  : d.isWeekend
+                                    ? "var(--bg-subtle)"
+                                    : undefined,
                             outline: isInDragRange
                               ? "2px dashed var(--color-primary)"
                               : isSelected
@@ -894,13 +922,33 @@ export function RosterMatrixPage() {
                             outlineOffset: "-2px",
                           }}
                         >
-                          {inst ? (
+                          {holiday && !(inst?.is_adhoc_modified || inst?.status === "CANCELLED_PAID") ? (
+                            <span
+                              title={`${holiday.name} (${holiday.is_paid ? "Paid Holiday" : "Unpaid Holiday"})${inst && !inst.is_rest_day ? ` · Base shift: ${compactLabel}` : ""}`}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                minWidth: "44px",
+                                padding: "0.24rem 0.35rem",
+                                borderRadius: "6px",
+                                fontSize: "0.72rem",
+                                fontWeight: 600,
+                                fontFamily: "var(--font-mono)",
+                                background: "var(--color-warning-bg)",
+                                color: "var(--color-warning-fg)",
+                                border: "1px solid var(--color-warning-border)",
+                              }}
+                            >
+                              HOL
+                            </span>
+                          ) : inst ? (
                             <span
                               onMouseDown={(e) => {
                                 if (e.button !== 0) return;
                                 startHorizontalDrag(emp.id, dayIdx, inst);
                               }}
-                              title={`${tpl?.code || "SHIFT"} — ${tpl?.name || "Scheduled"} (Drag horizontally to copy)`}
+                              title={`${tpl?.code || "SHIFT"} — ${tpl?.name || "Scheduled"}${holiday ? ` · Holiday: ${holiday.name} (${holiday.is_paid ? "Paid" : "Unpaid"})` : ""} (Drag horizontally to copy)`}
                               style={{
                                 display: "inline-flex",
                                 alignItems: "center",
@@ -949,6 +997,26 @@ export function RosterMatrixPage() {
                               }}
                             >
                               {dragFill.label}
+                            </span>
+                          ) : isConfiguredWeeklyOff ? (
+                            <span
+                              title="Configured Weekly Off"
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                minWidth: "44px",
+                                padding: "0.24rem 0.35rem",
+                                borderRadius: "6px",
+                                fontSize: "0.72rem",
+                                fontWeight: 600,
+                                fontFamily: "var(--font-mono)",
+                                background: "var(--bg-active)",
+                                color: "var(--text-muted)",
+                                border: "1px dashed var(--border-default)",
+                              }}
+                            >
+                              OFF
                             </span>
                           ) : null}
 

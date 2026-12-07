@@ -96,6 +96,11 @@ async def update_branch(
     except IntegrityError as exc:
         raise ProblemError(409, "Branch already exists", "A branch with this code already exists.") from exc
 
+    if "weekly_off_days" in payload.model_fields_set and payload.weekly_off_days is not None:
+        from app.modules.roster.service import sync_weekly_offs_for_scope
+
+        await sync_weekly_offs_for_scope(session, tenant_id, branch_id=updated.id)
+
     return branch_to_out(updated)
 
 

@@ -10,7 +10,7 @@ from app.api.deps import CurrentUser, SessionDep, require_permission
 from app.core.errors import ProblemError
 from app.modules.employees import repository as emp_repo
 from app.modules.leave.ledger import sandwiched_dates
-from app.modules.leave.repository import list_holidays, list_leave_types, list_requests
+from app.modules.leave.repository import get_holiday, list_holidays, list_leave_types, list_requests
 from app.modules.leave.service import (
     create_holiday,
     create_leave_request,
@@ -197,6 +197,24 @@ async def holidays(
         }
         for row in rows
     ]
+
+
+@router.get("/holidays/{holiday_id}")
+async def holiday_detail(
+    holiday_id: UUID,
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("leave.request.read", "leave.holiday.manage"))],
+) -> dict[str, object]:
+    row = await get_holiday(session, current.tenant_id, holiday_id)
+    if row is None:
+        raise ProblemError(404, "Holiday not found", "The holiday is not in this tenant.")
+    return {
+        "id": str(row.id),
+        "branch_id": str(row.branch_id),
+        "calendar_date": row.calendar_date.isoformat(),
+        "name": row.name,
+        "is_paid": row.is_paid,
+    }
 
 
 @router.patch("/holidays/{holiday_id}")
