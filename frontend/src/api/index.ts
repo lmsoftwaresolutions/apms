@@ -25,6 +25,8 @@ export type Branch = {
   geofence_latitude?: number | null;
   geofence_longitude?: number | null;
   geofence_radius_m?: number | null;
+  geofence_department_ids?: string[] | null;
+  geofence_employee_ids?: string[] | null;
   allowed_bssids?: string[] | null;
   weekly_off_days?: number[];
   weekly_off_paid?: boolean;
@@ -862,6 +864,8 @@ export const api = {
         | "geofence_latitude"
         | "geofence_longitude"
         | "geofence_radius_m"
+        | "geofence_department_ids"
+        | "geofence_employee_ids"
         | "allowed_bssids"
         | "weekly_off_days"
         | "weekly_off_paid"
@@ -984,6 +988,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  policyDuplicates: () =>
+    request<{ policy_ids: string[]; codes: string[]; names: string[] }[]>("/api/v1/policies/duplicates"),
   policies: (isActive?: boolean) =>
     request<AttendancePolicy[]>(
       isActive !== undefined ? `/api/v1/policies?is_active=${String(isActive)}` : "/api/v1/policies",

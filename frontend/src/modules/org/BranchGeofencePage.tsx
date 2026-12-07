@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { MapPin, Navigation, Save, RefreshCw, CheckCircle2, AlertTriangle, ShieldCheck } from "lucide-react";
-import { api, Branch } from "../../api";
+import { api, Branch, Department, Employee } from "../../api";
+import { GeofenceMap } from "./GeofenceMap";
 import { useAuth } from "../../context/AuthContext";
 import { Button } from "../../components/common/Button";
 import { Badge } from "../../components/common/Badge";
@@ -26,6 +27,10 @@ export function BranchGeofencePage() {
   const [successMsg, setSuccessMsg] = useState("");
 
   const [selectedBranchId, setSelectedBranchId] = useState<string>("");
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [departmentIds, setDepartmentIds] = useState<string[]>([]);
+  const [employeeIds, setEmployeeIds] = useState<string[]>([]);
   const [lat, setLat] = useState<string>("");
   const [lon, setLon] = useState<string>("");
   const [radiusM, setRadiusM] = useState<string>("150");
@@ -40,8 +45,14 @@ export function BranchGeofencePage() {
   async function loadBranches() {
     setLoading(true);
     try {
-      const data = await api.branches();
+      const [data, departmentRows, employeeRows] = await Promise.all([
+        api.branches(),
+        api.departments().catch(() => [] as Department[]),
+        api.employeesList({ is_active: true }).catch(() => [] as Employee[]),
+      ]);
       setBranches(data);
+      setDepartments(departmentRows.filter((row) => row.is_active));
+      setEmployees(employeeRows);
       if (data.length > 0 && !selectedBranchId) {
         selectBranch(data[0]);
       } else if (selectedBranchId) {
@@ -58,6 +69,8 @@ export function BranchGeofencePage() {
 
   function selectBranch(b: Branch) {
     setSelectedBranchId(b.id);
+    setDepartmentIds(b.geofence_department_ids ?? []);
+    setEmployeeIds(b.geofence_employee_ids ?? []);
     setLat(b.geofence_latitude != null ? String(b.geofence_latitude) : "");
     setLon(b.geofence_longitude != null ? String(b.geofence_longitude) : "");
     setRadiusM(b.geofence_radius_m != null ? String(b.geofence_radius_m) : "150");
@@ -88,6 +101,8 @@ export function BranchGeofencePage() {
         geofence_latitude: parsedLat,
         geofence_longitude: parsedLon,
         geofence_radius_m: parsedRadius,
+        geofence_department_ids: departmentIds,
+        geofence_employee_ids: employeeIds,
       });
       setSuccessMsg("Geofence boundary saved.");
       await loadBranches();
@@ -135,6 +150,23 @@ export function BranchGeofencePage() {
 
   const effectiveRadius = parseInt(radiusM, 10) || selectedBranch?.geofence_radius_m || 150;
   const isInside = testDistance !== null && testDistance <= effectiveRadius;
+  const parsedLat = lat.trim() !== "" && Number.isFinite(Number(lat)) ? Number(lat) : null;
+  const parsedLon = lon.trim() !== "" && Number.isFinite(Number(lon)) ? Number(lon) : null;
+  const parsedRadius = Number(radiusM);
+  const branchDepartments = departments.filter((row) => row.branch_id === selectedBranchId);
+  const branchEmployees = employees.filter((row) => row.branch_id === selectedBranchId);
+  const duplicateFence = branches.find((branch) => {
+    if (branch.id === selectedBranchId || parsedLat === null || parsedLon === null) return false;
+    return (
+      branch.geofence_latitude?.toFixed(6) === parsedLat.toFixed(6) &&
+      branch.geofence_longitude?.toFixed(6) === parsedLon.toFixed(6) &&
+      branch.geofence_radius_m === parsedRadius
+    );
+  });
+
+  function toggleId(id: string, current: string[], setCurrent: (next: string[]) => void) {
+    setCurrent(current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  }
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem", padding: "1.5rem" }}>
@@ -146,7 +178,7 @@ export function BranchGeofencePage() {
             Branch Geofence Registry (M19)
           </h1>
           <p style={{ margin: "0.25rem 0 0 0", color: "var(--text-secondary)", fontSize: "0.875rem" }}>
-            Set the coordinates and radius that a mobile punch must fall inside.
+            Set the circle a mobile punch must fall inside, and choose who that circle applies to.
           </p>
         </div>
         <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
@@ -245,6 +277,73 @@ export function BranchGeofencePage() {
               />
             </Field>
           </div>
+
+          {parsedLat !== null && parsedLon !== null ? (
+            <div>
+              <div style={{ fontSize: "0.8rem", fontWeight: 600, marginBottom: "0.35rem" }}>Map</div>
+              <p style={{ margin: "0 0 0.5rem", fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                Click the map to move the center. The circle is the allowed radius.
+              </p>
+              <GeofenceMap
+                latitude={parsedLat}
+                longitude={parsedLon}
+                radiusM={Number.isFinite(parsedRadius) ? parsedRadius : 150}
+                onPick={(nextLat, nextLon) => {
+                  setLat(nextLat.toFixed(6));
+                  setLon(nextLon.toFixed(6));
+                }}
+              />
+            </div>
+          ) : null}
+
+          <div>
+            <div style={{ fontSize: "0.8rem", fontWeight: 600, marginBottom: "0.25rem" }}>Who must be inside</div>
+            <p style={{ margin: "0 0 0.6rem", fontSize: "0.75rem", color: "var(--text-muted)" }}>
+              Leave both lists clear to apply this circle to the whole branch. A selection limits it to those departments and employees.
+            </p>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "1rem" }}>
+              <fieldset style={{ border: "1px solid var(--border-default)", borderRadius: "8px", padding: "0.75rem" }}>
+                <legend style={{ fontSize: "0.8rem", padding: "0 0.25rem" }}>Departments</legend>
+                {branchDepartments.length === 0 ? (
+                  <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>No departments in this branch.</span>
+                ) : (
+                  branchDepartments.map((department) => (
+                    <label key={department.id} style={{ display: "flex", gap: "0.45rem", alignItems: "center", fontSize: "0.85rem", marginBottom: "0.35rem" }}>
+                      <input
+                        type="checkbox"
+                        checked={departmentIds.includes(department.id)}
+                        onChange={() => toggleId(department.id, departmentIds, setDepartmentIds)}
+                      />
+                      {department.name}
+                    </label>
+                  ))
+                )}
+              </fieldset>
+              <fieldset style={{ border: "1px solid var(--border-default)", borderRadius: "8px", padding: "0.75rem", maxHeight: "220px", overflow: "auto" }}>
+                <legend style={{ fontSize: "0.8rem", padding: "0 0.25rem" }}>Employees</legend>
+                {branchEmployees.length === 0 ? (
+                  <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>No employees in this branch.</span>
+                ) : (
+                  branchEmployees.map((employee) => (
+                    <label key={employee.id} style={{ display: "flex", gap: "0.45rem", alignItems: "center", fontSize: "0.85rem", marginBottom: "0.35rem" }}>
+                      <input
+                        type="checkbox"
+                        checked={employeeIds.includes(employee.id)}
+                        onChange={() => toggleId(employee.id, employeeIds, setEmployeeIds)}
+                      />
+                      {employee.employee_code} · {employee.full_name}
+                    </label>
+                  ))
+                )}
+              </fieldset>
+            </div>
+          </div>
+
+          {duplicateFence ? (
+            <div style={{ fontSize: "0.85rem", color: "var(--color-warning-fg, var(--color-danger))" }}>
+              {duplicateFence.name} already uses this center and radius.
+            </div>
+          ) : null}
 
           {/* Action Row */}
           {can("org.branch.update") && (

@@ -24,9 +24,10 @@ class BranchOut(BaseModel):
     geofence_latitude: float | None = None
     geofence_longitude: float | None = None
     geofence_radius_m: int | None = None
+    geofence_department_ids: list[UUID] | None = None
+    geofence_employee_ids: list[UUID] | None = None
     allowed_bssids: list[str] | None = None
-    weekly_off_days: list[int] = Field(default_factory=lambda: [6])
-    weekly_off_paid: bool = True
+    weekly_off_days: list[int] = Field(default_factory=list)
     weekly_off_paid: bool = True
     is_active: bool
 
@@ -38,8 +39,10 @@ class BranchCreate(BaseModel):
     geofence_latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
     geofence_longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
     geofence_radius_m: int | None = Field(default=None, ge=10, le=50000)
+    geofence_department_ids: list[UUID] | None = None
+    geofence_employee_ids: list[UUID] | None = None
     allowed_bssids: list[str] | None = None
-    weekly_off_days: list[int] = Field(default_factory=lambda: [6])
+    weekly_off_days: list[int] = Field(default_factory=list)
     weekly_off_paid: bool = True
 
     @field_validator("weekly_off_days")
@@ -55,6 +58,8 @@ class BranchUpdate(BaseModel):
     geofence_latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
     geofence_longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
     geofence_radius_m: int | None = Field(default=None, ge=10, le=50000)
+    geofence_department_ids: list[UUID] | None = None
+    geofence_employee_ids: list[UUID] | None = None
     allowed_bssids: list[str] | None = None
     weekly_off_days: list[int] | None = None
     weekly_off_paid: bool | None = None

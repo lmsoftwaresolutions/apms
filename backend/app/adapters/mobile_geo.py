@@ -51,6 +51,7 @@ class MobileGeoAdapter(BasePunchAdapter):
             "accuracy_m",
             "bssid",
             "geofence_verified",
+            "geofence_applied",
             "distance_m",
             "branch_id",
             "branch_radius_m",

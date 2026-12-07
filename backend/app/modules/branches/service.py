@@ -19,8 +19,10 @@ def branch_to_out(branch: Branch) -> BranchOut:
         geofence_latitude=branch.geofence_latitude,
         geofence_longitude=branch.geofence_longitude,
         geofence_radius_m=branch.geofence_radius_m,
+        geofence_department_ids=list(branch.geofence_department_ids or []),
+        geofence_employee_ids=list(branch.geofence_employee_ids or []),
         allowed_bssids=branch.allowed_bssids,
-        weekly_off_days=list(branch.weekly_off_days) if branch.weekly_off_days is not None else [6],
+        weekly_off_days=list(branch.weekly_off_days) if branch.weekly_off_days is not None else [],
         weekly_off_paid=bool(branch.weekly_off_paid),
         is_active=branch.is_active,
     )
@@ -63,6 +65,14 @@ async def update_branch(
     branch = await branch_repo.get_branch_by_id(session, tenant_id, branch_id)
     if branch is None:
         raise ProblemError(404, "Branch not found", "No branch with that id exists in this tenant.")
+    if "geofence_department_ids" in payload.model_fields_set or "geofence_employee_ids" in payload.model_fields_set:
+        await _require_geofence_targets(
+            session,
+            tenant_id,
+            branch_id,
+            payload.geofence_department_ids or [],
+            payload.geofence_employee_ids or [],
+        )
 
     try:
         updated = await branch_repo.update_branch_fields(
@@ -76,6 +86,8 @@ async def update_branch(
             geofence_latitude=payload.geofence_latitude,
             geofence_longitude=payload.geofence_longitude,
             geofence_radius_m=payload.geofence_radius_m,
+            geofence_department_ids=[str(item) for item in payload.geofence_department_ids or []],
+            geofence_employee_ids=[str(item) for item in payload.geofence_employee_ids or []],
             allowed_bssids=payload.allowed_bssids,
             weekly_off_days=payload.weekly_off_days,
             weekly_off_paid=payload.weekly_off_paid,
@@ -85,6 +97,34 @@ async def update_branch(
         raise ProblemError(409, "Branch already exists", "A branch with this code already exists.") from exc
 
     return branch_to_out(updated)
+
+
+async def _require_geofence_targets(
+    session: AsyncSession,
+    tenant_id: UUID,
+    branch_id: UUID,
+    department_ids: list[UUID],
+    employee_ids: list[UUID],
+) -> None:
+    from app.modules.departments.repository import get_department_by_id
+    from app.modules.employees.repository import get_employee_by_id
+
+    for department_id in department_ids:
+        department = await get_department_by_id(session, tenant_id, department_id)
+        if department is None or department.branch_id != branch_id:
+            raise ProblemError(
+                422,
+                "Department is not in this branch",
+                "Choose departments that belong to the branch whose geofence you are editing.",
+            )
+    for employee_id in employee_ids:
+        employee = await get_employee_by_id(session, tenant_id, employee_id)
+        if employee is None or employee.branch_id != branch_id:
+            raise ProblemError(
+                422,
+                "Employee is not in this branch",
+                "Choose employees that belong to the branch whose geofence you are editing.",
+            )
 
 
 async def delete_branch(session: AsyncSession, tenant_id: UUID, branch_id: UUID) -> None:

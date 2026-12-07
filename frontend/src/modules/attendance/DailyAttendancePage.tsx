@@ -142,7 +142,7 @@ export function DailyAttendancePage() {
   function statusBadgeVariant(status: string): "success" | "warning" | "danger" | "info" | "neutral" {
     if (status === "PRESENT") return "success";
     if (status === "HALF_DAY" || status === "NEEDS_REVIEW") return "warning";
-    if (status === "ABSENT") return "danger";
+    if (status === "ABSENT" || status === "UNPAID_HOLIDAY" || status === "UNPAID_WEEKLY_OFF") return "danger";
     if (status === "REST_DAY") return "info";
     return "neutral";
   }
@@ -325,6 +325,8 @@ export function DailyAttendancePage() {
           <option value="HALF_DAY">HALF_DAY</option>
           <option value="ABSENT">ABSENT</option>
           <option value="REST_DAY">REST_DAY</option>
+          <option value="UNPAID_WEEKLY_OFF">UNPAID_WEEKLY_OFF</option>
+          <option value="UNPAID_HOLIDAY">UNPAID_HOLIDAY</option>
           <option value="NEEDS_REVIEW">NEEDS_REVIEW</option>
         </select>
 

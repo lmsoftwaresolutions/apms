@@ -101,7 +101,7 @@ export function LeaveConfigPage() {
   const [weeklyBranchId, setWeeklyBranchId] = useState("");
   const [weeklyDeptId, setWeeklyDeptId] = useState("");
   const [weeklyInheritBranch, setWeeklyInheritBranch] = useState(true);
-  const [weeklyDaysDraft, setWeeklyDaysDraft] = useState<number[]>([6]);
+  const [weeklyDaysDraft, setWeeklyDaysDraft] = useState<number[]>([]);
   const [weeklyPaidDraft, setWeeklyPaidDraft] = useState(true);
   const [weeklySaving, setWeeklySaving] = useState(false);
 
@@ -144,7 +144,7 @@ export function LeaveConfigPage() {
         if (!allocBranchId) setAllocBranchId(activeBranches[0].id);
         if (!weeklyBranchId) {
           setWeeklyBranchId(activeBranches[0].id);
-          setWeeklyDaysDraft(activeBranches[0].weekly_off_days ?? [6]);
+          setWeeklyDaysDraft(activeBranches[0].weekly_off_days ?? []);
         }
       }
       if (!allocDeptId && activeDepts.length > 0) {
@@ -174,7 +174,7 @@ export function LeaveConfigPage() {
     if (weeklyScope === "BRANCH") {
       const branch = branches.find((b) => b.id === weeklyBranchId);
       if (branch) {
-        setWeeklyDaysDraft(branch.weekly_off_days ?? [6]);
+        setWeeklyDaysDraft(branch.weekly_off_days ?? []);
         setWeeklyPaidDraft(branch.weekly_off_paid ?? true);
       }
       return;
@@ -184,7 +184,7 @@ export function LeaveConfigPage() {
       const parentBranch = branches.find((b) => b.id === dept.branch_id);
       const inherit = dept.weekly_off_days === null || dept.weekly_off_days === undefined;
       setWeeklyInheritBranch(inherit);
-      setWeeklyDaysDraft(inherit ? (parentBranch?.weekly_off_days ?? [6]) : dept.weekly_off_days!);
+      setWeeklyDaysDraft(inherit ? (parentBranch?.weekly_off_days ?? []) : dept.weekly_off_days!);
       setWeeklyPaidDraft(
         dept.weekly_off_paid !== null && dept.weekly_off_paid !== undefined
           ? dept.weekly_off_paid
@@ -1004,7 +1004,10 @@ export function LeaveConfigPage() {
             )}
 
             <div>
-              <div style={{ fontSize: "0.8rem", fontWeight: 600, marginBottom: "0.5rem" }}>Weekly Off Days</div>
+              <div style={{ fontSize: "0.8rem", fontWeight: 600, marginBottom: "0.25rem" }}>Weekly Off Days</div>
+              <p style={{ margin: "0 0 0.5rem", fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                No weekday is off until you select it. A selected weekly off is paid unless you mark it unpaid.
+              </p>
               <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
                 {WEEKDAYS.map((day) => {
                   const selected = weeklyDaysDraft.includes(day.index);

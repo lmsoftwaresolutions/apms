@@ -15,6 +15,7 @@ from app.modules.attendance.repository import (
     list_attendance_records,
 )
 from app.modules.branches import repository as branch_repo
+from app.modules.branches.geofence import geofence_applies
 from app.modules.departments import repository as dept_repo
 from app.modules.designations import repository as desig_repo
 from app.modules.employees import repository as emp_repo
@@ -295,6 +296,7 @@ class FacePunchRequest(BaseModel):
     longitude: float = Field(ge=-180.0, le=180.0)
     accuracy_m: float | None = Field(default=None, ge=0.0)
     match_outcome: str = Field(pattern=r"^(MATCHED|UNMATCHED)$")
+    biometric_method: str = Field(default="FACE", pattern=r"^(FACE|FINGERPRINT)$")
 
 
 def _require_inside_geofence(branch: object | None, latitude: float, longitude: float) -> tuple[float, int]:
@@ -319,6 +321,19 @@ def _require_inside_geofence(branch: object | None, latitude: float, longitude: 
             f"This punch is {distance_m} m from the branch. The allowed radius is {radius_m} m.",
         )
     return distance_m, int(radius_m)
+
+
+def _geofence_for_punch(
+    branch: object | None,
+    employee: object,
+    latitude: float,
+    longitude: float,
+) -> tuple[float | None, int | None, bool]:
+    """Return distance, radius, and whether this employee must be inside the fence."""
+    if branch is None or not geofence_applies(branch, employee):
+        return None, None, False
+    distance_m, radius_m = _require_inside_geofence(branch, latitude, longitude)
+    return distance_m, radius_m, True
 
 
 @router.get("/mobile-punch/context")
@@ -354,6 +369,7 @@ async def ess_mobile_punch_context(
             "geofence_latitude": branch.geofence_latitude,
             "geofence_longitude": branch.geofence_longitude,
             "geofence_radius_m": branch.geofence_radius_m,
+            "geofence_applies": geofence_applies(branch, emp),
         },
         "android_face_terminal_enabled": face_enabled,
         "today_punches": [
@@ -383,7 +399,9 @@ async def ess_mobile_punch(
         else None
     )
 
-    distance_m, branch_radius_m = _require_inside_geofence(branch, payload.latitude, payload.longitude)
+    distance_m, branch_radius_m, fence_applied = _geofence_for_punch(
+        branch, emp, payload.latitude, payload.longitude
+    )
 
     punch_time = datetime.now(UTC)
     raw_payload = {
@@ -394,7 +412,8 @@ async def ess_mobile_punch(
         "longitude": payload.longitude,
         "accuracy_m": payload.accuracy_m,
         "distance_m": distance_m,
-        "geofence_verified": True,
+        "geofence_verified": fence_applied,
+        "geofence_applied": fence_applied,
         "branch_id": str(branch.id) if branch else None,
         "branch_radius_m": branch_radius_m,
     }
@@ -410,7 +429,8 @@ async def ess_mobile_punch(
         "punch_direction": payload.punch_direction,
         "distance_m": distance_m,
         "branch_radius_m": branch_radius_m,
-        "geofence_verified": True,
+        "geofence_verified": fence_applied,
+        "geofence_applied": fence_applied,
         "ingest": ingest_res.model_dump(mode="json"),
     }
 
@@ -427,10 +447,11 @@ async def ess_face_punch(
     stay on the phone. A disabled source writes nothing.
     """
     if payload.match_outcome != "MATCHED":
+        kind = "Fingerprint" if payload.biometric_method == "FINGERPRINT" else "Face"
         raise ProblemError(
             422,
-            "Face was not recognized",
-            "Only a match on the phone can record a punch. Nothing was recorded.",
+            f"{kind} was not recognized",
+            "Only a match on the phone can record a punch. The template stays on the phone. Nothing was recorded.",
         )
     tenant = await session.get(Tenant, current.tenant_id)
     if tenant is None or not tenant.android_face_terminal_enabled:
@@ -445,7 +466,9 @@ async def ess_face_punch(
         if emp.branch_id is not None
         else None
     )
-    distance_m, branch_radius_m = _require_inside_geofence(branch, payload.latitude, payload.longitude)
+    distance_m, branch_radius_m, fence_applied = _geofence_for_punch(
+        branch, emp, payload.latitude, payload.longitude
+    )
     punch_time = datetime.now(UTC)
     raw_payload = {
         "employee_code": emp.employee_code,
@@ -455,8 +478,10 @@ async def ess_face_punch(
         "longitude": payload.longitude,
         "accuracy_m": payload.accuracy_m,
         "match_outcome": "MATCHED",
+        "biometric_method": payload.biometric_method,
         "distance_m": distance_m,
-        "geofence_verified": True,
+        "geofence_verified": fence_applied,
+        "geofence_applied": fence_applied,
         "branch_id": str(branch.id) if branch else None,
         "branch_radius_m": branch_radius_m,
     }
@@ -471,9 +496,11 @@ async def ess_face_punch(
         "punch_time": punch_time.isoformat(),
         "punch_direction": payload.punch_direction,
         "match_outcome": "MATCHED",
+        "biometric_method": payload.biometric_method,
         "distance_m": distance_m,
         "branch_radius_m": branch_radius_m,
-        "geofence_verified": True,
+        "geofence_verified": fence_applied,
+        "geofence_applied": fence_applied,
         "ingest": ingest_res.model_dump(mode="json"),
     }
 

@@ -198,20 +198,50 @@ async def test_bulk_leave_credit_endpoint():
     from app.main import app
     from app.models.employee import Employee
     from app.models.iam import Tenant, User
-    from app.models.leave import LeaveType
+    from app.models.leave import LeaveTransaction, LeaveType
+    from app.modules.leave.service import create_leave_type
 
+    credit_day = date(2098, 3, 17)
     async with MigrateSession() as session:
         tenant = await session.scalar(select(Tenant).where(Tenant.subdomain == "northmill"))
         assert tenant is not None
-        admin_user = await session.scalar(select(User).where(User.tenant_id == tenant.id, User.is_active.is_(True)))
+        admin_user = await session.scalar(
+            select(User).where(User.tenant_id == tenant.id, User.email == "admin@northmill.example")
+        )
         assert admin_user is not None
         employees = (
-            await session.scalars(select(Employee).where(Employee.tenant_id == tenant.id, Employee.is_active.is_(True)).limit(2))
+            await session.scalars(
+                select(Employee).where(Employee.tenant_id == tenant.id, Employee.is_active.is_(True)).limit(2)
+            )
         ).all()
+        assert employees, "northmill has no active employee to credit"
         lt = await session.scalar(select(LeaveType).where(LeaveType.tenant_id == tenant.id))
-        if not employees or lt is None:
-            return
+        if lt is None:
+            lt = await create_leave_type(
+                session,
+                tenant.id,
+                f"BLK_{uuid4().hex[:4].upper()}",
+                "Bulk Credit Test",
+                False,
+                False,
+            )
+            await session.commit()
+        prior_ids = set(
+            (
+                await session.scalars(
+                    select(LeaveTransaction.id).where(
+                        LeaveTransaction.tenant_id == tenant.id,
+                        LeaveTransaction.leave_type_id == lt.id,
+                        LeaveTransaction.calendar_date == credit_day,
+                        LeaveTransaction.employee_id.in_([emp.id for emp in employees]),
+                    )
+                )
+            ).all()
+        )
         headers = {"Authorization": f"Bearer {create_access_token(admin_user.id, tenant.id)}"}
+        employee_ids = [emp.id for emp in employees]
+        leave_type_id = lt.id
+        tenant_id = tenant.id
 
     transport = ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -219,15 +249,32 @@ async def test_bulk_leave_credit_endpoint():
             "/api/v1/leave/credits/bulk",
             headers=headers,
             json={
-                "employee_ids": [str(emp.id) for emp in employees],
-                "leave_type_id": str(lt.id),
+                "employee_ids": [str(emp_id) for emp_id in employee_ids],
+                "leave_type_id": str(leave_type_id),
                 "days": "2.0",
-                "calendar_date": "2026-12-01",
+                "calendar_date": credit_day.isoformat(),
                 "entry_type": "CREDIT",
             },
         )
         assert resp.status_code == 201, resp.text
-        assert resp.json()["credited_count"] == len(employees)
+        assert resp.json()["credited_count"] == len(employee_ids)
+
+    async with MigrateSession() as session:
+        credited = (
+            await session.scalars(
+                select(LeaveTransaction).where(
+                    LeaveTransaction.tenant_id == tenant_id,
+                    LeaveTransaction.leave_type_id == leave_type_id,
+                    LeaveTransaction.calendar_date == credit_day,
+                    LeaveTransaction.employee_id.in_(employee_ids),
+                )
+            )
+        ).all()
+        fresh = [row for row in credited if row.id not in prior_ids]
+        assert sorted(row.employee_id for row in fresh) == sorted(employee_ids)
+        for row in fresh:
+            assert row.entry_type == "CREDIT"
+            assert Decimal(row.days) == Decimal("2.0")
 
 
 @pytest.mark.asyncio

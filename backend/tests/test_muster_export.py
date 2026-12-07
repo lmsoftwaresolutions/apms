@@ -483,6 +483,63 @@ def test_muster_weekly_off_follows_the_shift_not_the_weekday():
         shift_is_rest=True,
     )
     assert rest[0] == "WO"
+    assert rest[2] == 0.0
+
+    unpaid_rest = classify_muster_cell(
+        calendar_date=date(2026, 11, 3),
+        date_of_joining=date(2026, 1, 1),
+        attendance_status="REST_DAY",
+        worked_minutes=0,
+        leave_code=None,
+        leave_days=None,
+        leave_portion=None,
+        is_holiday=False,
+        shift_is_rest=True,
+        weekly_off_paid=False,
+    )
+    assert unpaid_rest == ("UWO", 0.0, 1.0, 0.0)
+
+    unpaid_holiday = classify_muster_cell(
+        calendar_date=date(2026, 11, 4),
+        date_of_joining=date(2026, 1, 1),
+        attendance_status="ABSENT",
+        worked_minutes=0,
+        leave_code=None,
+        leave_days=None,
+        leave_portion=None,
+        is_holiday=True,
+        shift_is_rest=False,
+        holiday_is_paid=False,
+    )
+    assert unpaid_holiday == ("UH", 0.0, 1.0, 0.0)
+
+    paid_holiday = classify_muster_cell(
+        calendar_date=date(2026, 11, 4),
+        date_of_joining=date(2026, 1, 1),
+        attendance_status=None,
+        worked_minutes=0,
+        leave_code=None,
+        leave_days=None,
+        leave_portion=None,
+        is_holiday=True,
+        shift_is_rest=False,
+        holiday_is_paid=True,
+    )
+    assert paid_holiday == ("H", 0.0, 0.0, 0.0)
+
+    worked_unpaid_holiday = classify_muster_cell(
+        calendar_date=date(2026, 11, 4),
+        date_of_joining=date(2026, 1, 1),
+        attendance_status="PRESENT",
+        worked_minutes=480,
+        leave_code=None,
+        leave_days=None,
+        leave_portion=None,
+        is_holiday=True,
+        shift_is_rest=False,
+        holiday_is_paid=False,
+    )
+    assert worked_unpaid_holiday[0] == "P"
 
 
 @pytest.mark.asyncio

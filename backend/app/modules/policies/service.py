@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ProblemError
 from app.models.policy import PolicyMaster, PolicyScopeOverride
+from app.modules.policies.duplicates import duplicate_policy_groups, rule_signature
 from app.modules.policies.repository import (
     count_shifts_using_policy,
     delete_override as repo_delete_override,
@@ -31,6 +32,7 @@ async def create_policy(session: AsyncSession, tenant_id: UUID, data: PolicyCrea
     existing = await get_policy_by_code(session, tenant_id, data.code)
     if existing is not None:
         raise ProblemError(409, "Policy code already exists", f"Policy with code '{data.code}' already exists.")
+    await _reject_duplicate_rules(session, tenant_id, data)
 
     now = datetime.now(UTC)
     policy = PolicyMaster(
@@ -72,6 +74,42 @@ async def create_policy(session: AsyncSession, tenant_id: UUID, data: PolicyCrea
         updated_at=now,
     )
     return await insert_policy(session, policy)
+
+
+async def _reject_duplicate_rules(
+    session: AsyncSession,
+    tenant_id: UUID,
+    candidate: object,
+    ignore_id: UUID | None = None,
+) -> None:
+    rows = await repo_list_policies(session, tenant_id)
+    signature = rule_signature(candidate)
+    matches = [
+        row
+        for row in rows
+        if row.id != ignore_id and rule_signature(row) == signature
+    ]
+    if not matches:
+        return
+    codes = ", ".join(row.code for row in matches)
+    raise ProblemError(
+        409,
+        "Duplicate policy",
+        f"These rules already exist on {codes}. Use that policy instead of saving a second copy.",
+    )
+
+
+def list_policy_duplicate_groups(policies: list[object]) -> list[dict[str, list[object]]]:
+    groups = []
+    for group in duplicate_policy_groups(policies):
+        groups.append(
+            {
+                "policy_ids": [row.id for row in group],
+                "codes": [row.code for row in group],
+                "names": [row.name for row in group],
+            }
+        )
+    return groups
 
 
 async def list_policies(
@@ -134,6 +172,7 @@ async def update_policy(
 
     for field, val in updates.items():
         setattr(policy, field, val)
+    await _reject_duplicate_rules(session, tenant_id, policy, ignore_id=policy.id)
 
     policy.updated_at = datetime.now(UTC)
     await session.flush()

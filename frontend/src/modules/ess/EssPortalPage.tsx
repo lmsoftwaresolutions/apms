@@ -289,7 +289,9 @@ export function EssPortalPage() {
                 ? "success"
                 : today?.status === "HALF_DAY"
                   ? "warning"
-                  : today?.status === "ABSENT"
+                  : today?.status === "ABSENT" ||
+                      today?.status === "UNPAID_HOLIDAY" ||
+                      today?.status === "UNPAID_WEEKLY_OFF"
                     ? "danger"
                     : "info"
             }

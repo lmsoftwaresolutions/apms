@@ -16,7 +16,7 @@ depends_on = None
 def upgrade() -> None:
     op.execute(
         "ALTER TABLE branches ADD COLUMN IF NOT EXISTS "
-        "weekly_off_days jsonb NOT NULL DEFAULT '[6]'::jsonb"
+        "weekly_off_days jsonb NOT NULL DEFAULT '[]'::jsonb"
     )
     op.execute(
         "ALTER TABLE branches ADD COLUMN IF NOT EXISTS "

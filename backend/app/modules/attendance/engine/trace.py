@@ -20,6 +20,8 @@ def build_explanation_trace(
     work_mode: str | None = None,
     session_target: str | None = None,
     late_penalty: dict[str, Any] | None = None,
+    holiday_is_paid: bool | None = None,
+    weekly_off_paid: bool | None = None,
 ) -> dict[str, Any]:
     """Generates immutable JSON audit trace payload per Invariant 4 and ATT-09."""
 
@@ -100,5 +102,7 @@ def build_explanation_trace(
             "anomaly_code": decision.anomaly_code,
             "assigned_status": decision.status,
             "explanation": decision.explanation,
+            "holiday_is_paid": holiday_is_paid,
+            "weekly_off_paid": weekly_off_paid,
         },
     }
