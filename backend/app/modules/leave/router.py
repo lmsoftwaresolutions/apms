@@ -32,6 +32,7 @@ class LeaveTypeCreate(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     allow_negative_balance: bool = False
     sandwich_enabled: bool = False
+    is_paid: bool = True
 
 
 class LeaveTypeUpdate(BaseModel):
@@ -39,18 +40,21 @@ class LeaveTypeUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=120)
     allow_negative_balance: bool | None = None
     sandwich_enabled: bool | None = None
+    is_paid: bool | None = None
 
 
 class HolidayCreate(BaseModel):
     branch_id: UUID
     calendar_date: date
     name: str = Field(min_length=2, max_length=160)
+    is_paid: bool = True
 
 
 class HolidayUpdate(BaseModel):
     branch_id: UUID | None = None
     calendar_date: date | None = None
     name: str | None = Field(default=None, min_length=2, max_length=160)
+    is_paid: bool | None = None
 
 
 class LeaveRequestCreate(BaseModel):
@@ -102,6 +106,7 @@ async def add_type(
         payload.name,
         payload.allow_negative_balance,
         payload.sandwich_enabled,
+        payload.is_paid,
     )
     return {"id": str(row.id), "code": row.code}
 
@@ -119,6 +124,7 @@ async def types(
             "name": row.name,
             "allow_negative_balance": row.allow_negative_balance,
             "sandwich_enabled": row.sandwich_enabled,
+            "is_paid": row.is_paid,
         }
         for row in rows
     ]
@@ -139,6 +145,7 @@ async def edit_type(
         name=payload.name,
         allow_negative_balance=payload.allow_negative_balance,
         sandwich_enabled=payload.sandwich_enabled,
+        is_paid=payload.is_paid,
     )
     return {
         "id": str(row.id),
@@ -146,6 +153,7 @@ async def edit_type(
         "name": row.name,
         "allow_negative_balance": row.allow_negative_balance,
         "sandwich_enabled": row.sandwich_enabled,
+        "is_paid": row.is_paid,
     }
 
 
@@ -165,7 +173,7 @@ async def add_holiday(
     current: Annotated[CurrentUser, Depends(require_permission("leave.holiday.manage"))],
 ) -> dict[str, str]:
     row = await create_holiday(
-        session, current.tenant_id, payload.branch_id, payload.calendar_date, payload.name
+        session, current.tenant_id, payload.branch_id, payload.calendar_date, payload.name, payload.is_paid
     )
     return {"id": str(row.id), "name": row.name}
 
@@ -177,7 +185,7 @@ async def holidays(
     branch_id: Annotated[UUID, Query()],
     start_date: Annotated[date, Query()],
     end_date: Annotated[date, Query()],
-) -> list[dict[str, str]]:
+) -> list[dict[str, object]]:
     rows = await list_holidays(session, current.tenant_id, branch_id, start_date, end_date)
     return [
         {
@@ -185,6 +193,7 @@ async def holidays(
             "branch_id": str(row.branch_id),
             "calendar_date": row.calendar_date.isoformat(),
             "name": row.name,
+            "is_paid": row.is_paid,
         }
         for row in rows
     ]
@@ -196,7 +205,7 @@ async def edit_holiday(
     payload: HolidayUpdate,
     session: SessionDep,
     current: Annotated[CurrentUser, Depends(require_permission("leave.holiday.manage"))],
-) -> dict[str, str]:
+) -> dict[str, object]:
     row = await update_holiday(
         session,
         current.tenant_id,
@@ -204,12 +213,14 @@ async def edit_holiday(
         branch_id=payload.branch_id,
         calendar_date=payload.calendar_date,
         name=payload.name,
+        is_paid=payload.is_paid,
     )
     return {
         "id": str(row.id),
         "branch_id": str(row.branch_id),
         "calendar_date": row.calendar_date.isoformat(),
         "name": row.name,
+        "is_paid": row.is_paid,
     }
 
 

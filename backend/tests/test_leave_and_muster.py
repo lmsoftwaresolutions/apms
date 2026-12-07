@@ -228,3 +228,54 @@ async def test_bulk_leave_credit_endpoint():
         )
         assert resp.status_code == 201, resp.text
         assert resp.json()["credited_count"] == len(employees)
+
+
+@pytest.mark.asyncio
+async def test_unpaid_leave_type_and_holiday_flags():
+    from sqlalchemy import select
+
+    from app.core.database import MigrateSession
+    from app.models.branch import Branch
+    from app.models.employee import Employee
+    from app.models.iam import Tenant, User
+    from app.models.leave import LeaveTransaction
+    from app.modules.leave.service import (
+        create_holiday,
+        create_leave_request,
+        create_leave_type,
+        delete_holiday,
+        delete_leave_type,
+        review_leave_request,
+        update_holiday,
+        update_leave_type,
+    )
+
+    async with MigrateSession() as session:
+        tenant = await session.scalar(select(Tenant).where(Tenant.subdomain == "northmill"))
+        assert tenant is not None
+        branch = await session.scalar(select(Branch).where(Branch.tenant_id == tenant.id, Branch.is_active.is_(True)))
+        emp = await session.scalar(select(Employee).where(Employee.tenant_id == tenant.id, Employee.is_active.is_(True)))
+        user = await session.scalar(select(User).where(User.tenant_id == tenant.id, User.is_active.is_(True)))
+        assert branch is not None and emp is not None and user is not None
+
+        lt = await create_leave_type(
+            session, tenant.id, f"LWP_{uuid4().hex[:4].upper()}", "Leave Without Pay", False, False, is_paid=False
+        )
+        assert lt.is_paid is False
+        req = await create_leave_request(
+            session, tenant.id, emp.id, lt.id, date(2099, 1, 10), date(2099, 1, 10), "FULL", "Personal unpaid day"
+        )
+        reviewed = await review_leave_request(session, tenant.id, req.id, user.id, True, "Approved LOP")
+        assert reviewed.status == "APPROVED"
+        tx = await session.scalar(select(LeaveTransaction).where(LeaveTransaction.request_id == req.id))
+        assert tx is not None and tx.entry_type == "LOP"
+
+        lt_updated = await update_leave_type(session, tenant.id, lt.id, is_paid=True)
+        assert lt_updated.is_paid is True
+
+        hol = await create_holiday(session, tenant.id, branch.id, date(2099, 1, 20), "Optional Day", is_paid=False)
+        assert hol.is_paid is False
+        hol_updated = await update_holiday(session, tenant.id, hol.id, is_paid=True)
+        assert hol_updated.is_paid is True
+        await delete_holiday(session, tenant.id, hol.id)
+        await session.rollback()

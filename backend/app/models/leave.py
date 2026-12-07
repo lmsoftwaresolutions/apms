@@ -21,6 +21,7 @@ class LeaveType(Base):
     name: Mapped[str] = mapped_column(String(120))
     allow_negative_balance: Mapped[bool] = mapped_column(Boolean, default=False)
     sandwich_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_paid: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class Holiday(Base):
@@ -41,6 +42,7 @@ class Holiday(Base):
     branch_id: Mapped[UUID]
     calendar_date: Mapped[date]
     name: Mapped[str] = mapped_column(String(160))
+    is_paid: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class LeaveRequest(Base):

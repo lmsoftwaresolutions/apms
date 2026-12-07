@@ -74,6 +74,7 @@ export function LeaveConfigPage() {
   const [typeName, setTypeName] = useState("");
   const [allowNegative, setAllowNegative] = useState(false);
   const [sandwichEnabled, setSandwichEnabled] = useState(false);
+  const [typeIsPaid, setTypeIsPaid] = useState(true);
   const [typeSaving, setTypeSaving] = useState(false);
   const [typeError, setTypeError] = useState("");
   const [deleteTypeTarget, setDeleteTypeTarget] = useState<LeaveType | null>(null);
@@ -89,6 +90,7 @@ export function LeaveConfigPage() {
   const [holidayBranchId, setHolidayBranchId] = useState("");
   const [holidayDate, setHolidayDate] = useState("");
   const [holidayName, setHolidayName] = useState("");
+  const [holidayIsPaid, setHolidayIsPaid] = useState(true);
   const [holidaySaving, setHolidaySaving] = useState(false);
   const [holidayError, setHolidayError] = useState("");
   const [deleteHolidayTarget, setDeleteHolidayTarget] = useState<HolidayItem | null>(null);
@@ -100,6 +102,7 @@ export function LeaveConfigPage() {
   const [weeklyDeptId, setWeeklyDeptId] = useState("");
   const [weeklyInheritBranch, setWeeklyInheritBranch] = useState(true);
   const [weeklyDaysDraft, setWeeklyDaysDraft] = useState<number[]>([6]);
+  const [weeklyPaidDraft, setWeeklyPaidDraft] = useState(true);
   const [weeklySaving, setWeeklySaving] = useState(false);
 
   // Simpler allocation state
@@ -172,19 +175,21 @@ export function LeaveConfigPage() {
       const branch = branches.find((b) => b.id === weeklyBranchId);
       if (branch) {
         setWeeklyDaysDraft(branch.weekly_off_days ?? [6]);
+        setWeeklyPaidDraft(branch.weekly_off_paid ?? true);
       }
       return;
     }
     const dept = departments.find((d) => d.id === weeklyDeptId);
     if (dept) {
       const parentBranch = branches.find((b) => b.id === dept.branch_id);
-      if (dept.weekly_off_days === null || dept.weekly_off_days === undefined) {
-        setWeeklyInheritBranch(true);
-        setWeeklyDaysDraft(parentBranch?.weekly_off_days ?? [6]);
-      } else {
-        setWeeklyInheritBranch(false);
-        setWeeklyDaysDraft(dept.weekly_off_days);
-      }
+      const inherit = dept.weekly_off_days === null || dept.weekly_off_days === undefined;
+      setWeeklyInheritBranch(inherit);
+      setWeeklyDaysDraft(inherit ? (parentBranch?.weekly_off_days ?? [6]) : dept.weekly_off_days!);
+      setWeeklyPaidDraft(
+        dept.weekly_off_paid !== null && dept.weekly_off_paid !== undefined
+          ? dept.weekly_off_paid
+          : (parentBranch?.weekly_off_paid ?? true),
+      );
     }
   }, [weeklyScope, weeklyBranchId, weeklyDeptId, branches, departments]);
 
@@ -266,6 +271,7 @@ export function LeaveConfigPage() {
     setTypeName("");
     setAllowNegative(false);
     setSandwichEnabled(false);
+    setTypeIsPaid(true);
     setTypeError("");
     setTypeModalOpen(true);
   }
@@ -276,6 +282,7 @@ export function LeaveConfigPage() {
     setTypeName(item.name);
     setAllowNegative(item.allow_negative_balance);
     setSandwichEnabled(item.sandwich_enabled);
+    setTypeIsPaid(item.is_paid ?? true);
     setTypeError("");
     setTypeModalOpen(true);
   }
@@ -292,6 +299,7 @@ export function LeaveConfigPage() {
           name: typeName.trim(),
           allow_negative_balance: allowNegative,
           sandwich_enabled: sandwichEnabled,
+          is_paid: typeIsPaid,
         });
         setFlash(`Updated leave type ${typeCode.trim().toUpperCase()}.`);
       } else {
@@ -300,6 +308,7 @@ export function LeaveConfigPage() {
           name: typeName.trim(),
           allow_negative_balance: allowNegative,
           sandwich_enabled: sandwichEnabled,
+          is_paid: typeIsPaid,
         });
         setFlash(`Created leave type ${typeCode.trim().toUpperCase()}.`);
       }
@@ -335,6 +344,7 @@ export function LeaveConfigPage() {
     setHolidayBranchId(selectedBranchId);
     setHolidayDate(`${selectedYear}-01-26`);
     setHolidayName("");
+    setHolidayIsPaid(true);
     setHolidayError("");
     setHolidayModalOpen(true);
   }
@@ -344,6 +354,7 @@ export function LeaveConfigPage() {
     setHolidayBranchId(item.branch_id || selectedBranchId);
     setHolidayDate(item.calendar_date);
     setHolidayName(item.name);
+    setHolidayIsPaid(item.is_paid ?? true);
     setHolidayError("");
     setHolidayModalOpen(true);
   }
@@ -359,6 +370,7 @@ export function LeaveConfigPage() {
           branch_id: holidayBranchId,
           calendar_date: holidayDate,
           name: holidayName.trim(),
+          is_paid: holidayIsPaid,
         });
         setFlash(`Updated holiday "${holidayName.trim()}".`);
       } else {
@@ -366,6 +378,7 @@ export function LeaveConfigPage() {
           branch_id: holidayBranchId,
           calendar_date: holidayDate,
           name: holidayName.trim(),
+          is_paid: holidayIsPaid,
         });
         setFlash(`Added holiday "${holidayName.trim()}".`);
       }
@@ -413,20 +426,25 @@ export function LeaveConfigPage() {
         if (!weeklyBranchId) return;
         const updated = await api.updateBranch(weeklyBranchId, {
           weekly_off_days: weeklyDaysDraft,
+          weekly_off_paid: weeklyPaidDraft,
         });
         setBranches((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
-        setFlash(`Saved branch weekly offs for ${updated.name}: ${formatWeeklyOffs(updated.weekly_off_days)}.`);
+        setFlash(
+          `Saved branch weekly offs for ${updated.name}: ${formatWeeklyOffs(updated.weekly_off_days)} (${updated.weekly_off_paid ? "Paid" : "Unpaid"}).`,
+        );
       } else {
         if (!weeklyDeptId) return;
         const nextDays = weeklyInheritBranch ? null : weeklyDaysDraft;
+        const nextPaid = weeklyInheritBranch ? null : weeklyPaidDraft;
         const updated = await api.updateDepartment(weeklyDeptId, {
           weekly_off_days: nextDays,
+          weekly_off_paid: nextPaid,
         });
         setDepartments((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
         setFlash(
           updated.weekly_off_days == null
             ? `${updated.name} now inherits its branch weekly offs.`
-            : `Saved weekly offs for ${updated.name}: ${formatWeeklyOffs(updated.weekly_off_days)}.`,
+            : `Saved weekly offs for ${updated.name}: ${formatWeeklyOffs(updated.weekly_off_days)} (${updated.weekly_off_paid ? "Paid" : "Unpaid"}).`,
         );
       }
     } catch (err) {
@@ -581,7 +599,7 @@ export function LeaveConfigPage() {
           {loading ? (
             <table className="table">
               <tbody>
-                <LoadingRow cols={5} />
+                <LoadingRow cols={6} />
               </tbody>
             </table>
           ) : leaveTypes.length === 0 ? (
@@ -596,6 +614,7 @@ export function LeaveConfigPage() {
                 <tr>
                   <th>Code</th>
                   <th>Name</th>
+                  <th>Pay</th>
                   <th>Negative Balance</th>
                   <th>Sandwich Rule</th>
                   <th style={{ textAlign: "right" }}>Actions</th>
@@ -608,6 +627,11 @@ export function LeaveConfigPage() {
                       <Badge variant="neutral">{item.code}</Badge>
                     </td>
                     <td style={{ fontWeight: 500 }}>{item.name}</td>
+                    <td>
+                      <Badge variant={(item.is_paid ?? true) ? "success" : "warning"}>
+                        {(item.is_paid ?? true) ? "Paid" : "Unpaid"}
+                      </Badge>
+                    </td>
                     <td>
                       <Badge variant={item.allow_negative_balance ? "warning" : "neutral"}>
                         {item.allow_negative_balance ? "Allowed" : "Disallowed"}
@@ -1008,18 +1032,41 @@ export function LeaveConfigPage() {
             {(weeklyScope === "BRANCH" ? canManageBranchWeeklyOffs : canManageDeptWeeklyOffs) ? (
               <>
                 {weeklyScope === "BRANCH" || !weeklyInheritBranch ? (
-                  <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap", alignItems: "center" }}>
-                    <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>Presets:</span>
-                    <Button type="button" size="sm" variant="ghost" onClick={() => setWeeklyDaysDraft([6])}>
-                      Sunday only
-                    </Button>
-                    <Button type="button" size="sm" variant="ghost" onClick={() => setWeeklyDaysDraft([5, 6])}>
-                      Sat & Sun
-                    </Button>
-                    <Button type="button" size="sm" variant="ghost" onClick={() => setWeeklyDaysDraft([])}>
-                      Clear
-                    </Button>
-                  </div>
+                  <>
+                    <div>
+                      <div style={{ fontSize: "0.8rem", fontWeight: 600, marginBottom: "0.4rem" }}>Pay Treatment</div>
+                      <div style={{ display: "flex", gap: "0.45rem" }}>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={weeklyPaidDraft ? "primary" : "secondary"}
+                          onClick={() => setWeeklyPaidDraft(true)}
+                        >
+                          Paid Weekly Off
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={!weeklyPaidDraft ? "primary" : "secondary"}
+                          onClick={() => setWeeklyPaidDraft(false)}
+                        >
+                          Unpaid Weekly Off
+                        </Button>
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap", alignItems: "center" }}>
+                      <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>Presets:</span>
+                      <Button type="button" size="sm" variant="ghost" onClick={() => setWeeklyDaysDraft([6])}>
+                        Sunday only
+                      </Button>
+                      <Button type="button" size="sm" variant="ghost" onClick={() => setWeeklyDaysDraft([5, 6])}>
+                        Sat & Sun
+                      </Button>
+                      <Button type="button" size="sm" variant="ghost" onClick={() => setWeeklyDaysDraft([])}>
+                        Clear
+                      </Button>
+                    </div>
+                  </>
                 ) : null}
                 <div style={{ display: "flex", justifyContent: "flex-end" }}>
                   <Button
@@ -1055,12 +1102,19 @@ export function LeaveConfigPage() {
                           <strong>{b.name}</strong>{" "}
                           <span style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>({b.code} · Branch)</span>
                         </td>
-                        <td>
+                        <td style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
                           <Badge variant="neutral">{formatWeeklyOffs(b.weekly_off_days)}</Badge>
+                          <Badge variant={(b.weekly_off_paid ?? true) ? "success" : "warning"}>
+                            {(b.weekly_off_paid ?? true) ? "Paid" : "Unpaid"}
+                          </Badge>
                         </td>
                       </tr>
                       {branchDepts.map((d) => {
                         const isCustom = d.weekly_off_days !== null && d.weekly_off_days !== undefined;
+                        const deptPaid =
+                          d.weekly_off_paid !== null && d.weekly_off_paid !== undefined
+                            ? d.weekly_off_paid
+                            : (b.weekly_off_paid ?? true);
                         return (
                           <tr key={d.id}>
                             <td style={{ paddingLeft: "1.5rem", fontSize: "0.85rem" }}>
@@ -1069,10 +1123,15 @@ export function LeaveConfigPage() {
                             </td>
                             <td>
                               {isCustom ? (
-                                <Badge variant="info">{formatWeeklyOffs(d.weekly_off_days ?? [])} (Override)</Badge>
+                                <span style={{ display: "inline-flex", gap: "0.4rem", alignItems: "center" }}>
+                                  <Badge variant="info">{formatWeeklyOffs(d.weekly_off_days ?? [])} (Override)</Badge>
+                                  <Badge variant={deptPaid ? "success" : "warning"}>
+                                    {deptPaid ? "Paid" : "Unpaid"}
+                                  </Badge>
+                                </span>
                               ) : (
                                 <span style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>
-                                  Inherits ({formatWeeklyOffs(b.weekly_off_days)})
+                                  Inherits ({formatWeeklyOffs(b.weekly_off_days)} · {(b.weekly_off_paid ?? true) ? "Paid" : "Unpaid"})
                                 </span>
                               )}
                             </td>
@@ -1124,7 +1183,7 @@ export function LeaveConfigPage() {
           {holidaysLoading ? (
             <table className="table">
               <tbody>
-                <LoadingRow cols={3} />
+                <LoadingRow cols={4} />
               </tbody>
             </table>
           ) : holidays.length === 0 ? (
@@ -1143,6 +1202,7 @@ export function LeaveConfigPage() {
                 <tr>
                   <th>Date</th>
                   <th>Holiday Name</th>
+                  <th>Pay</th>
                   <th style={{ textAlign: "right" }}>Actions</th>
                 </tr>
               </thead>
@@ -1154,6 +1214,11 @@ export function LeaveConfigPage() {
                       <Badge variant="neutral">{weekdayLabel(item.calendar_date)}</Badge>
                     </td>
                     <td style={{ fontWeight: 500 }}>{item.name}</td>
+                    <td>
+                      <Badge variant={(item.is_paid ?? true) ? "success" : "warning"}>
+                        {(item.is_paid ?? true) ? "Paid" : "Unpaid"}
+                      </Badge>
+                    </td>
                     <td style={{ textAlign: "right" }}>
                       {canManageHolidays ? (
                         <div style={{ display: "inline-flex", gap: "0.4rem" }}>
@@ -1226,6 +1291,14 @@ export function LeaveConfigPage() {
               required
             />
           </Field>
+          <label style={{ display: "flex", gap: "0.5rem", alignItems: "center", fontSize: "0.875rem" }}>
+            <input
+              type="checkbox"
+              checked={typeIsPaid}
+              onChange={(e) => setTypeIsPaid(e.target.checked)}
+            />
+            Paid leave (uncheck for unpaid / LOP leave types)
+          </label>
           <label style={{ display: "flex", gap: "0.5rem", alignItems: "center", fontSize: "0.875rem" }}>
             <input
               type="checkbox"
@@ -1302,6 +1375,14 @@ export function LeaveConfigPage() {
               required
             />
           </Field>
+          <label style={{ display: "flex", gap: "0.5rem", alignItems: "center", fontSize: "0.875rem" }}>
+            <input
+              type="checkbox"
+              checked={holidayIsPaid}
+              onChange={(e) => setHolidayIsPaid(e.target.checked)}
+            />
+            Paid holiday
+          </label>
         </form>
       </Modal>
 

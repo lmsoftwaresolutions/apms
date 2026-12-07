@@ -27,6 +27,7 @@ export type Branch = {
   geofence_radius_m?: number | null;
   allowed_bssids?: string[] | null;
   weekly_off_days?: number[];
+  weekly_off_paid?: boolean;
   is_active: boolean;
 };
 
@@ -542,6 +543,7 @@ export type LeaveType = {
   name: string;
   allow_negative_balance: boolean;
   sandwich_enabled: boolean;
+  is_paid?: boolean;
 };
 
 export type HolidayItem = {
@@ -549,6 +551,7 @@ export type HolidayItem = {
   branch_id?: string;
   calendar_date: string;
   name: string;
+  is_paid?: boolean;
 };
 
 export type LeaveBalance = {
@@ -616,6 +619,7 @@ export type Department = {
   code: string;
   parent_dept_id?: string | null;
   weekly_off_days?: number[] | null;
+  weekly_off_paid?: boolean | null;
   is_active: boolean;
 };
 
@@ -860,6 +864,7 @@ export const api = {
         | "geofence_radius_m"
         | "allowed_bssids"
         | "weekly_off_days"
+        | "weekly_off_paid"
         | "is_active"
       >
     >,
@@ -875,7 +880,7 @@ export const api = {
     }),
   updateDepartment: (
     id: string,
-    body: Partial<Pick<Department, "name" | "code" | "branch_id" | "parent_dept_id" | "weekly_off_days" | "is_active">>,
+    body: Partial<Pick<Department, "name" | "code" | "branch_id" | "parent_dept_id" | "weekly_off_days" | "weekly_off_paid" | "is_active">>,
   ) => request<Department>(`/api/v1/departments/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteDepartment: (id: string) => request(`/api/v1/departments/${id}`, { method: "DELETE" }),
   designations: (departmentId?: string) =>
@@ -1204,6 +1209,7 @@ export const api = {
     name: string;
     allow_negative_balance: boolean;
     sandwich_enabled: boolean;
+    is_paid: boolean;
   }) =>
     request<{ id: string; code: string }>("/api/v1/leave/types", {
       method: "POST",
@@ -1216,6 +1222,7 @@ export const api = {
       name?: string;
       allow_negative_balance?: boolean;
       sandwich_enabled?: boolean;
+      is_paid?: boolean;
     },
   ) =>
     request<LeaveType>(`/api/v1/leave/types/${id}`, {
@@ -1230,14 +1237,14 @@ export const api = {
     request<HolidayItem[]>(
       `/api/v1/leave/holidays?branch_id=${encodeURIComponent(branchId)}&start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}`,
     ),
-  createHoliday: (payload: { branch_id: string; calendar_date: string; name: string }) =>
+  createHoliday: (payload: { branch_id: string; calendar_date: string; name: string; is_paid: boolean }) =>
     request<{ id: string; name: string }>("/api/v1/leave/holidays", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
   updateHoliday: (
     id: string,
-    payload: { branch_id?: string; calendar_date?: string; name?: string },
+    payload: { branch_id?: string; calendar_date?: string; name?: string; is_paid?: boolean },
   ) =>
     request<HolidayItem>(`/api/v1/leave/holidays/${id}`, {
       method: "PATCH",

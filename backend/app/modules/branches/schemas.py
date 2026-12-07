@@ -26,6 +26,8 @@ class BranchOut(BaseModel):
     geofence_radius_m: int | None = None
     allowed_bssids: list[str] | None = None
     weekly_off_days: list[int] = Field(default_factory=lambda: [6])
+    weekly_off_paid: bool = True
+    weekly_off_paid: bool = True
     is_active: bool
 
 
@@ -38,6 +40,7 @@ class BranchCreate(BaseModel):
     geofence_radius_m: int | None = Field(default=None, ge=10, le=50000)
     allowed_bssids: list[str] | None = None
     weekly_off_days: list[int] = Field(default_factory=lambda: [6])
+    weekly_off_paid: bool = True
 
     @field_validator("weekly_off_days")
     @classmethod
@@ -54,6 +57,7 @@ class BranchUpdate(BaseModel):
     geofence_radius_m: int | None = Field(default=None, ge=10, le=50000)
     allowed_bssids: list[str] | None = None
     weekly_off_days: list[int] | None = None
+    weekly_off_paid: bool | None = None
     is_active: bool | None = None
 
     @field_validator("weekly_off_days")

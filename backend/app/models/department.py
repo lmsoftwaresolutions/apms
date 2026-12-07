@@ -33,6 +33,7 @@ class Department(Base):
     code: Mapped[str]
     parent_dept_id: Mapped[UUID | None] = mapped_column(default=None)
     weekly_off_days: Mapped[list[int] | None] = mapped_column(JSONB, default=None)
+    weekly_off_paid: Mapped[bool | None] = mapped_column(default=None)
     is_active: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime]
 

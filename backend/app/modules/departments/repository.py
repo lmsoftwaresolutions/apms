@@ -49,6 +49,8 @@ async def update_department_fields(
     update_parent_dept_id: bool = False,
     weekly_off_days: list[int] | None = None,
     update_weekly_off_days: bool = False,
+    weekly_off_paid: bool | None = None,
+    update_weekly_off_paid: bool = False,
     is_active: bool | None = None,
 ) -> Department:
     if branch_id is not None:
@@ -61,6 +63,8 @@ async def update_department_fields(
         department.parent_dept_id = parent_dept_id
     if update_weekly_off_days:
         department.weekly_off_days = weekly_off_days
+    if update_weekly_off_paid:
+        department.weekly_off_paid = weekly_off_paid
     if is_active is not None:
         department.is_active = is_active
     await session.flush()

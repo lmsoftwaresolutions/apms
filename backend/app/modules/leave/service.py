@@ -39,6 +39,7 @@ async def create_leave_type(
     name: str,
     allow_negative_balance: bool,
     sandwich_enabled: bool,
+    is_paid: bool = True,
 ) -> LeaveType:
     row = LeaveType(
         id=uuid4(),
@@ -47,6 +48,7 @@ async def create_leave_type(
         name=name.strip(),
         allow_negative_balance=allow_negative_balance,
         sandwich_enabled=sandwich_enabled,
+        is_paid=is_paid,
     )
     try:
         return await insert_leave_type(session, row)
@@ -63,6 +65,7 @@ async def update_leave_type(
     name: str | None = None,
     allow_negative_balance: bool | None = None,
     sandwich_enabled: bool | None = None,
+    is_paid: bool | None = None,
 ) -> LeaveType:
     row = await get_leave_type(session, tenant_id, leave_type_id)
     if row is None:
@@ -75,6 +78,8 @@ async def update_leave_type(
         row.allow_negative_balance = allow_negative_balance
     if sandwich_enabled is not None:
         row.sandwich_enabled = sandwich_enabled
+    if is_paid is not None:
+        row.is_paid = is_paid
     try:
         await session.flush()
     except IntegrityError as exc:
@@ -97,7 +102,7 @@ async def delete_leave_type(session: AsyncSession, tenant_id: UUID, leave_type_i
 
 
 async def create_holiday(
-    session: AsyncSession, tenant_id: UUID, branch_id: UUID, calendar_date, name: str
+    session: AsyncSession, tenant_id: UUID, branch_id: UUID, calendar_date, name: str, is_paid: bool = True
 ) -> Holiday:
     branch = await branch_repo.get_branch_by_id(session, tenant_id, branch_id)
     if branch is None:
@@ -110,6 +115,7 @@ async def create_holiday(
         branch_id=branch_id,
         calendar_date=calendar_date,
         name=name.strip(),
+        is_paid=is_paid,
     )
     try:
         return await insert_holiday(session, row)
@@ -125,6 +131,7 @@ async def update_holiday(
     branch_id: UUID | None = None,
     calendar_date: date | None = None,
     name: str | None = None,
+    is_paid: bool | None = None,
 ) -> Holiday:
     row = await get_holiday(session, tenant_id, holiday_id)
     if row is None:
@@ -140,6 +147,8 @@ async def update_holiday(
         row.calendar_date = calendar_date
     if name is not None:
         row.name = name.strip()
+    if is_paid is not None:
+        row.is_paid = is_paid
     try:
         await session.flush()
     except IntegrityError as exc:
@@ -353,14 +362,17 @@ async def review_leave_request(
     leave_type = await get_leave_type(session, tenant_id, row.leave_type_id)
     if leave_type is None:
         raise ProblemError(404, "Leave type not found", "The leave type is not in this tenant.")
-    current = balance(
-        [
-            (item.entry_type, Decimal(item.days))
-            for item in await list_transactions(session, tenant_id, row.employee_id)
-            if item.leave_type_id == row.leave_type_id
-        ]
-    )
-    debit_days, lop_days = split_shortfall(current, Decimal(row.days), leave_type.allow_negative_balance)
+    if not leave_type.is_paid:
+        debit_days, lop_days = Decimal("0"), Decimal(row.days)
+    else:
+        current = balance(
+            [
+                (item.entry_type, Decimal(item.days))
+                for item in await list_transactions(session, tenant_id, row.employee_id)
+                if item.leave_type_id == row.leave_type_id
+            ]
+        )
+        debit_days, lop_days = split_shortfall(current, Decimal(row.days), leave_type.allow_negative_balance)
     session_target = row.portion if row.portion in {"FIRST_HALF", "SECOND_HALF"} else None
     if debit_days > 0:
         await insert_transaction(

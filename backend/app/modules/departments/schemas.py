@@ -23,6 +23,7 @@ class DepartmentOut(BaseModel):
     code: str
     parent_dept_id: UUID | None = None
     weekly_off_days: list[int] | None = None
+    weekly_off_paid: bool | None = None
     is_active: bool
 
 
@@ -32,6 +33,7 @@ class DepartmentCreate(BaseModel):
     code: str = Field(min_length=2, max_length=20, pattern=r"^[A-Z0-9_-]+$")
     parent_dept_id: UUID | None = None
     weekly_off_days: list[int] | None = None
+    weekly_off_paid: bool | None = None
 
     @field_validator("weekly_off_days")
     @classmethod
@@ -45,6 +47,7 @@ class DepartmentUpdate(BaseModel):
     code: str | None = Field(default=None, min_length=2, max_length=20, pattern=r"^[A-Z0-9_-]+$")
     parent_dept_id: UUID | None = None
     weekly_off_days: list[int] | None = None
+    weekly_off_paid: bool | None = None
     is_active: bool | None = None
 
     @field_validator("weekly_off_days")
