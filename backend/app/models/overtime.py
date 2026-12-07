@@ -82,4 +82,4 @@ class OvertimeRecord(Base):
     updated_at: Mapped[datetime]
 
     attendance_record: Mapped["AttendanceDailyRecord"] = relationship()
-    employee: Mapped["Employee"] = relationship()
+    employee: Mapped["Employee"] = relationship(overlaps="attendance_record")

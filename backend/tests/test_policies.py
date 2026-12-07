@@ -198,6 +198,7 @@ async def test_negative_rls_isolation(seeded_tenants: tuple[Tenant, Tenant]):
             PolicyCreate(
                 code=f"POL_A_{uuid4().hex[:6].upper()}",
                 name="Secret Policy A",
+                late_arrival_allow_minutes=7,
                 half_day_work_duration_minutes=240,
                 full_day_work_duration_minutes=540,
             ),
