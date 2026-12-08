@@ -201,6 +201,7 @@ async def test_negative_rls_isolation(seeded_tenants: tuple[Tenant, Tenant]):
                 late_arrival_allow_minutes=7,
                 half_day_work_duration_minutes=240,
                 full_day_work_duration_minutes=540,
+                early_arrival_ignore_minutes=1,
             ),
         )
         await session_a.commit()

@@ -222,6 +222,7 @@ async def test_wfh_additive_quota_increases_allowance(seeded_tenants: tuple[Tena
                 half_day_work_duration_minutes=240,
                 full_day_work_duration_minutes=540,
                 wfh_monthly_auto_quota=4,
+                early_arrival_ignore_minutes=4,
             ),
         )
 
