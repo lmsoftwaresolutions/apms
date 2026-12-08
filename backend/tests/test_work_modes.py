@@ -346,10 +346,12 @@ async def test_wfh_mode_gated_overtime(seeded_tenants: tuple[Tenant, Tenant]):
             PolicyCreate(
                 code=f"WFH_NO_OT_{uuid4().hex[:6].upper()}",
                 name="WFH No OT Policy",
+                late_arrival_allow_minutes=5,
                 half_day_work_duration_minutes=240,
                 full_day_work_duration_minutes=540,
                 allow_wfh_overtime=False,
                 ot_minimum_minutes=30,
+                early_arrival_ignore_minutes=3,
             ),
         )
         # Policy B: allow_wfh_overtime = True

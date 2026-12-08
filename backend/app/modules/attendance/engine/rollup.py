@@ -158,8 +158,10 @@ def evaluate_daily_rollup(
             tentative_status = "HALF_DAY"
         else:
             tentative_status = "ABSENT"
+        policy_code = getattr(policy, "code", None)
+        named = f"Policy {policy_code} applied. " if policy_code else "Linked policy applied. "
         explanation = (
-            f"Worked {pairing.total_worked_minutes} minutes against policy hours "
+            f"{named}Worked {pairing.total_worked_minutes} minutes against policy hours "
             f"{half_day_mins} half day and {full_day_mins} present."
         )
     else:

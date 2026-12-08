@@ -35,7 +35,11 @@ async def update_branch_fields(
     geofence_latitude: float | None = None,
     geofence_longitude: float | None = None,
     geofence_radius_m: int | None = None,
+    geofence_department_ids: list[str] | None = None,
+    geofence_employee_ids: list[str] | None = None,
     allowed_bssids: list[str] | None = None,
+    weekly_off_days: list[int] | None = None,
+    weekly_off_paid: bool | None = None,
     update_geofence_fields: set[str] | None = None,
 ) -> Branch:
     if name is not None:
@@ -53,8 +57,16 @@ async def update_branch_fields(
         branch.geofence_longitude = geofence_longitude
     if "geofence_radius_m" in fields:
         branch.geofence_radius_m = geofence_radius_m
+    if "geofence_department_ids" in fields:
+        branch.geofence_department_ids = geofence_department_ids or None
+    if "geofence_employee_ids" in fields:
+        branch.geofence_employee_ids = geofence_employee_ids or None
     if "allowed_bssids" in fields:
         branch.allowed_bssids = allowed_bssids
+    if "weekly_off_days" in fields and weekly_off_days is not None:
+        branch.weekly_off_days = weekly_off_days
+    if "weekly_off_paid" in fields and weekly_off_paid is not None:
+        branch.weekly_off_paid = weekly_off_paid
     await session.flush()
     return branch
 

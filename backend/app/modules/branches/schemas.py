@@ -1,10 +1,19 @@
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.common import DeletedOut
 
 __all__ = ["BranchOut", "BranchCreate", "BranchUpdate", "DeletedOut"]
+
+
+def _normalize_weekly_off_days(value: list[int] | None) -> list[int] | None:
+    if value is None:
+        return None
+    for day in value:
+        if day < 0 or day > 6:
+            raise ValueError("weekly_off_days values must be between 0 (Monday) and 6 (Sunday).")
+    return sorted(set(value))
 
 
 class BranchOut(BaseModel):
@@ -15,7 +24,11 @@ class BranchOut(BaseModel):
     geofence_latitude: float | None = None
     geofence_longitude: float | None = None
     geofence_radius_m: int | None = None
+    geofence_department_ids: list[UUID] | None = None
+    geofence_employee_ids: list[UUID] | None = None
     allowed_bssids: list[str] | None = None
+    weekly_off_days: list[int] = Field(default_factory=list)
+    weekly_off_paid: bool = True
     is_active: bool
 
 
@@ -26,7 +39,16 @@ class BranchCreate(BaseModel):
     geofence_latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
     geofence_longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
     geofence_radius_m: int | None = Field(default=None, ge=10, le=50000)
+    geofence_department_ids: list[UUID] | None = None
+    geofence_employee_ids: list[UUID] | None = None
     allowed_bssids: list[str] | None = None
+    weekly_off_days: list[int] = Field(default_factory=list)
+    weekly_off_paid: bool = True
+
+    @field_validator("weekly_off_days")
+    @classmethod
+    def check_weekly_off_days(cls, value: list[int]) -> list[int]:
+        return _normalize_weekly_off_days(value) or []
 
 
 class BranchUpdate(BaseModel):
@@ -36,5 +58,14 @@ class BranchUpdate(BaseModel):
     geofence_latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
     geofence_longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
     geofence_radius_m: int | None = Field(default=None, ge=10, le=50000)
+    geofence_department_ids: list[UUID] | None = None
+    geofence_employee_ids: list[UUID] | None = None
     allowed_bssids: list[str] | None = None
+    weekly_off_days: list[int] | None = None
+    weekly_off_paid: bool | None = None
     is_active: bool | None = None
+
+    @field_validator("weekly_off_days")
+    @classmethod
+    def check_weekly_off_days(cls, value: list[int] | None) -> list[int] | None:
+        return _normalize_weekly_off_days(value)

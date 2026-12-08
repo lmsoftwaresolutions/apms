@@ -140,3 +140,259 @@ def test_muster_joins_attendance_and_leave_without_wages() -> None:
     ]
     assert "wage" not in lines[0]
     assert "salary" not in lines[0]
+
+
+@pytest.mark.asyncio
+async def test_leave_type_and_holiday_update_and_delete():
+    from sqlalchemy import select
+
+    from app.core.database import MigrateSession
+    from app.models.branch import Branch
+    from app.models.iam import Tenant
+    from app.modules.leave.service import (
+        create_holiday,
+        create_leave_type,
+        delete_holiday,
+        delete_leave_type,
+        update_holiday,
+        update_leave_type,
+    )
+
+    async with MigrateSession() as session:
+        tenant = await session.scalar(select(Tenant).where(Tenant.subdomain == "northmill"))
+        assert tenant is not None
+        branch = await session.scalar(select(Branch).where(Branch.tenant_id == tenant.id, Branch.is_active.is_(True)))
+        assert branch is not None
+
+        code = f"TST{uuid4().hex[:4].upper()}"
+        lt = await create_leave_type(session, tenant.id, code, "Test Leave", False, False)
+        updated_lt = await update_leave_type(
+            session,
+            tenant.id,
+            lt.id,
+            name="Test Leave Updated",
+            allow_negative_balance=True,
+            sandwich_enabled=True,
+        )
+        assert updated_lt.name == "Test Leave Updated"
+        assert updated_lt.allow_negative_balance is True
+        assert updated_lt.sandwich_enabled is True
+        await delete_leave_type(session, tenant.id, lt.id)
+
+        hol_date = date(2099, 12, 25)
+        hol = await create_holiday(session, tenant.id, branch.id, hol_date, "Test Holiday")
+        updated_hol = await update_holiday(session, tenant.id, hol.id, name="Test Holiday Updated")
+        assert updated_hol.name == "Test Holiday Updated"
+        await delete_holiday(session, tenant.id, hol.id)
+        await session.rollback()
+
+
+@pytest.mark.asyncio
+async def test_bulk_leave_credit_endpoint():
+    import httpx
+    from httpx import ASGITransport
+    from sqlalchemy import select
+
+    from app.core.database import MigrateSession
+    from app.core.security import create_access_token
+    from app.main import app
+    from app.models.employee import Employee
+    from app.models.iam import Tenant, User
+    from app.models.leave import LeaveTransaction, LeaveType
+    from app.modules.leave.service import create_leave_type
+
+    credit_day = date(2098, 3, 17)
+    async with MigrateSession() as session:
+        tenant = await session.scalar(select(Tenant).where(Tenant.subdomain == "northmill"))
+        assert tenant is not None
+        admin_user = await session.scalar(
+            select(User).where(User.tenant_id == tenant.id, User.email == "admin@northmill.example")
+        )
+        assert admin_user is not None
+        employees = (
+            await session.scalars(
+                select(Employee).where(Employee.tenant_id == tenant.id, Employee.is_active.is_(True)).limit(2)
+            )
+        ).all()
+        assert employees, "northmill has no active employee to credit"
+        lt = await session.scalar(select(LeaveType).where(LeaveType.tenant_id == tenant.id))
+        if lt is None:
+            lt = await create_leave_type(
+                session,
+                tenant.id,
+                f"BLK_{uuid4().hex[:4].upper()}",
+                "Bulk Credit Test",
+                False,
+                False,
+            )
+            await session.commit()
+        prior_ids = set(
+            (
+                await session.scalars(
+                    select(LeaveTransaction.id).where(
+                        LeaveTransaction.tenant_id == tenant.id,
+                        LeaveTransaction.leave_type_id == lt.id,
+                        LeaveTransaction.calendar_date == credit_day,
+                        LeaveTransaction.employee_id.in_([emp.id for emp in employees]),
+                    )
+                )
+            ).all()
+        )
+        headers = {"Authorization": f"Bearer {create_access_token(admin_user.id, tenant.id)}"}
+        employee_ids = [emp.id for emp in employees]
+        leave_type_id = lt.id
+        tenant_id = tenant.id
+
+    transport = ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/api/v1/leave/credits/bulk",
+            headers=headers,
+            json={
+                "employee_ids": [str(emp_id) for emp_id in employee_ids],
+                "leave_type_id": str(leave_type_id),
+                "days": "2.0",
+                "calendar_date": credit_day.isoformat(),
+                "entry_type": "CREDIT",
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["credited_count"] == len(employee_ids)
+
+    async with MigrateSession() as session:
+        credited = (
+            await session.scalars(
+                select(LeaveTransaction).where(
+                    LeaveTransaction.tenant_id == tenant_id,
+                    LeaveTransaction.leave_type_id == leave_type_id,
+                    LeaveTransaction.calendar_date == credit_day,
+                    LeaveTransaction.employee_id.in_(employee_ids),
+                )
+            )
+        ).all()
+        fresh = [row for row in credited if row.id not in prior_ids]
+        assert sorted(row.employee_id for row in fresh) == sorted(employee_ids)
+        for row in fresh:
+            assert row.entry_type == "CREDIT"
+            assert Decimal(row.days) == Decimal("2.0")
+
+
+@pytest.mark.asyncio
+async def test_unpaid_leave_type_and_holiday_flags():
+    from sqlalchemy import select
+
+    from app.core.database import MigrateSession
+    from app.models.branch import Branch
+    from app.models.employee import Employee
+    from app.models.iam import Tenant, User
+    from app.models.leave import LeaveTransaction
+    from app.modules.leave.service import (
+        create_holiday,
+        create_leave_request,
+        create_leave_type,
+        delete_holiday,
+        delete_leave_type,
+        review_leave_request,
+        update_holiday,
+        update_leave_type,
+    )
+
+    async with MigrateSession() as session:
+        tenant = await session.scalar(select(Tenant).where(Tenant.subdomain == "northmill"))
+        assert tenant is not None
+        branch = await session.scalar(select(Branch).where(Branch.tenant_id == tenant.id, Branch.is_active.is_(True)))
+        emp = await session.scalar(select(Employee).where(Employee.tenant_id == tenant.id, Employee.is_active.is_(True)))
+        user = await session.scalar(select(User).where(User.tenant_id == tenant.id, User.is_active.is_(True)))
+        assert branch is not None and emp is not None and user is not None
+
+        lt = await create_leave_type(
+            session, tenant.id, f"LWP_{uuid4().hex[:4].upper()}", "Leave Without Pay", False, False, is_paid=False
+        )
+        assert lt.is_paid is False
+        req = await create_leave_request(
+            session, tenant.id, emp.id, lt.id, date(2099, 1, 10), date(2099, 1, 10), "FULL", "Personal unpaid day"
+        )
+        reviewed = await review_leave_request(session, tenant.id, req.id, user.id, True, "Approved LOP")
+        assert reviewed.status == "APPROVED"
+        tx = await session.scalar(select(LeaveTransaction).where(LeaveTransaction.request_id == req.id))
+        assert tx is not None and tx.entry_type == "LOP"
+
+        lt_updated = await update_leave_type(session, tenant.id, lt.id, is_paid=True)
+        assert lt_updated.is_paid is True
+
+        hol = await create_holiday(session, tenant.id, branch.id, date(2099, 1, 20), "Optional Day", is_paid=False)
+        assert hol.is_paid is False
+        hol_updated = await update_holiday(session, tenant.id, hol.id, is_paid=True)
+        assert hol_updated.is_paid is True
+        await delete_holiday(session, tenant.id, hol.id)
+        await session.rollback()
+
+
+@pytest.mark.asyncio
+async def test_get_holiday_by_id_endpoint():
+    import httpx
+    from httpx import ASGITransport
+    from sqlalchemy import select
+
+    from app.core.database import MigrateSession
+    from app.core.security import create_access_token
+    from app.main import app
+    from app.models.branch import Branch
+    from app.models.iam import Tenant, User
+
+    async with MigrateSession() as session:
+        tenant = await session.scalar(select(Tenant).where(Tenant.subdomain == "northmill"))
+        assert tenant is not None
+        branch = await session.scalar(select(Branch).where(Branch.tenant_id == tenant.id, Branch.is_active.is_(True)))
+        admin_user = await session.scalar(
+            select(User).where(User.tenant_id == tenant.id, User.email == "admin@northmill.example")
+        )
+        assert branch is not None and admin_user is not None
+        token = create_access_token(admin_user.id, tenant.id)
+
+    headers = {"Authorization": f"Bearer {token}"}
+    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        create_resp = await client.post(
+            "/api/v1/leave/holidays",
+            headers=headers,
+            json={
+                "branch_id": str(branch.id),
+                "calendar_date": "2099-11-14",
+                "name": "API Get Holiday",
+                "is_paid": True,
+            },
+        )
+        assert create_resp.status_code == 201
+        holiday_id = create_resp.json()["id"]
+
+        get_resp = await client.get(f"/api/v1/leave/holidays/{holiday_id}", headers=headers)
+        assert get_resp.status_code == 200
+        assert get_resp.json()["id"] == holiday_id
+        assert get_resp.json()["name"] == "API Get Holiday"
+
+        patch_resp = await client.patch(
+            f"/api/v1/leave/holidays/{holiday_id}",
+            headers=headers,
+            json={"calendar_date": "2099-11-15", "name": "API Edited Holiday"},
+        )
+        assert patch_resp.status_code == 200, patch_resp.text
+        assert patch_resp.json()["calendar_date"] == "2099-11-15"
+        assert patch_resp.json()["name"] == "API Edited Holiday"
+
+        del_resp = await client.delete(f"/api/v1/leave/holidays/{holiday_id}", headers=headers)
+        assert del_resp.status_code == 204
+
+        missing_resp = await client.get(f"/api/v1/leave/holidays/{holiday_id}", headers=headers)
+        assert missing_resp.status_code == 404
+
+        lt_code = f"DLT_{uuid4().hex[:4].upper()}"
+        lt_create = await client.post(
+            "/api/v1/leave/types",
+            headers=headers,
+            json={"code": lt_code, "name": "Deletable Leave Type"},
+        )
+        assert lt_create.status_code == 201, lt_create.text
+        lt_id = lt_create.json()["id"]
+
+        lt_del = await client.delete(f"/api/v1/leave/types/{lt_id}", headers=headers)
+        assert lt_del.status_code == 204

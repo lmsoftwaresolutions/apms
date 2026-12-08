@@ -20,8 +20,10 @@ _META_KEYS = (
     "longitude",
     "accuracy_m",
     "match_outcome",
+    "biometric_method",
     "distance_m",
     "geofence_verified",
+    "geofence_applied",
     "branch_id",
     "branch_radius_m",
 )

@@ -33,6 +33,21 @@ Build the phone as an attendance machine, per Q28 and BR-BIO-02.
 
 **Gate:** with the source enabled, a matched face creates one canonical punch. With it disabled, the same request is refused. No face template is stored in Postgres.
 
+The on-phone stack for this step:
+
+- Face finding uses ML Kit face detection, which ships on current Android devices.
+- Face recognition uses MobileFaceNet. That is the small embedding network used by most Android attendance terminals that are not locked to a vendor template. The embedding stays in the app's private storage.
+- Fingerprint uses Android BiometricPrompt. The phone's secure hardware keeps the fingerprint template. The app receives only success or failure, which is the same split the phone sensor already uses. A custom fingerprint image is not available to an app and is not what the sensor stores.
+- The punch posts `biometric_method` of `FACE` or `FINGERPRINT` plus `match_outcome`. It never posts an image or a template.
+
+## Step 3b — Configuration integrity and geofence targeting
+
+1. Refuse a policy save whose rules already exist on another policy, and list those duplicate groups.
+2. When a shift has a policy, the stored attendance explanation names that policy. The day uses the policy's half-day and full-day minutes.
+3. Show the branch geofence on a map. The admin can limit that circle to selected departments or employees. With no selection, the circle still applies to the whole branch.
+
+**Gate:** two policies with the same rules cannot both be saved. A mobile punch outside the circle is refused only for an employee the fence applies to.
+
 ## Step 4 — Source adapters
 
 1. Add `adapter.android_face_geo` beside the existing ZKTeco, eTimeOffice, CSV, and mobile-geo adapters.

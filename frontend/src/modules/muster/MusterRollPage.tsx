@@ -35,7 +35,9 @@ function istYearMonth(): { year: number; month: number } {
 function markStyle(mark: string): { bg: string; fg: string } {
   if (mark === "P") return { bg: "var(--color-success-bg)", fg: "var(--color-success-fg)" };
   if (mark === "HD" || mark === "NR") return { bg: "var(--color-warning-bg)", fg: "var(--color-warning-fg)" };
-  if (mark === "A") return { bg: "var(--color-danger-bg)", fg: "var(--color-danger-fg)" };
+  if (mark === "A" || mark === "UH" || mark === "UWO") {
+    return { bg: "var(--color-danger-bg)", fg: "var(--color-danger-fg)" };
+  }
   if (mark === "H" || (mark !== "WO" && mark !== "-" && mark !== "—")) {
     return { bg: "var(--color-info-bg)", fg: "var(--color-info-fg)" };
   }
@@ -502,8 +504,10 @@ export function MusterRollPage() {
         <span><strong>P:</strong> Present</span>
         <span><strong>HD:</strong> Half Day</span>
         <span><strong>A:</strong> Absent</span>
-        <span><strong>WO:</strong> Weekly Off</span>
-        <span><strong>H:</strong> Holiday</span>
+        <span><strong>WO:</strong> Paid weekly off</span>
+        <span><strong>UWO:</strong> Unpaid weekly off</span>
+        <span><strong>H:</strong> Paid holiday</span>
+        <span><strong>UH:</strong> Unpaid holiday</span>
         <span><strong>CL / EL / SL:</strong> Approved Leave</span>
         <span><strong>NR:</strong> Needs Review</span>
         <span><strong>-:</strong> Before joining</span>

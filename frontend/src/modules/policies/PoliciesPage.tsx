@@ -78,6 +78,7 @@ export function PoliciesPage() {
   const canDeleteOverride = canAny("policy.override.delete", "policy.master.delete");
 
   const [policies, setPolicies] = useState<AttendancePolicy[]>([]);
+  const [duplicateGroups, setDuplicateGroups] = useState<{ codes: string[] }[]>([]);
   const [overrides, setOverrides] = useState<PolicyOverride[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [designations, setDesignations] = useState<Designation[]>([]);
@@ -118,15 +119,17 @@ export function PoliciesPage() {
   async function load() {
     setLoading(true);
     try {
-      const [policyRows, overrideRows, departmentRows, designationRows, employeeRows, shiftRows] = await Promise.all([
+      const [policyRows, overrideRows, departmentRows, designationRows, employeeRows, shiftRows, duplicateRows] = await Promise.all([
         api.policies(),
         api.policyOverrides().catch(() => [] as PolicyOverride[]),
         api.departments().catch(() => [] as Department[]),
         api.designations().catch(() => [] as Designation[]),
         api.employeesList({ is_active: true }).catch(() => [] as Employee[]),
         api.shiftTemplates(false).catch(() => [] as ShiftTemplate[]),
+        api.policyDuplicates().catch(() => []),
       ]);
       setPolicies(policyRows);
+      setDuplicateGroups(duplicateRows);
       setOverrides(overrideRows);
       setDepartments(departmentRows);
       setDesignations(designationRows);
@@ -339,7 +342,7 @@ export function PoliciesPage() {
         <div>
           <h2 className="card-title">Attendance policies</h2>
           <p style={{ margin: "0.25rem 0 0", fontSize: "0.875rem", color: "var(--text-muted)" }}>
-            These are the policies a shift can use. Day length is entered here. Unlinked days keep the standard ratio bands.
+            These are the policies a shift can use. A linked policy's hours are what the attendance day uses. Unlinked days keep the standard ratio bands.
           </p>
         </div>
         {canCreate ? (
@@ -348,6 +351,12 @@ export function PoliciesPage() {
           </Button>
         ) : null}
       </div>
+
+      {duplicateGroups.length > 0 ? (
+        <div className="alert alert-error" style={{ marginBottom: "1rem" }}>
+          Duplicate rules: {duplicateGroups.map((group) => group.codes.join(" and ")).join("; ")}. Keep one policy and point the shifts at it.
+        </div>
+      ) : null}
 
       {error ? (
         <div className="alert alert-error" style={{ marginBottom: "1rem" }}>

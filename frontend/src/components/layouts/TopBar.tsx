@@ -18,6 +18,7 @@ const ROUTE_TITLES: Record<string, { title: string; category: string }> = {
   "/shifts": { title: "Shift Management", category: "Scheduling" },
   "/roster": { title: "Roster Matrix", category: "Scheduling" },
   "/policies": { title: "Attendance Policies", category: "Scheduling" },
+  "/leave-config": { title: "Leave Configuration", category: "Scheduling" },
   "/overtime": { title: "Overtime Requests", category: "Approvals" },
   "/requests": { title: "Leaves & Regularization", category: "Approvals" },
   "/employees": { title: "Employee Directory", category: "People" },

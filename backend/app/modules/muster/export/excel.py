@@ -37,6 +37,14 @@ STATUS_STYLES = {
         "fill": PatternFill(start_color="CCE5FF", end_color="CCE5FF", fill_type="solid"),
         "font": Font(name="Arial", size=9, bold=True, color="004085"),
     },
+    "UH": {
+        "fill": PatternFill(start_color="F8D7DA", end_color="F8D7DA", fill_type="solid"),
+        "font": Font(name="Arial", size=9, bold=True, color="721C24"),
+    },
+    "UWO": {
+        "fill": PatternFill(start_color="F8D7DA", end_color="F8D7DA", fill_type="solid"),
+        "font": Font(name="Arial", size=9, bold=True, color="721C24"),
+    },
     # Statutory leaves
     "CL": {
         "fill": PatternFill(start_color="E8DAEF", end_color="E8DAEF", fill_type="solid"),
@@ -197,7 +205,8 @@ def generate_muster_xlsx(
     legend_row = current_row + 2
     ws.cell(row=legend_row, column=1, value="STATUS CODES LEGEND:").font = Font(name="Arial", size=9, bold=True, color="1A365D")
     legend_text = (
-        "P = Present (Full Day)  |  A = Absent  |  HD = Half Day  |  WO = Weekly Off  |  H = Holiday  |  "
+        "P = Present (Full Day)  |  A = Absent  |  HD = Half Day  |  WO = Paid Weekly Off  |  "
+        "UWO = Unpaid Weekly Off  |  H = Paid Holiday  |  UH = Unpaid Holiday  |  "
         "CL = Casual Leave  |  SL = Sick Leave  |  EL = Earned Leave  |  COMP_OFF = Compensatory Off"
     )
     ws.cell(row=legend_row + 1, column=1, value=legend_text).font = Font(name="Arial", size=8, color="475569")

@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ProblemError
 from app.models.attendance import AttendanceDailyRecord, AttendanceExplanationTrace
+from app.modules.attendance.calendar_pay import apply_unpaid_calendar
 from app.modules.attendance.engine.contracts import SessionWindow, ShiftInstanceContract
 from app.modules.attendance.engine.pairing import (
     pair_punches_for_shift,
@@ -25,6 +26,53 @@ from app.modules.attendance.repository import (
     save_explanation_trace,
 )
 from app.modules.punches.repository import list_punches_for_employee
+
+
+async def _calendar_pay_flags(
+    session: AsyncSession,
+    tenant_id: UUID,
+    employee_id: UUID,
+    calendar_date: date,
+    *,
+    is_rest_day: bool,
+) -> tuple[bool, bool | None]:
+    """Return the weekly-off paid flag and the holiday paid flag.
+
+    The holiday flag is None when the date is not a holiday. A department
+    weekly-off paid flag overrides the branch. Missing configuration stays paid.
+    """
+    from sqlalchemy import select
+
+    from app.models.leave import Holiday
+    from app.modules.branches.repository import get_branch_by_id
+    from app.modules.departments.repository import get_department_by_id
+    from app.modules.employees.repository import get_employee_by_id
+
+    weekly_off_paid = True
+    employee = await get_employee_by_id(session, tenant_id, employee_id)
+    if employee is None:
+        return weekly_off_paid, None
+    if is_rest_day:
+        if employee.branch_id is not None:
+            branch = await get_branch_by_id(session, tenant_id, employee.branch_id)
+            if branch is not None:
+                weekly_off_paid = bool(branch.weekly_off_paid)
+        if employee.department_id is not None:
+            department = await get_department_by_id(session, tenant_id, employee.department_id)
+            if department is not None and department.weekly_off_paid is not None:
+                weekly_off_paid = bool(department.weekly_off_paid)
+    holiday_is_paid: bool | None = None
+    if employee.branch_id is not None:
+        holiday = await session.scalar(
+            select(Holiday).where(
+                Holiday.tenant_id == tenant_id,
+                Holiday.branch_id == employee.branch_id,
+                Holiday.calendar_date == calendar_date,
+            )
+        )
+        if holiday is not None:
+            holiday_is_paid = bool(holiday.is_paid)
+    return weekly_off_paid, holiday_is_paid
 
 
 def punch_search_window(calendar_date: date, extra_hours: int = 0) -> tuple[datetime, datetime]:
@@ -256,6 +304,26 @@ async def calculate_and_save_daily_attendance(
                 " Extra minutes stay unpayable until a supervisor authorizes overtime (N20)."
             )
 
+    weekly_off_paid, holiday_is_paid = await _calendar_pay_flags(
+        session,
+        tenant_id,
+        employee_id,
+        calendar_date,
+        is_rest_day=shift_contract.is_rest_day,
+    )
+    unpaid_status, unpaid_explanation = apply_unpaid_calendar(
+        decision.status,
+        decision.worked_minutes,
+        is_rest_day=shift_contract.is_rest_day,
+        weekly_off_paid=weekly_off_paid,
+        holiday_is_paid=holiday_is_paid,
+    )
+    if unpaid_explanation is not None:
+        decision.status = unpaid_status
+        decision.explanation = unpaid_explanation
+    elif holiday_is_paid is False:
+        decision.explanation += " This date is an unpaid holiday."
+
     # 4. Build explanation trace (Invariant 4, ATT-09)
     trace_payload = build_explanation_trace(
         pairing,
@@ -266,6 +334,8 @@ async def calculate_and_save_daily_attendance(
         work_mode=work_mode_code,
         session_target=session_target,
         late_penalty=late_penalty_info,
+        holiday_is_paid=holiday_is_paid,
+        weekly_off_paid=weekly_off_paid if shift_contract.is_rest_day else None,
     )
 
     # 5. Persist AttendanceDailyRecord

@@ -126,6 +126,12 @@ class PolicyUpdate(BaseModel):
     late_penalty_leave_type_id: UUID | None = None
 
 
+class PolicyDuplicateGroup(BaseModel):
+    policy_ids: list[UUID]
+    codes: list[str]
+    names: list[str]
+
+
 class PolicyOut(PolicyBase):
     id: UUID
     tenant_id: UUID

@@ -4,12 +4,16 @@ from uuid import UUID, uuid4
 
 from decimal import Decimal
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ProblemError
+from app.models.employee import Employee
 from app.models.roster import DatedShiftInstance, RosterPattern
 from app.models.shift import ShiftTemplate
+from app.modules.branches import repository as branch_repo
+from app.modules.departments import repository as dept_repo
 from app.modules.employees import repository as employee_repo
 from app.modules.roster.repository import (
     create_roster_pattern,
@@ -241,8 +245,40 @@ async def materialize_roster(
 
     total_created = 0
     now = datetime.now(timezone.utc)
+    emp_rest_cache: dict[UUID, list[int]] = {}
+    branch_off_cache: dict[UUID, list[int]] = {}
+    dept_off_cache: dict[UUID, list[int] | None] = {}
+
+    async def _effective_rest_weekdays(employee_id: UUID) -> list[int]:
+        if payload.rest_weekdays is not None:
+            return payload.rest_weekdays
+        if employee_id in emp_rest_cache:
+            return emp_rest_cache[employee_id]
+        emp = await employee_repo.get_employee_by_id(session, tenant_id, employee_id)
+        days: list[int] = []
+        if emp is not None:
+            if emp.department_id is not None:
+                if emp.department_id not in dept_off_cache:
+                    dept = await dept_repo.get_department_by_id(session, tenant_id, emp.department_id)
+                    dept_off_cache[emp.department_id] = (
+                        list(dept.weekly_off_days) if dept is not None and dept.weekly_off_days is not None else None
+                    )
+                dept_days = dept_off_cache[emp.department_id]
+                if dept_days is not None:
+                    emp_rest_cache[employee_id] = dept_days
+                    return dept_days
+            if emp.branch_id is not None:
+                if emp.branch_id not in branch_off_cache:
+                    branch = await branch_repo.get_branch_by_id(session, tenant_id, emp.branch_id)
+                    branch_off_cache[emp.branch_id] = (
+                        list(branch.weekly_off_days) if branch is not None and branch.weekly_off_days is not None else []
+                    )
+                days = branch_off_cache[emp.branch_id]
+        emp_rest_cache[employee_id] = days
+        return days
 
     for emp_id in payload.employee_ids:
+        employee_rest_weekdays = await _effective_rest_weekdays(emp_id) if single_template is not None else []
         for day_idx in range(payload.days):
             current_date = payload.start_date + timedelta(days=day_idx)
 
@@ -273,7 +309,7 @@ async def materialize_roster(
                     raw_tid = mapping_entry["shift_template_id"]
                     target_template_id = UUID(raw_tid) if isinstance(raw_tid, str) else raw_tid
             elif single_template is not None:
-                if payload.rest_weekdays and current_date.weekday() in payload.rest_weekdays:
+                if employee_rest_weekdays and current_date.weekday() in employee_rest_weekdays:
                     is_rest_day = True
                     status_val = "REST_DAY"
                 else:
@@ -426,6 +462,111 @@ async def override_shift_instance(
     return DatedShiftInstanceRead.model_validate(saved)
 
 
+async def sync_weekly_offs_for_scope(
+    session: AsyncSession,
+    tenant_id: UUID,
+    *,
+    branch_id: UUID | None = None,
+    department_id: UUID | None = None,
+) -> int:
+    """Sync non-adhoc DIRECT_ASSIGNMENT instances when branch/department weekly_off_days change."""
+    if branch_id is None and department_id is None:
+        return 0
+
+    stmt = (
+        select(DatedShiftInstance, Employee.branch_id, Employee.department_id)
+        .join(
+            Employee,
+            (Employee.tenant_id == DatedShiftInstance.tenant_id)
+            & (Employee.id == DatedShiftInstance.employee_id),
+        )
+        .where(
+            DatedShiftInstance.tenant_id == tenant_id,
+            DatedShiftInstance.resolution_mode == "DIRECT_ASSIGNMENT",
+            DatedShiftInstance.is_adhoc_modified.is_(False),
+            DatedShiftInstance.status != "CANCELLED_PAID",
+        )
+    )
+    if department_id is not None:
+        stmt = stmt.where(Employee.department_id == department_id)
+    elif branch_id is not None:
+        stmt = stmt.where(Employee.branch_id == branch_id)
+
+    rows = (await session.execute(stmt)).all()
+    if not rows:
+        return 0
+
+    by_employee: dict[UUID, list[DatedShiftInstance]] = {}
+    emp_scope: dict[UUID, tuple[UUID | None, UUID | None]] = {}
+    for inst, emp_branch_id, emp_dept_id in rows:
+        by_employee.setdefault(inst.employee_id, []).append(inst)
+        emp_scope[inst.employee_id] = (emp_branch_id, emp_dept_id)
+
+    branch_off_cache: dict[UUID, set[int]] = {}
+    dept_off_cache: dict[UUID, set[int] | None] = {}
+    template_cache: dict[UUID, ShiftTemplate | None] = {}
+    now = datetime.now(timezone.utc)
+    updated_count = 0
+
+    for emp_id, emp_instances in by_employee.items():
+        emp_branch_id, emp_dept_id = emp_scope[emp_id]
+        effective_days: set[int] = set()
+        if emp_dept_id is not None:
+            if emp_dept_id not in dept_off_cache:
+                dept = await dept_repo.get_department_by_id(session, tenant_id, emp_dept_id)
+                dept_off_cache[emp_dept_id] = (
+                    set(dept.weekly_off_days) if dept is not None and dept.weekly_off_days is not None else None
+                )
+            dept_days = dept_off_cache[emp_dept_id]
+            if dept_days is not None:
+                effective_days = dept_days
+            elif emp_branch_id is not None:
+                if emp_branch_id not in branch_off_cache:
+                    branch = await branch_repo.get_branch_by_id(session, tenant_id, emp_branch_id)
+                    branch_off_cache[emp_branch_id] = (
+                        set(branch.weekly_off_days) if branch is not None and branch.weekly_off_days is not None else set()
+                    )
+                effective_days = branch_off_cache[emp_branch_id]
+        elif emp_branch_id is not None:
+            if emp_branch_id not in branch_off_cache:
+                branch = await branch_repo.get_branch_by_id(session, tenant_id, emp_branch_id)
+                branch_off_cache[emp_branch_id] = (
+                    set(branch.weekly_off_days) if branch is not None and branch.weekly_off_days is not None else set()
+                )
+            effective_days = branch_off_cache[emp_branch_id]
+
+        ref_template_id = next(
+            (inst.shift_template_id for inst in emp_instances if not inst.is_rest_day and inst.shift_template_id is not None),
+            None,
+        )
+        ref_template: ShiftTemplate | None = None
+        if ref_template_id is not None:
+            if ref_template_id not in template_cache:
+                template_cache[ref_template_id] = await get_shift_template_by_id(session, tenant_id, ref_template_id)
+            ref_template = template_cache[ref_template_id]
+
+        for inst in emp_instances:
+            should_be_rest = inst.calendar_date.weekday() in effective_days
+            if should_be_rest and not inst.is_rest_day:
+                inst.shift_template_id = None
+                inst.status = "REST_DAY"
+                inst.is_rest_day = True
+                inst.sessions = []
+                inst.updated_at = now
+                updated_count += 1
+            elif not should_be_rest and inst.is_rest_day and ref_template is not None:
+                inst.shift_template_id = ref_template.id
+                inst.status = "SCHEDULED"
+                inst.is_rest_day = False
+                inst.sessions = _snapshot_template_sessions(ref_template)
+                inst.updated_at = now
+                updated_count += 1
+
+    if updated_count > 0:
+        await session.flush()
+    return updated_count
+
+
 async def cancel_shift_instance(
     session: AsyncSession,
     tenant_id: UUID,
@@ -467,3 +608,108 @@ async def cancel_shift_instance(
     )
 
     return DatedShiftInstanceRead.model_validate(saved)
+
+
+async def sync_weekly_offs_for_scope(
+    session: AsyncSession,
+    tenant_id: UUID,
+    *,
+    branch_id: UUID | None = None,
+    department_id: UUID | None = None,
+) -> int:
+    """Sync non-adhoc DIRECT_ASSIGNMENT instances when branch/department weekly_off_days change."""
+    if branch_id is None and department_id is None:
+        return 0
+
+    stmt = (
+        select(DatedShiftInstance, Employee.branch_id, Employee.department_id)
+        .join(
+            Employee,
+            (Employee.tenant_id == DatedShiftInstance.tenant_id)
+            & (Employee.id == DatedShiftInstance.employee_id),
+        )
+        .where(
+            DatedShiftInstance.tenant_id == tenant_id,
+            DatedShiftInstance.resolution_mode == "DIRECT_ASSIGNMENT",
+            DatedShiftInstance.is_adhoc_modified.is_(False),
+            DatedShiftInstance.status != "CANCELLED_PAID",
+        )
+    )
+    if department_id is not None:
+        stmt = stmt.where(Employee.department_id == department_id)
+    elif branch_id is not None:
+        stmt = stmt.where(Employee.branch_id == branch_id)
+
+    rows = (await session.execute(stmt)).all()
+    if not rows:
+        return 0
+
+    by_employee: dict[UUID, list[DatedShiftInstance]] = {}
+    emp_scope: dict[UUID, tuple[UUID | None, UUID | None]] = {}
+    for inst, emp_branch_id, emp_dept_id in rows:
+        by_employee.setdefault(inst.employee_id, []).append(inst)
+        emp_scope[inst.employee_id] = (emp_branch_id, emp_dept_id)
+
+    branch_off_cache: dict[UUID, set[int]] = {}
+    dept_off_cache: dict[UUID, set[int] | None] = {}
+    template_cache: dict[UUID, ShiftTemplate | None] = {}
+    now = datetime.now(timezone.utc)
+    updated_count = 0
+
+    for emp_id, emp_instances in by_employee.items():
+        emp_branch_id, emp_dept_id = emp_scope[emp_id]
+        effective_days: set[int] = set()
+        if emp_dept_id is not None:
+            if emp_dept_id not in dept_off_cache:
+                dept = await dept_repo.get_department_by_id(session, tenant_id, emp_dept_id)
+                dept_off_cache[emp_dept_id] = (
+                    set(dept.weekly_off_days) if dept is not None and dept.weekly_off_days is not None else None
+                )
+            dept_days = dept_off_cache[emp_dept_id]
+            if dept_days is not None:
+                effective_days = dept_days
+            elif emp_branch_id is not None:
+                if emp_branch_id not in branch_off_cache:
+                    branch = await branch_repo.get_branch_by_id(session, tenant_id, emp_branch_id)
+                    branch_off_cache[emp_branch_id] = (
+                        set(branch.weekly_off_days) if branch is not None and branch.weekly_off_days is not None else set()
+                    )
+                effective_days = branch_off_cache[emp_branch_id]
+        elif emp_branch_id is not None:
+            if emp_branch_id not in branch_off_cache:
+                branch = await branch_repo.get_branch_by_id(session, tenant_id, emp_branch_id)
+                branch_off_cache[emp_branch_id] = (
+                    set(branch.weekly_off_days) if branch is not None and branch.weekly_off_days is not None else set()
+                )
+            effective_days = branch_off_cache[emp_branch_id]
+
+        ref_template_id = next(
+            (inst.shift_template_id for inst in emp_instances if not inst.is_rest_day and inst.shift_template_id is not None),
+            None,
+        )
+        ref_template: ShiftTemplate | None = None
+        if ref_template_id is not None:
+            if ref_template_id not in template_cache:
+                template_cache[ref_template_id] = await get_shift_template_by_id(session, tenant_id, ref_template_id)
+            ref_template = template_cache[ref_template_id]
+
+        for inst in emp_instances:
+            should_be_rest = inst.calendar_date.weekday() in effective_days
+            if should_be_rest and not inst.is_rest_day:
+                inst.shift_template_id = None
+                inst.status = "REST_DAY"
+                inst.is_rest_day = True
+                inst.sessions = []
+                inst.updated_at = now
+                updated_count += 1
+            elif not should_be_rest and inst.is_rest_day and ref_template is not None:
+                inst.shift_template_id = ref_template.id
+                inst.status = "SCHEDULED"
+                inst.is_rest_day = False
+                inst.sessions = _snapshot_template_sessions(ref_template)
+                inst.updated_at = now
+                updated_count += 1
+
+    if updated_count > 0:
+        await session.flush()
+    return updated_count

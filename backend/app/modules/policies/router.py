@@ -7,6 +7,7 @@ from app.api.deps import CurrentUser, IdempotencyDep, SessionDep, require_permis
 from app.modules.policies.schemas import (
     EffectivePolicyConfig,
     PolicyCreate,
+    PolicyDuplicateGroup,
     PolicyOut,
     PolicyOverrideCreate,
     PolicyOverrideOut,
@@ -23,6 +24,7 @@ from app.modules.policies.service import (
     get_policy,
     list_overrides,
     list_policies,
+    list_policy_duplicate_groups,
     update_override,
     update_policy,
 )
@@ -66,6 +68,15 @@ async def list_overrides_endpoint(
     scope_id: Annotated[UUID | None, Query()] = None,
 ) -> list[PolicyOverrideOut]:
     return await list_overrides(session, current.tenant_id, scope_type=scope_type, scope_id=scope_id)
+
+
+@router.get("/duplicates", response_model=list[PolicyDuplicateGroup])
+async def list_policy_duplicates_endpoint(
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("policy.master.read"))],
+) -> list[dict[str, list[object]]]:
+    rows = await list_policies(session, current.tenant_id)
+    return list_policy_duplicate_groups(rows)
 
 
 @router.get("/effective-config", response_model=EffectivePolicyConfig)

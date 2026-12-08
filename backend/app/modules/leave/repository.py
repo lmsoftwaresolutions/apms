@@ -23,10 +23,25 @@ async def get_leave_type(session: AsyncSession, tenant_id: UUID, leave_type_id: 
     return await session.scalar(stmt)
 
 
+async def delete_leave_type_row(session: AsyncSession, row: LeaveType) -> None:
+    await session.delete(row)
+    await session.flush()
+
+
 async def insert_holiday(session: AsyncSession, row: Holiday) -> Holiday:
     session.add(row)
     await session.flush()
     return row
+
+
+async def get_holiday(session: AsyncSession, tenant_id: UUID, holiday_id: UUID) -> Holiday | None:
+    stmt = select(Holiday).where(Holiday.tenant_id == tenant_id, Holiday.id == holiday_id)
+    return await session.scalar(stmt)
+
+
+async def delete_holiday_row(session: AsyncSession, row: Holiday) -> None:
+    await session.delete(row)
+    await session.flush()
 
 
 async def list_holidays(

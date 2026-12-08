@@ -15,6 +15,7 @@ from app.models.employee import Employee
 from app.models.iam import Tenant
 from app.models.leave import Holiday
 from app.models.roster import DatedShiftInstance
+from app.modules.attendance.calendar_pay import UNPAID_HOLIDAY_STATUS, UNPAID_WEEKLY_OFF_STATUS
 from app.modules.attendance.repository import list_attendance_records
 from app.modules.employees.repository import list_employees_by_tenant
 from app.modules.leave.repository import approved_leave_marks
@@ -32,12 +33,15 @@ def classify_muster_cell(
     leave_portion: str | None,
     is_holiday: bool,
     shift_is_rest: bool,
+    holiday_is_paid: bool = True,
+    weekly_off_paid: bool = True,
 ) -> tuple[str, float, float, float]:
     """Return the cell mark plus present, absent, and leave increments.
 
     Dates before joining stay inactive ("-") and do not count as absent.
     A lone punch stays NEEDS_REVIEW ("NR") instead of absent.
     Weekly off comes only from the dated shift, not from the weekday.
+    An unpaid holiday is UH and an unpaid weekly off is UWO. Both count as absent.
     An unrecognized status stays NR. Worked minutes do not promote it to present or half-day.
     """
     if date_of_joining is not None and calendar_date < date_of_joining:
@@ -52,6 +56,23 @@ def classify_muster_cell(
         return "P", 1.0, 0.0, 0.0
     if attendance_status == "HALF_DAY":
         return "HD", 0.5, 0.5, 0.0
+    if attendance_status == "NEEDS_REVIEW":
+        return "NR", 0.0, 0.0, 0.0
+    unpaid_holiday = attendance_status == UNPAID_HOLIDAY_STATUS or (
+        is_holiday and not holiday_is_paid and worked_minutes == 0
+    )
+    if unpaid_holiday:
+        return "UH", 0.0, 1.0, 0.0
+    unpaid_weekly_off = attendance_status == UNPAID_WEEKLY_OFF_STATUS or (
+        not weekly_off_paid
+        and worked_minutes == 0
+        and (
+            attendance_status in {"REST_DAY", "WEEKLY_OFF"}
+            or shift_is_rest
+        )
+    )
+    if unpaid_weekly_off:
+        return "UWO", 0.0, 1.0, 0.0
     if attendance_status in {"REST_DAY", "WEEKLY_OFF"}:
         return "WO", 0.0, 0.0, 0.0
     if attendance_status in {"HOLIDAY", "H"}:
@@ -171,7 +192,9 @@ async def fetch_muster(
         Holiday.calendar_date <= end_date,
     )
     holidays = (await session.scalars(h_stmt)).all()
-    holidays_by_branch_date = {(h.branch_id, h.calendar_date): h.name for h in holidays}
+    holiday_paid_by_branch_date = {(h.branch_id, h.calendar_date): bool(h.is_paid) for h in holidays}
+    branch_weekly_paid = {branch.id: bool(branch.weekly_off_paid) for branch in branches}
+    department_weekly_paid = {dept.id: dept.weekly_off_paid for dept in departments}
 
     # 6. Dated Shift Instances (Roster/Rest Days)
     s_stmt = select(DatedShiftInstance).where(
@@ -197,8 +220,16 @@ async def fetch_muster(
             cal_date = date(year, month, day_num)
             att = att_by_emp_date.get((emp_id, cal_date))
             l_mark = leave_by_emp_date.get((emp_id, cal_date))
-            is_holiday = (emp.branch_id, cal_date) in holidays_by_branch_date
+            holiday_key = (emp.branch_id, cal_date)
+            is_holiday = holiday_key in holiday_paid_by_branch_date
+            holiday_is_paid = holiday_paid_by_branch_date.get(holiday_key, True)
             shift = shifts_by_emp_date.get((emp_id, cal_date))
+            shift_is_rest = bool(shift and (shift.is_rest_day or shift.status == "REST_DAY"))
+            weekly_off_paid = True
+            if emp.department_id is not None and department_weekly_paid.get(emp.department_id) is not None:
+                weekly_off_paid = bool(department_weekly_paid[emp.department_id])
+            elif emp.branch_id is not None and emp.branch_id in branch_weekly_paid:
+                weekly_off_paid = branch_weekly_paid[emp.branch_id]
 
             worked_mins = att.worked_duration_minutes if att else 0
             mark, present_delta, absent_delta, leave_delta = classify_muster_cell(
@@ -210,7 +241,9 @@ async def fetch_muster(
                 leave_days=l_mark[1] if l_mark else None,
                 leave_portion=l_mark[2] if l_mark else None,
                 is_holiday=is_holiday,
-                shift_is_rest=bool(shift and (shift.is_rest_day or shift.status == "REST_DAY")),
+                shift_is_rest=shift_is_rest,
+                holiday_is_paid=holiday_is_paid,
+                weekly_off_paid=weekly_off_paid,
             )
             daily_status[day_num] = mark
             if mark == "-":

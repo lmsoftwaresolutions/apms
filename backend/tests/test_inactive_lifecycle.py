@@ -281,8 +281,10 @@ async def test_shifts_roster_and_policies_reject_inactive_targets(tenant_a: Tena
                 code=f"IPOL_{suffix}",
                 name="Inactive Pol",
                 is_active=False,
+                late_arrival_allow_minutes=9,
                 half_day_work_duration_minutes=240,
                 full_day_work_duration_minutes=540,
+                early_arrival_ignore_minutes=2,
             ),
         )
         with pytest.raises(ProblemError) as exc:
