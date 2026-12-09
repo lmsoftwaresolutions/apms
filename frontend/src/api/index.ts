@@ -331,6 +331,13 @@ export type PunchIngestInput = {
   raw_payload: Record<string, unknown> | string;
 };
 
+export type DeviceUserMap = {
+  id: string;
+  employee_id: string;
+  vendor_user_id: string;
+  device_identifier: string | null;
+};
+
 export type PunchIngestResult = {
   raw_envelope_id: string;
   source: string;
@@ -1089,6 +1096,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  deviceUserMaps: () => request<DeviceUserMap[]>("/api/v1/punches/device-users"),
+  createDeviceUserMap: (payload: {
+    employee_id: string;
+    vendor_user_id: string;
+    device_identifier?: string | null;
+  }) =>
+    request<DeviceUserMap>("/api/v1/punches/device-users", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteDeviceUserMap: (id: string) =>
+    request<void>(`/api/v1/punches/device-users/${id}`, { method: "DELETE" }),
   dailyAttendance: (params?: { employee_id?: string; start_date?: string; end_date?: string }) => {
     const query = new URLSearchParams();
     if (params?.employee_id) query.set("employee_id", params.employee_id);

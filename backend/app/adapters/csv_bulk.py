@@ -1,5 +1,6 @@
+import base64
 import csv
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 import io
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -9,19 +10,66 @@ from app.adapters.base import BasePunchAdapter, CanonicalPunch
 IST = ZoneInfo("Asia/Kolkata")
 
 
+def xlsx_to_csv_text(data: bytes) -> str:
+    """Turn the first worksheet into CSV text. A bad workbook yields no rows."""
+    try:
+        from openpyxl import load_workbook
+
+        workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except Exception:
+        return ""
+    try:
+        sheet = workbook.active
+        if sheet is None:
+            return ""
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        for row in sheet.iter_rows(values_only=True):
+            cells: list[str] = []
+            for value in row:
+                if value is None:
+                    cells.append("")
+                elif isinstance(value, datetime):
+                    cells.append(value.strftime("%Y-%m-%d %H:%M:%S"))
+                elif isinstance(value, date):
+                    cells.append(value.strftime("%Y-%m-%d 00:00:00"))
+                else:
+                    cells.append(str(value).strip())
+            if any(cells):
+                writer.writerow(cells)
+        return buffer.getvalue()
+    except Exception:
+        return ""
+    finally:
+        workbook.close()
+
+
+def _payload_text(raw_payload: Any) -> tuple[str, str]:
+    """Return CSV text and the punch source name."""
+    if isinstance(raw_payload, dict):
+        encoded = raw_payload.get("xlsx_base64")
+        if encoded:
+            try:
+                return xlsx_to_csv_text(base64.b64decode(str(encoded), validate=False)), "EXCEL"
+            except Exception:
+                return "", "EXCEL"
+        return str(raw_payload.get("csv_text") or ""), "CSV_BULK"
+    if isinstance(raw_payload, bytes):
+        if raw_payload.startswith(b"PK"):
+            return xlsx_to_csv_text(raw_payload), "EXCEL"
+        return raw_payload.decode("utf-8", errors="replace"), "CSV_BULK"
+    if isinstance(raw_payload, str):
+        return raw_payload, "CSV_BULK"
+    return "", "CSV_BULK"
+
+
 class CSVBulkAdapter(BasePunchAdapter):
     """Adapter for CSV/Excel bulk punch log uploads (CAP-03)."""
 
     def parse_payload(self, raw_payload: Any, device_identifier: str | None = None) -> list[CanonicalPunch]:
         punches: list[CanonicalPunch] = []
-
-        if isinstance(raw_payload, dict):
-            text_content = raw_payload.get("csv_text", "")
-        elif isinstance(raw_payload, str):
-            text_content = raw_payload
-        elif isinstance(raw_payload, bytes):
-            text_content = raw_payload.decode("utf-8", errors="replace")
-        else:
+        text_content, punch_source = _payload_text(raw_payload)
+        if not text_content.strip():
             return punches
 
         reader = csv.DictReader(io.StringIO(text_content.strip()))
@@ -88,7 +136,7 @@ class CSVBulkAdapter(BasePunchAdapter):
                 CanonicalPunch(
                     employee_code=emp_code,
                     punch_time=utc_dt,
-                    source="CSV_BULK",
+                    source=punch_source,
                     punch_direction=direction,
                     device_identifier=device_identifier,
                 )

@@ -8,7 +8,7 @@ from app.models.designation import Designation
 from app.models.employee import Employee
 from app.models.leave import Holiday, LeaveRequest, LeaveTransaction, LeaveType
 from app.models.policy import PolicyMaster, PolicyScopeOverride
-from app.models.punch import PunchEvent, RawEnvelope
+from app.models.punch import DeviceUserMap, PunchEvent, RawEnvelope
 from app.models.roster import DatedShiftInstance, RosterPattern
 from app.models.shift import ShiftSession, ShiftTemplate
 from app.models.work_mode import WorkModeRequest
@@ -34,6 +34,7 @@ __all__ = [
     "Branch",
     "DatedShiftInstance",
     "Department",
+    "DeviceUserMap",
     "Designation",
     "Employee",
     "Holiday",
