@@ -3,6 +3,8 @@ import hashlib
 import json
 from typing import Any
 from uuid import UUID, uuid4
+
+from sqlalchemy.exc import IntegrityError
 from zoneinfo import ZoneInfo
 
 from app.adapters.android_face_geo import AndroidFaceGeoAdapter
@@ -13,7 +15,7 @@ from app.adapters.mobile_geo import MobileGeoAdapter
 from app.adapters.zkteco import ZKTecoADMSAdapter
 from app.core.errors import ProblemError
 from app.models.iam import Tenant
-from app.models.punch import PunchEvent, RawEnvelope
+from app.models.punch import DeviceUserMap, PunchEvent, RawEnvelope
 from app.modules.attendance.cutoff import record_rollup_failure
 from app.modules.attendance.service import calculate_and_save_daily_attendance
 from app.modules.privacy.repository import latest_consent_action
@@ -21,9 +23,12 @@ from app.modules.punches.face_terminal import FACE_SOURCE, face_punch_block_reas
 from app.modules.punches.repository import (
     find_envelope_by_hash,
     find_recent_punch_within_window,
+    get_device_user_map,
     get_employee_id_by_code,
     insert_punch_events,
     insert_raw_envelope,
+    list_device_user_maps,
+    list_device_user_maps_for_pins,
 )
 from app.modules.punches.schemas import PunchIngestResult
 
@@ -58,6 +63,28 @@ def get_adapter_for_source(source: str) -> BasePunchAdapter:
         return AndroidFaceGeoAdapter()
     # Default to eTime if JSON, CSV otherwise
     return ETimeOfficeAdapter()
+
+
+def choose_device_user(
+    maps: list[tuple[str, str, UUID]],
+    device_identifier: str | None,
+    vendor_user_id: str,
+) -> UUID | None:
+    """Return the employee for a device PIN.
+
+    A row whose device identifier matches this terminal wins. A blank device
+    identifier is the tenant-wide fallback. CAP-01.
+    """
+    device = (device_identifier or "").strip()
+    pin = vendor_user_id.strip()
+    for mapped_device, mapped_pin, employee_id in maps:
+        if mapped_pin == pin and mapped_device == device:
+            return employee_id
+    if device:
+        for mapped_device, mapped_pin, employee_id in maps:
+            if mapped_pin == pin and mapped_device == "":
+                return employee_id
+    return None
 
 
 def compute_payload_hash(raw_payload: Any) -> str:
@@ -144,17 +171,28 @@ async def process_and_ingest_punches(
     unmatched_codes: list[str] = []
     events_to_insert: list[PunchEvent] = []
 
-    # Cache code to employee_id lookups
+    # Cache code to employee_id lookups. An explicit device PIN wins over a
+    # coincidental employee code so terminal numbers stay stable.
     employee_cache: dict[str, UUID | None] = {}
     withdrawn_cache: dict[UUID, bool] = {}
+    pin_rows = await list_device_user_maps_for_pins(
+        session,
+        tenant_id,
+        list({punch.employee_code.strip() for punch in canonical_punches if punch.employee_code.strip()}),
+    )
+    pin_maps = [(row.device_identifier, row.vendor_user_id, row.employee_id) for row in pin_rows]
 
     for punch in canonical_punches:
-        code = punch.employee_code
-        if code not in employee_cache:
-            emp_id = await get_employee_id_by_code(session, tenant_id, code)
-            employee_cache[code] = emp_id
+        code = punch.employee_code.strip()
+        if not code:
+            continue
+        punch_device = punch.device_identifier or device_identifier
+        cache_key = f"{(punch_device or '').strip()}|{code}"
+        if cache_key not in employee_cache:
+            mapped = choose_device_user(pin_maps, punch_device, code)
+            employee_cache[cache_key] = mapped or await get_employee_id_by_code(session, tenant_id, code)
 
-        emp_id = employee_cache[code]
+        emp_id = employee_cache[cache_key]
         if not emp_id:
             if code not in unmatched_codes:
                 unmatched_codes.append(code)
@@ -228,3 +266,55 @@ async def process_and_ingest_punches(
         unmatched_employees=unmatched_codes,
         is_duplicate=False,
     )
+
+
+def _blank_device(device_identifier: str | None) -> str:
+    return (device_identifier or "").strip()
+
+
+async def list_device_users(session: Any, tenant_id: UUID) -> list[DeviceUserMap]:
+    rows = await list_device_user_maps(session, tenant_id)
+    return list(rows)
+
+
+async def create_device_user(
+    session: Any,
+    tenant_id: UUID,
+    employee_id: UUID,
+    vendor_user_id: str,
+    device_identifier: str | None,
+) -> DeviceUserMap:
+    from app.modules.employees.repository import get_employee_by_id
+
+    pin = vendor_user_id.strip()
+    if not pin:
+        raise ProblemError(422, "PIN is required", "Enter the user id the attendance terminal sends.")
+    employee = await get_employee_by_id(session, tenant_id, employee_id)
+    if employee is None or not employee.is_active:
+        raise ProblemError(422, "Employee is not active", "Choose an active employee for this device PIN.")
+    row = DeviceUserMap(
+        id=uuid4(),
+        tenant_id=tenant_id,
+        device_identifier=_blank_device(device_identifier),
+        vendor_user_id=pin,
+        employee_id=employee_id,
+        created_at=datetime.now(UTC),
+    )
+    session.add(row)
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        raise ProblemError(
+            409,
+            "PIN is already mapped",
+            "That device already sends this user id to someone. Remove the existing map first.",
+        ) from exc
+    return row
+
+
+async def delete_device_user(session: Any, tenant_id: UUID, map_id: UUID) -> None:
+    row = await get_device_user_map(session, tenant_id, map_id)
+    if row is None:
+        raise ProblemError(404, "PIN map not found", "No device user map with that id exists in this tenant.")
+    await session.delete(row)
+    await session.flush()

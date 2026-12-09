@@ -9,7 +9,7 @@ import {
   Upload,
   Zap,
 } from "lucide-react";
-import { api, Employee, PunchEvent, PunchIngestResult } from "../../api";
+import { api, DeviceUserMap, Employee, PunchEvent, PunchIngestResult } from "../../api";
 import { Badge } from "../../components/common/Badge";
 import { Button } from "../../components/common/Button";
 import { EmptyState } from "../../components/common/EmptyState";
@@ -18,7 +18,7 @@ import { useAuth } from "../../context/AuthContext";
 import { ingestOutcome, istDateStamp, parseCsvPreview } from "./punchCsv";
 import { SimulatePunchModal } from "./SimulatePunchModal";
 
-type ActiveTab = "stream" | "csv";
+type ActiveTab = "stream" | "csv" | "pins";
 
 export function PunchStreamPage() {
   const { can } = useAuth();
@@ -40,6 +40,13 @@ export function PunchStreamPage() {
   const [csvSubmitting, setCsvSubmitting] = useState(false);
   const [csvResult, setCsvResult] = useState<PunchIngestResult | null>(null);
   const [csvError, setCsvError] = useState("");
+  const [excelBase64, setExcelBase64] = useState("");
+  const [pinMaps, setPinMaps] = useState<DeviceUserMap[]>([]);
+  const [pinEmployeeId, setPinEmployeeId] = useState("");
+  const [pinValue, setPinValue] = useState("");
+  const [pinDevice, setPinDevice] = useState("");
+  const [pinError, setPinError] = useState("");
+  const [pinSaving, setPinSaving] = useState(false);
 
   async function loadData(silent = false) {
     if (!silent) setLoading(true);
@@ -99,11 +106,30 @@ export function PunchStreamPage() {
     setCsvFileName(file.name);
     setCsvResult(null);
     setCsvError("");
+    const isExcel = /\.xlsx$/i.test(file.name);
     const reader = new FileReader();
     reader.onload = () => {
+      if (isExcel) {
+        const dataUrl = String(reader.result || "");
+        const encoded = dataUrl.slice(dataUrl.indexOf(",") + 1);
+        setExcelBase64(encoded);
+        setCsvText("");
+        return;
+      }
+      setExcelBase64("");
       setCsvText(String(reader.result || ""));
     };
-    reader.readAsText(file);
+    if (isExcel) reader.readAsDataURL(file);
+    else reader.readAsText(file);
+  }
+
+  async function loadPinMaps() {
+    try {
+      setPinMaps(await api.deviceUserMaps());
+      setPinError("");
+    } catch (err) {
+      setPinError(err instanceof Error ? err.message : "Failed to load device PINs");
+    }
   }
 
   function handleDownloadSampleCsv() {
@@ -124,15 +150,15 @@ export function PunchStreamPage() {
   const csvOutcome = csvResult ? ingestOutcome(csvResult) : null;
 
   async function handleCommitCsv() {
-    if (!csvText.trim()) return;
+    if (!excelBase64 && !csvText.trim()) return;
     setCsvSubmitting(true);
     setCsvError("");
     setCsvResult(null);
     try {
       const res = await api.ingestPunches({
-        source: "CSV_BULK",
+        source: excelBase64 ? "EXCEL" : "CSV_BULK",
         device_identifier: csvFileName || "web_csv_bulk_upload",
-        raw_payload: { csv_text: csvText },
+        raw_payload: excelBase64 ? { xlsx_base64: excelBase64 } : { csv_text: csvText },
       });
       setCsvResult(res);
       await loadData(true);
@@ -160,7 +186,7 @@ export function PunchStreamPage() {
         <div>
           <h2 className="card-title">Punch Stream &amp; Ingestion Center</h2>
           <p style={{ margin: "0.25rem 0 0", fontSize: "0.875rem", color: "var(--text-muted)" }}>
-            Real-time append-only hardware punch stream, Rule N61 debounce status, and bulk CSV ingestion.
+            Real-time append-only hardware punch stream, Rule N61 debounce status, and bulk CSV or Excel ingestion.
           </p>
         </div>
 
@@ -205,14 +231,26 @@ export function PunchStreamPage() {
           Live Punch Feed ({punches.length})
         </Button>
         {can("capture.punch.ingest") ? (
-          <Button
-            size="sm"
-            variant={activeTab === "csv" ? "primary" : "secondary"}
-            icon={<FileSpreadsheet size={15} />}
-            onClick={() => setActiveTab("csv")}
-          >
-            Bulk CSV Ingestion
-          </Button>
+          <>
+            <Button
+              size="sm"
+              variant={activeTab === "csv" ? "primary" : "secondary"}
+              icon={<FileSpreadsheet size={15} />}
+              onClick={() => setActiveTab("csv")}
+            >
+              Bulk import
+            </Button>
+            <Button
+              size="sm"
+              variant={activeTab === "pins" ? "primary" : "secondary"}
+              onClick={() => {
+                setActiveTab("pins");
+                void loadPinMaps();
+              }}
+            >
+              Device PINs
+            </Button>
+          </>
         ) : null}
       </div>
 
@@ -354,8 +392,124 @@ export function PunchStreamPage() {
             </div>
           )}
         </>
+      ) : activeTab === "pins" ? (
+        <div className="card-panel" style={{ padding: "1.25rem" }}>
+          <h3 style={{ margin: "0 0 0.35rem", fontSize: "1rem" }}>Terminal user id</h3>
+          <p style={{ margin: "0 0 1rem", fontSize: "0.825rem", color: "var(--text-muted)" }}>
+            Use this when the attendance terminal sends a PIN that is not the employee code. A serial
+            number limits the PIN to that terminal. Leave the serial blank to use it for every device.
+          </p>
+          {pinError ? (
+            <div className="alert alert-error" style={{ marginBottom: "1rem" }}>
+              {pinError}
+            </div>
+          ) : null}
+          <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", marginBottom: "1rem" }}>
+            <select
+              className="select"
+              style={{ flex: "1 1 220px" }}
+              value={pinEmployeeId}
+              onChange={(e) => setPinEmployeeId(e.target.value)}
+            >
+              <option value="">Employee</option>
+              {employees.map((emp) => (
+                <option key={emp.id} value={emp.id}>
+                  {emp.employee_code} — {emp.full_name}
+                </option>
+              ))}
+            </select>
+            <input
+              className="input"
+              style={{ flex: "1 1 140px" }}
+              placeholder="Terminal PIN"
+              value={pinValue}
+              onChange={(e) => setPinValue(e.target.value)}
+            />
+            <input
+              className="input"
+              style={{ flex: "1 1 160px" }}
+              placeholder="Device serial (optional)"
+              value={pinDevice}
+              onChange={(e) => setPinDevice(e.target.value)}
+            />
+            <Button
+              variant="primary"
+              loading={pinSaving}
+              disabled={!pinEmployeeId || !pinValue.trim()}
+              onClick={() => {
+                setPinSaving(true);
+                setPinError("");
+                void api
+                  .createDeviceUserMap({
+                    employee_id: pinEmployeeId,
+                    vendor_user_id: pinValue.trim(),
+                    device_identifier: pinDevice.trim() || null,
+                  })
+                  .then(() => {
+                    setPinValue("");
+                    setPinDevice("");
+                    return loadPinMaps();
+                  })
+                  .catch((err: unknown) => {
+                    setPinError(err instanceof Error ? err.message : "Failed to save the PIN");
+                  })
+                  .finally(() => setPinSaving(false));
+              }}
+            >
+              Save PIN
+            </Button>
+          </div>
+          {pinMaps.length === 0 ? (
+            <p style={{ margin: 0, fontSize: "0.875rem", color: "var(--text-muted)" }}>
+              No terminal PINs are mapped yet.
+            </p>
+          ) : (
+            <div className="table-container">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>PIN</th>
+                    <th>Employee</th>
+                    <th>Device</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pinMaps.map((row) => {
+                    const emp = employeeMap.get(row.employee_id);
+                    return (
+                      <tr key={row.id}>
+                        <td>
+                          <code>{row.vendor_user_id}</code>
+                        </td>
+                        <td>{emp ? `${emp.employee_code} — ${emp.full_name}` : row.employee_id}</td>
+                        <td>{row.device_identifier || "Every device"}</td>
+                        <td>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => {
+                              void api
+                                .deleteDeviceUserMap(row.id)
+                                .then(() => loadPinMaps())
+                                .catch((err: unknown) => {
+                                  setPinError(err instanceof Error ? err.message : "Failed to remove the PIN");
+                                });
+                            }}
+                          >
+                            Remove
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       ) : (
-        /* Tab 2: Bulk CSV Ingestion */
+        /* Tab 2: Bulk CSV or Excel ingestion */
         <div className="card-panel" style={{ padding: "1.25rem" }}>
           <div
             style={{
@@ -368,10 +522,10 @@ export function PunchStreamPage() {
             }}
           >
             <div>
-              <h3 style={{ margin: 0, fontSize: "1rem" }}>Upload or Paste Biometric Log CSV</h3>
+              <h3 style={{ margin: 0, fontSize: "1rem" }}>Upload a CSV or Excel punch log</h3>
               <p style={{ margin: "0.2rem 0 0", fontSize: "0.825rem", color: "var(--text-muted)" }}>
-                Required columns: <code>employee_code</code>, <code>punch_time</code> (IST{" "}
-                <code>YYYY-MM-DD HH:MM:SS</code>), optional <code>direction</code> (IN/OUT).
+                Required columns: <code>employee_code</code> or the terminal PIN, <code>punch_time</code>{" "}
+                (IST <code>YYYY-MM-DD HH:MM:SS</code>), optional <code>direction</code> (IN/OUT).
               </p>
             </div>
             <Button
@@ -438,10 +592,10 @@ export function PunchStreamPage() {
           >
             <label className="btn btn-secondary btn-sm" style={{ cursor: "pointer" }}>
               <Upload size={15} />
-              Choose .csv File
+              Choose .csv or .xlsx
               <input
                 type="file"
-                accept=".csv,text/csv"
+                accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 onChange={handleCsvFileChange}
                 style={{ display: "none" }}
               />
@@ -519,20 +673,21 @@ export function PunchStreamPage() {
               onClick={() => {
                 setCsvText("");
                 setCsvFileName("");
+                setExcelBase64("");
                 setCsvResult(null);
                 setCsvError("");
               }}
-              disabled={!csvText || csvSubmitting}
+              disabled={(!csvText && !excelBase64) || csvSubmitting}
             >
               Clear
             </Button>
             <Button
               variant="primary"
               loading={csvSubmitting}
-              disabled={validCsvCount === 0}
+              disabled={excelBase64 ? false : validCsvCount === 0}
               onClick={handleCommitCsv}
             >
-              Commit {validCsvCount} Rows to Ledger
+              {excelBase64 ? "Commit Excel file" : `Commit ${validCsvCount} Rows to Ledger`}
             </Button>
           </div>
         </div>

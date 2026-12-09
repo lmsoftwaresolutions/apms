@@ -5,7 +5,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.punch import PunchEvent, RawEnvelope
+from app.models.punch import DeviceUserMap, PunchEvent, RawEnvelope
 from app.modules.employees import repository as employee_repo
 
 
@@ -124,3 +124,37 @@ async def list_punch_events(
     stmt = stmt.order_by(PunchEvent.punch_time.desc()).limit(limit).offset(offset)
     result = await session.execute(stmt)
     return result.scalars().all()
+
+
+async def list_device_user_maps(
+    session: AsyncSession, tenant_id: UUID
+) -> Sequence[DeviceUserMap]:
+    stmt = (
+        select(DeviceUserMap)
+        .where(DeviceUserMap.tenant_id == tenant_id)
+        .order_by(DeviceUserMap.device_identifier, DeviceUserMap.vendor_user_id)
+    )
+    result = await session.execute(stmt)
+    return result.scalars().all()
+
+
+async def list_device_user_maps_for_pins(
+    session: AsyncSession, tenant_id: UUID, vendor_user_ids: list[str]
+) -> Sequence[DeviceUserMap]:
+    if not vendor_user_ids:
+        return []
+    stmt = select(DeviceUserMap).where(
+        DeviceUserMap.tenant_id == tenant_id,
+        DeviceUserMap.vendor_user_id.in_(vendor_user_ids),
+    )
+    result = await session.execute(stmt)
+    return result.scalars().all()
+
+
+async def get_device_user_map(
+    session: AsyncSession, tenant_id: UUID, map_id: UUID
+) -> DeviceUserMap | None:
+    row = await session.get(DeviceUserMap, map_id)
+    if row is None or row.tenant_id != tenant_id:
+        return None
+    return row

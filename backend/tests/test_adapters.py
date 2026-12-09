@@ -111,6 +111,47 @@ def test_csv_bulk_import_adapter():
     assert punches[1].punch_time.tzinfo == UTC
     assert punches[2].employee_code == "0033"
     assert punches[2].punch_direction == "IN"
-    assert punches[1].punch_direction == "OUT"
-    assert punches[2].employee_code == "0033"
-    assert punches[2].punch_direction == "IN"
+    assert punches[0].source == "CSV_BULK"
+
+
+def test_excel_bulk_import_reads_the_first_sheet():
+    """CAP-03: an xlsx workbook uses the same columns as the CSV import."""
+    import base64
+    import io
+
+    from openpyxl import Workbook
+
+    book = Workbook()
+    sheet = book.active
+    assert sheet is not None
+    sheet.append(["employee_code", "punch_time", "direction"])
+    sheet.append(["PIN9", datetime(2026, 11, 20, 9, 0, 0), "IN"])
+    sheet.append(["bad-row", "not-a-time", "IN"])
+    buffer = io.BytesIO()
+    book.save(buffer)
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+
+    punches = CSVBulkAdapter().parse_payload({"xlsx_base64": encoded}, device_identifier="gate")
+
+    assert len(punches) == 1
+    assert punches[0].employee_code == "PIN9"
+    assert punches[0].source == "EXCEL"
+    assert punches[0].punch_direction == "IN"
+    assert punches[0].device_identifier == "gate"
+    assert punches[0].punch_time == datetime(2026, 11, 20, 3, 30, 0, tzinfo=UTC)
+    assert CSVBulkAdapter().parse_payload({"xlsx_base64": "not-a-workbook"}) == []
+
+
+def test_device_pin_prefers_the_terminal_then_the_tenant_map():
+    from uuid import uuid4
+
+    from app.modules.punches.service import choose_device_user
+
+    anyone = uuid4()
+    gate_only = uuid4()
+    maps = [("", "15", anyone), ("ZK-1", "15", gate_only)]
+
+    assert choose_device_user(maps, "ZK-1", "15") == gate_only
+    assert choose_device_user(maps, "ZK-2", "15") == anyone
+    assert choose_device_user(maps, None, "15") == anyone
+    assert choose_device_user(maps, "ZK-1", "99") is None

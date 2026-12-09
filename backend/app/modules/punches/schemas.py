@@ -24,6 +24,19 @@ class PunchEventRead(BaseModel):
     created_at: datetime
 
 
+class DeviceUserMapCreate(BaseModel):
+    employee_id: UUID
+    vendor_user_id: str = Field(min_length=1, max_length=50)
+    device_identifier: str | None = Field(default=None, max_length=100)
+
+
+class DeviceUserMapRead(BaseModel):
+    id: UUID
+    employee_id: UUID
+    vendor_user_id: str
+    device_identifier: str | None = None
+
+
 class PunchIngestResult(BaseModel):
     raw_envelope_id: UUID
     source: str

@@ -50,9 +50,9 @@ The on-phone stack for this step:
 
 ## Step 4 — Source adapters
 
-1. Add `adapter.android_face_geo` beside the existing ZKTeco, eTimeOffice, CSV, and mobile-geo adapters.
+1. Add `adapter.android_face_geo` beside the existing ZKTeco, eTimeOffice, CSV, and mobile-geo adapters. Done on `main` with the face terminal.
 2. Map each new vendor fingerprint, face, or geo device in its own adapter to the same canonical punch: employee, time, direction, source, device, site, and geo when the device has it.
-3. Finish device user-id mapping, the Excel punch import, and the ZKTeco `/iclock/cdata` endpoint (#59).
+3. Finish device user-id mapping, the Excel punch import, and the ZKTeco `/iclock/cdata` endpoint (#59). A device PIN maps to an employee before the employee code is tried. Excel uses the same columns as CSV. `/punches/iclock/cdata` accepts an ATTLOG body and answers `OK`. The caller still needs `capture.punch.ingest`.
 
 **Gate:** attendance pairing does not import an adapter module. Two sources for the same employee and shift produce the same daily result.
 

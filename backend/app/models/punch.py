@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, ForeignKeyConstraint, UniqueConstraint
+from sqlalchemy import ForeignKey, ForeignKeyConstraint, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -51,4 +51,35 @@ class PunchEvent(Base):
     source: Mapped[str]
     status: Mapped[str] = mapped_column(default="ACTIVE")
     location_meta: Mapped[dict[str, Any] | None] = mapped_column(JSONB, default=None)
+    created_at: Mapped[datetime]
+
+
+class DeviceUserMap(Base):
+    """A biometric terminal PIN that is not the employee's code (CAP-01).
+
+    An empty device_identifier applies to every device in the tenant.
+    A device serial number applies only to that terminal.
+    """
+
+    __tablename__ = "device_user_map"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "device_identifier",
+            "vendor_user_id",
+            name="uq_device_user_map_pin",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "employee_id"],
+            ["employees.tenant_id", "employees.id"],
+            name="fk_device_user_employee",
+            ondelete="RESTRICT",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
+    device_identifier: Mapped[str] = mapped_column(String(100), default="")
+    vendor_user_id: Mapped[str] = mapped_column(String(50))
+    employee_id: Mapped[UUID]
     created_at: Mapped[datetime]
