@@ -36,6 +36,8 @@ docker compose up --build
 cd frontend && npm install && npm run dev
 ```
 
+Compose also starts Redis and one Celery worker with beat. That worker runs the shift-cutoff rollup every 15 minutes. Punch ingest still calculates the day inside the request. Run only one beat process.
+
 Sign in as `admin@northmill.example` / `ChangeMe-Admin-1` (all keys) or `supervisor@northmill.example` / `ChangeMe-Supervisor-1` (can read and update branches, cannot delete them or edit roles). `admin@southmill.example` uses the same admin password and cannot see North Mill.
 
 `DATABASE_URL_MIGRATE` must be a PostgreSQL superuser. The API connects as `apms_app`, which cannot bypass row-level security.

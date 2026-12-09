@@ -13,6 +13,16 @@ services:
       timeout: 5s
       retries: 10
 
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   api:
     build: ./backend
     environment:
@@ -28,6 +38,22 @@ services:
     command: >
       sh -c "alembic upgrade head && python -m app.seed &&
       uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+  worker:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+asyncpg://apms_app:apms_app@postgres:5432/apms
+      DATABASE_URL_MIGRATE: postgresql+asyncpg://apms:apms@postgres:5432/apms
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: dev-only-change-me
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: >
+      sh -c "alembic upgrade head &&
+      celery -A app.workers.celery_app:celery_app worker --beat --loglevel=info"
 
   web:
     build: ./frontend

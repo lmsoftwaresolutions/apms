@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     jwt_ttl_minutes: int = 480
     cors_origins: str = "http://localhost:5173"
     pii_encryption_key: str = "dev-secret-pii-encryption-key-32b!"
+    redis_url: str = "redis://localhost:6379/0"
 
     @property
     def cors_origin_list(self) -> list[str]:

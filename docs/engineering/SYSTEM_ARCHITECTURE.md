@@ -92,7 +92,7 @@ Login uses `iam_lookup_user` (security definer) so the lookup is not blocked by 
 | IAM, roles, permissions, branches, departments, designations | Implemented |
 | Employees + PII vault, shifts, roster, punch ingest (ZKTeco, eTimeOffice, CSV), attendance engine, regularization, leave, OT hours, muster, ESS web | Implemented |
 | Edge agent | SQLite buffer only; upload loop not built |
-| Job queue (Redis + worker) | Accepted (`ADR-11`), not built — R2 |
+| Job queue (Redis + worker) | Cutoff beat only (Celery, every 15 minutes). Ingest still recalculates in the request. The rest of `ADR-11` is R2 |
 | Platform console, plans, flags, editions | Not built — R2 (`ADR-32`, `ADR-33`) |
 | Object storage | Not built — R2 (`ADR-35`) |
 | Mobile app | Not built — R3 (`ADR-34`) |
