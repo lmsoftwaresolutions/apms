@@ -127,7 +127,7 @@ Stack (CONFIRMED): Python 3.12+ FastAPI · PostgreSQL 16+ · Redis · Celery/ARQ
 
 Stack additions (RECOMMENDED, ADRs PROPOSED): Expo for the React Native app (`ADR-34`) · S3-compatible object storage for documents and CCTV evidence (`ADR-35`) · PostGIS when live tracking arrives (Release 5). Branch geofence is already in the current release.
 
-As built today: FastAPI, PostgreSQL RLS, React web, Edge buffer. **Redis + worker queue are accepted (`ADR-11`) but not built** — punches currently recalculate attendance inside the ingest request. Release 2 adds the queue before mobile traffic arrives.
+As built today: FastAPI, PostgreSQL RLS, React web, Edge buffer, and a Celery beat that runs the shift-cutoff rollup through Redis every 15 minutes. Punch ingest still recalculates attendance inside the request. The rest of the job queue (`ADR-11`: moving recalculation and exports off the request) remains Release 2.
 
 Style: **Modular monolith** (ADR-01); scale by splitting workers (ingest / attendance / payroll / analytics), not premature microservices.
 

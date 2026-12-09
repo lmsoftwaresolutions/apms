@@ -27,7 +27,7 @@ Python 3.12+ FastAPI · PostgreSQL 16+ RLS · SQLAlchemy 2 async · Alembic · R
 12. Editions never change engine math — differences come from policies  
 
 ## Progressive disclosure
-Load only what the task needs: `CONTEXT.md` first, then `SRS.md`, then `BUSINESS_RULES.md` / module code. Do not recreate deleted narrative docs.
+Load only what the task needs: `CONTEXT.md` first, then `SRS.md`, then `BUSINESS_RULES.md` / module code. For the next MVP 1 feature, read `docs/engineering/MVP1_COMPLETION_PLAN.md` and stop there unless the step names another file. Do not recreate deleted narrative docs.
 
 ## Status discipline
 Never promote OPEN/RECOMMENDED → CONFIRMED without Product Owner approval. Keep requirement IDs stable once published.

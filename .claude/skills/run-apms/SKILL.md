@@ -7,13 +7,13 @@ description: How to start, seed, test, and sign in to APMS locally (Docker Compo
 
 ## Full stack (Docker)
 ```bash
-docker compose up --build        # postgres:5432, api:8000, web:5173
+docker compose up --build        # postgres:5432, redis:6379, api:8000, worker, web:5173
 ```
-The `api` container runs `alembic upgrade head`, then `python -m app.seed`, then uvicorn.
+The `api` container runs `alembic upgrade head`, then `python -m app.seed`, then uvicorn. The `worker` container runs one Celery worker with beat; it calls the shift-cutoff rollup every 15 minutes. Do not start a second beat.
 
 ## Backend only (faster loop)
 ```bash
-docker compose up -d postgres
+docker compose up -d postgres redis
 cd backend
 pip install -e ".[dev]"
 export DATABASE_URL_MIGRATE=postgresql+asyncpg://apms:apms@localhost:5432/apms   # superuser, migrations only

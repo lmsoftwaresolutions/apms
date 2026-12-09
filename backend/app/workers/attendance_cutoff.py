@@ -1,8 +1,8 @@
 """Tenant loop for the shift-cutoff rollup.
 
-A Celery beat entry calls `run_cutoff_all_tenants`. The function is idempotent:
-a day that already matches its punches is not evaluated again, and a second
-trace is not written. Redis and the worker process are deployment concerns.
+`attendance.run_cutoff` in `celery_app` calls `run_cutoff_all_tenants`.
+A day that already matches its punches is not evaluated again, and a second
+trace is not written.
 """
 
 from datetime import UTC, datetime
