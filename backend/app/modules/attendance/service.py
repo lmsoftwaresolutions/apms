@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ProblemError
 from app.models.attendance import AttendanceDailyRecord, AttendanceExplanationTrace
+from app.models.punch import PunchEvent
 from app.modules.attendance.calendar_pay import apply_unpaid_calendar
 from app.modules.attendance.engine.contracts import SessionWindow, ShiftInstanceContract
 from app.modules.attendance.engine.pairing import (
@@ -19,9 +20,6 @@ from app.modules.attendance.engine.rollup import evaluate_daily_rollup
 from app.modules.attendance.engine.trace import build_explanation_trace
 from app.modules.attendance.repository import (
     find_attendance_record,
-    get_attendance_record_by_id,
-    get_trace_by_record_id,
-    list_attendance_records,
     save_attendance_record,
     save_explanation_trace,
 )
@@ -508,7 +506,9 @@ def _contract_from_roster(instance: Any, template: Any) -> ShiftInstanceContract
     )
 
 
-async def _earlier_contracts(session: AsyncSession, tenant_id: UUID, employee_id: UUID, calendar_date: date):
+async def _earlier_contracts(
+    session: AsyncSession, tenant_id: UUID, employee_id: UUID, calendar_date: date
+) -> list[ShiftInstanceContract]:
     from app.modules.roster.repository import get_dated_shift_instance_by_employee_and_date
     from app.modules.shifts.repository import get_shift_template_by_id
 
@@ -541,14 +541,27 @@ async def _post_duty_cover(
     return None
 
 
-async def _drop_punches_claimed_by_earlier_shift(session, tenant_id, employee_id, calendar_date, punches):
+async def _drop_punches_claimed_by_earlier_shift(
+    session: AsyncSession,
+    tenant_id: UUID,
+    employee_id: UUID,
+    calendar_date: date,
+    punches: list[PunchEvent],
+) -> list[PunchEvent]:
     earlier = await _earlier_contracts(session, tenant_id, employee_id, calendar_date)
     if not earlier:
         return punches
     return [punch for punch in punches if not any(punch_claimed_by_shift(punch.punch_time, shift) for shift in earlier)]
 
 
-async def _write_post_duty_rest_days(session, tenant_id, employee_id, calendar_date, shift_contract, now):
+async def _write_post_duty_rest_days(
+    session: AsyncSession,
+    tenant_id: UUID,
+    employee_id: UUID,
+    calendar_date: date,
+    shift_contract: ShiftInstanceContract,
+    now: datetime,
+) -> None:
     hours = shift_contract.continuous_duty_hours
     if shift_contract.shift_type != "CONTINUOUS" or not hours or len(shift_contract.sessions) != 1:
         return

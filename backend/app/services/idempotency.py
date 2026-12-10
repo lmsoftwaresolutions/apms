@@ -1,6 +1,7 @@
 import hashlib
 import json
 from datetime import UTC, datetime
+from typing import TypedDict
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -16,13 +17,19 @@ def request_hash(payload: object) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+class IdempotencyReplay(TypedDict):
+    status_code: int
+    body: object
+    replay: bool
+
+
 async def replay_or_reserve(
     session: AsyncSession,
     tenant_id: UUID,
     key: str | None,
     path: str,
     payload: object,
-) -> dict[str, object] | None:
+) -> IdempotencyReplay | None:
     if not key:
         return None
     digest = request_hash(payload)

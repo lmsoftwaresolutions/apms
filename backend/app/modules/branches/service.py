@@ -10,6 +10,10 @@ from app.modules.branches import repository as branch_repo
 from app.modules.branches.schemas import BranchCreate, BranchOut, BranchUpdate
 
 
+def _uuid_list(values: list[str] | None) -> list[UUID]:
+    return [UUID(str(item)) for item in values or []]
+
+
 def branch_to_out(branch: Branch) -> BranchOut:
     return BranchOut(
         id=branch.id,
@@ -19,8 +23,8 @@ def branch_to_out(branch: Branch) -> BranchOut:
         geofence_latitude=branch.geofence_latitude,
         geofence_longitude=branch.geofence_longitude,
         geofence_radius_m=branch.geofence_radius_m,
-        geofence_department_ids=list(branch.geofence_department_ids or []),
-        geofence_employee_ids=list(branch.geofence_employee_ids or []),
+        geofence_department_ids=_uuid_list(branch.geofence_department_ids),
+        geofence_employee_ids=_uuid_list(branch.geofence_employee_ids),
         allowed_bssids=branch.allowed_bssids,
         weekly_off_days=list(branch.weekly_off_days) if branch.weekly_off_days is not None else [],
         weekly_off_paid=bool(branch.weekly_off_paid),

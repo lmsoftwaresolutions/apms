@@ -1,7 +1,15 @@
 """Detect attendance policies that carry the same rules under different names."""
 
+from collections.abc import Sequence
 from decimal import Decimal
+from typing import Protocol
 from uuid import UUID
+
+
+class PolicyIdentity(Protocol):
+    id: UUID
+    code: str
+    name: str
 
 RULE_FIELDS = (
     "late_arrival_allow_minutes",
@@ -47,8 +55,8 @@ def rule_signature(source: object) -> tuple[object, ...]:
     return tuple(values)
 
 
-def duplicate_policy_groups(policies: list[object]) -> list[list[object]]:
-    buckets: dict[tuple[object, ...], list[object]] = {}
+def duplicate_policy_groups(policies: Sequence[PolicyIdentity]) -> list[list[PolicyIdentity]]:
+    buckets: dict[tuple[object, ...], list[PolicyIdentity]] = {}
     for policy in policies:
         buckets.setdefault(rule_signature(policy), []).append(policy)
     return [group for group in buckets.values() if len(group) > 1]

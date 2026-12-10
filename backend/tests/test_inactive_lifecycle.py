@@ -30,8 +30,8 @@ from app.modules.leave.service import (
     create_leave_type,
     credit_leave,
 )
-from app.modules.policies.schemas import PolicyCreate, PolicyOverrideCreate, PolicyOverrideUpdate
-from app.modules.policies.service import create_override, create_policy, update_override
+from app.modules.policies.schemas import PolicyCreate, PolicyOverrideCreate
+from app.modules.policies.service import create_override, create_policy
 from app.modules.regularizations.service import create_request as create_regularization
 from app.modules.roster.schemas import (
     AdHocOverrideRequest,

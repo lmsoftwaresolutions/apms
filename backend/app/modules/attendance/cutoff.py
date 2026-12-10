@@ -1,5 +1,5 @@
 from datetime import UTC, date, datetime, time, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,11 +16,22 @@ IST = ZoneInfo("Asia/Kolkata")
 LOOKBACK_DAYS = 7
 
 
-def cutoff_utc(calendar_date: date, sessions: list[dict]) -> datetime | None:
+def _session_int(value: object, default: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int | str):
+        return default
+    if isinstance(value, int):
+        return value
+    text = value.strip()
+    if text.lstrip("-").isdigit():
+        return int(text)
+    return default
+
+
+def cutoff_utc(calendar_date: date, sessions: list[dict[str, object]]) -> datetime | None:
     """Return the last session end plus its post window, in UTC."""
     if not sessions:
         return None
-    last = max(sessions, key=lambda item: int(item.get("session_order", 1)))
+    last = max(sessions, key=lambda item: _session_int(item.get("session_order", 1), 1))
     end_value = last.get("end_time")
     start_value = last.get("start_time")
     if not isinstance(end_value, str) or not isinstance(start_value, str):
@@ -31,7 +42,7 @@ def cutoff_utc(calendar_date: date, sessions: list[dict]) -> datetime | None:
     if last.get("is_overnight") or end < start:
         end_date = calendar_date + timedelta(days=1)
     local_end = datetime.combine(end_date, end, tzinfo=IST)
-    post = int(last.get("post_window_minutes", 120))
+    post = _session_int(last.get("post_window_minutes", 120), 120)
     return (local_end + timedelta(minutes=post)).astimezone(UTC)
 
 
@@ -48,7 +59,7 @@ def evaluation_is_current(record_updated_at: datetime | None, newest_punch_at: d
     return newest_punch_at <= record_updated_at
 
 
-def is_due(calendar_date: date, sessions: list[dict], now: datetime, is_rest_day: bool) -> bool:
+def is_due(calendar_date: date, sessions: list[dict[str, object]], now: datetime, is_rest_day: bool) -> bool:
     if is_rest_day:
         return False
     cutoff = cutoff_utc(calendar_date, sessions)
@@ -59,8 +70,8 @@ def is_due(calendar_date: date, sessions: list[dict], now: datetime, is_rest_day
 
 async def record_rollup_failure(
     session: AsyncSession,
-    tenant_id,
-    employee_id,
+    tenant_id: UUID,
+    employee_id: UUID,
     calendar_date: date,
     exc: Exception,
 ) -> None:
@@ -83,7 +94,7 @@ async def record_rollup_failure(
     await session.flush()
 
 
-async def run_cutoff_rollup(session: AsyncSession, tenant_id, now: datetime) -> int:
+async def run_cutoff_rollup(session: AsyncSession, tenant_id: UUID, now: datetime) -> int:
     """Evaluate dated shifts whose post-window has closed. Returns the number evaluated."""
     start = now.astimezone(IST).date() - timedelta(days=LOOKBACK_DAYS)
     end = now.astimezone(IST).date()

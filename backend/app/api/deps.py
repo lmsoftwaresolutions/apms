@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 from uuid import UUID
 
@@ -50,7 +51,7 @@ async def get_current_user(
     return CurrentUser(user, permissions)
 
 
-def require_permission(*codes: str):
+def require_permission(*codes: str) -> Callable[[CurrentUser], Awaitable[CurrentUser]]:
     async def checker(current: Annotated[CurrentUser, Depends(get_current_user)]) -> CurrentUser:
         if not any(code in current.permissions for code in codes):
             missing = codes[0] if len(codes) == 1 else " / ".join(codes)

@@ -12,12 +12,18 @@ No wage or monetary amounts are represented.
 
 import calendar
 import io
-from typing import Any
+from typing import Any, Protocol
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus.flowables import Flowable
+
+
+class _FooterDoc(Protocol):
+    page: int
 
 
 class NumberedCanvas:
@@ -26,7 +32,7 @@ class NumberedCanvas:
     # Handled via ReportLab build callback if needed; SimpleDocTemplate suffices with onFirstPage/onLaterPages.
 
 
-def _page_footer(canvas, doc):
+def _page_footer(canvas: Canvas, doc: _FooterDoc) -> None:
     canvas.saveState()
     canvas.setFont("Helvetica", 7)
     canvas.setFillColor(colors.HexColor("#64748B"))
@@ -95,7 +101,7 @@ def generate_muster_pdf(
         spaceAfter=6,
     )
 
-    elements = []
+    elements: list[Flowable] = []
 
     # 1. Statutory Header Selection
     tpl = template.lower()
@@ -230,7 +236,7 @@ def generate_muster_pdf(
             t_style.append(("BACKGROUND", (0, r_idx), (-1, r_idx), colors.HexColor("#F8FAFC")))
 
     table = Table(table_data, colWidths=col_widths, repeatRows=1)
-    table.setStyle(TableStyle(t_style))
+    table.setStyle(TableStyle(t_style))  # type: ignore[arg-type]
     elements.append(table)
 
     # 4. Signatory Block & Compliance Notes

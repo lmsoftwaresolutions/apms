@@ -1,9 +1,9 @@
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from app.models.punch import PunchEvent
-from app.modules.attendance.engine.contracts import SessionWindow, ShiftInstanceContract
+from app.modules.attendance.engine.contracts import ShiftInstanceContract
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -43,7 +43,7 @@ class DailyPairingResult:
     has_single_punch: bool = False
 
 
-def post_duty_rest_dates(calendar_date, start: time, duty_hours: int) -> list:
+def post_duty_rest_dates(calendar_date: date, start: time, duty_hours: int) -> list[date]:
     """Calendar dates after the start date that a continuous tour covers, plus one recovery day.
 
     A 24h or 36h tour that begins on D and finishes on D+1 yields D+1 and D+2.
@@ -92,7 +92,7 @@ def punch_claimed_by_shift(punch_time: datetime, shift: ShiftInstanceContract) -
     return window_start <= moment <= window_end
 
 
-def _combine_date_time_utc(d, t: time, is_next_day: bool = False) -> datetime:
+def _combine_date_time_utc(d: date, t: time, is_next_day: bool = False) -> datetime:
     base_date = d + timedelta(days=1) if is_next_day else d
     dt_local = datetime.combine(base_date, t, tzinfo=IST)
     return dt_local.astimezone(UTC)

@@ -10,6 +10,7 @@ from typing import Any
 
 import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.worksheet.worksheet import Worksheet
 from openpyxl.utils import get_column_letter
 
 # Palette definitions
@@ -78,7 +79,10 @@ def generate_muster_xlsx(
 ) -> io.BytesIO:
     """Generate professional, styled Excel muster roll workbook."""
     wb = openpyxl.Workbook()
-    ws = wb.active
+    sheet = wb.active
+    if not isinstance(sheet, Worksheet):
+        raise RuntimeError("Muster workbook has no worksheet.")
+    ws = sheet
     ws.title = f"Muster_{year}_{month:02d}"
     ws.views.sheetView[0].showGridLines = True
 
@@ -109,12 +113,12 @@ def generate_muster_xlsx(
 
     # 2. Table Column Headers
     header_row_idx = 5
-    headers = [
+    headers: list[str | int] = [
         "Employee Code",
         "Employee Name",
         "Department",
         "Designation",
-        *[d for d in range(1, num_days + 1)],
+        *range(1, num_days + 1),
         "Total Days in Month",
         "Total Present Days",
         "Total Leave Days",

@@ -24,8 +24,8 @@ class PendingAction(Base):
     priority: Mapped[str] = mapped_column(String(20), default="MEDIUM")  # 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'
     title: Mapped[str] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text, default=None)
-    metadata_json: Mapped[dict] = mapped_column("metadata", JSONB, default=dict)
-    resolution: Mapped[dict | None] = mapped_column(JSONB, default=None)
+    metadata_json: Mapped[dict[str, object]] = mapped_column("metadata", JSONB, default=dict)
+    resolution: Mapped[dict[str, object] | None] = mapped_column(JSONB, default=None)
     resolved_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), default=None)
     resolved_at: Mapped[datetime | None] = mapped_column(default=None)
     created_at: Mapped[datetime] = mapped_column(default=datetime.now)

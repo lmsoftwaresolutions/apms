@@ -8,7 +8,6 @@ from app.core.database import MigrateSession, SessionLocal, set_tenant
 from app.core.errors import ProblemError
 from app.models.branch import Branch
 from app.models.department import Department
-from app.models.designation import Designation
 from app.models.iam import Tenant
 from app.modules.departments.schemas import DepartmentCreate
 from app.modules.departments.service import create_department, delete_department

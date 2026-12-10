@@ -1,6 +1,7 @@
 import asyncio
 from datetime import UTC, date, datetime
-from uuid import uuid4
+from typing import TypedDict
+from uuid import UUID, uuid4
 
 from sqlalchemy import select, text
 
@@ -13,11 +14,21 @@ from app.modules.departments.repository import get_department_by_code
 from app.modules.departments.schemas import DepartmentCreate
 from app.modules.departments.service import create_department
 
+class SeedTenant(TypedDict):
+    name: str
+    subdomain: str
+    display_name: str
+    users: tuple[tuple[str, str, str, str], ...]
+    branch: tuple[str, str]
+    departments: tuple[tuple[str, str], ...]
+    employees: tuple[tuple[str, str, str, str | None], ...]
+
+
 PASSWORD = "ChangeMe-Admin-1"
 SUPERVISOR_PASSWORD = "ChangeMe-Supervisor-1"
 EMPLOYEE_PASSWORD = "ChangeMe-Worker-1"
 
-TENANTS = (
+TENANTS: tuple[SeedTenant, ...] = (
     {
         "name": "North Mill",
         "subdomain": "northmill",
@@ -191,18 +202,20 @@ async def seed() -> None:
                 session.add(existing_branch)
                 await session.flush()
 
-            dept_by_code: dict[str, object] = {}
-            for dept_name, dept_code in spec.get("departments", ()):
+            dept_ids: dict[str, UUID] = {}
+            for dept_name, dept_code in spec["departments"]:
                 existing_dept = await get_department_by_code(session, tenant.id, existing_branch.id, dept_code)
                 if existing_dept is None:
-                    existing_dept = await create_department(
+                    created_dept = await create_department(
                         session,
                         tenant.id,
                         DepartmentCreate(branch_id=existing_branch.id, name=dept_name, code=dept_code),
                     )
-                dept_by_code[dept_code] = existing_dept
+                    dept_ids[dept_code] = created_dept.id
+                else:
+                    dept_ids[dept_code] = existing_dept.id
 
-            for emp_code, emp_name, dept_code, linked_email in spec.get("employees", ()):
+            for emp_code, emp_name, dept_code, linked_email in spec["employees"]:
                 existing_emp = await session.scalar(
                     select(Employee).where(
                         Employee.tenant_id == tenant.id,
@@ -217,7 +230,6 @@ async def seed() -> None:
                         )
                         if linked_user is not None:
                             linked_user_id = linked_user.id
-                    dept_obj = dept_by_code.get(dept_code)
                     now = datetime.now(UTC)
                     session.add(
                         Employee(
@@ -225,7 +237,7 @@ async def seed() -> None:
                             tenant_id=tenant.id,
                             user_id=linked_user_id,
                             branch_id=existing_branch.id,
-                            department_id=dept_obj.id if dept_obj is not None else None,
+                            department_id=dept_ids.get(dept_code),
                             employee_code=emp_code,
                             full_name=emp_name,
                             date_of_joining=date(2025, 1, 15),

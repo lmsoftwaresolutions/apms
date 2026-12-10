@@ -10,17 +10,12 @@ from sqlalchemy import select
 from app.core.database import MigrateSession, SessionLocal, set_tenant
 from app.core.errors import ProblemError
 from app.main import app
-from app.models.attendance import AttendanceDailyRecord
-from app.models.branch import Branch
-from app.models.employee import Employee
 from app.models.iam import Tenant
 from app.models.policy import PolicyMaster
-from app.models.punch import PunchEvent, RawEnvelope
-from app.models.shift import ShiftTemplate
+from app.models.punch import PunchEvent
 from app.modules.attendance.engine.contracts import SessionWindow, ShiftInstanceContract
 from app.modules.attendance.engine.pairing import pair_punches_for_shift
 from app.modules.attendance.engine.rollup import evaluate_daily_rollup
-from app.modules.attendance.service import calculate_and_save_daily_attendance
 from app.modules.policies.schemas import PolicyCreate, PolicyUpdate
 from app.modules.policies.service import (
     create_policy,

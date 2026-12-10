@@ -129,7 +129,6 @@ async def test_forward_materialization_30_days(seeded_tenants: tuple[Tenant, Ten
         template_id = shift_resp.json()["id"]
 
         # 3. Materialize 30 days forward (ADR-15)
-        start_date = date(2026, 12, 1)
         mat_resp = await client.post(
             "/api/v1/roster/materialize",
             headers=headers,

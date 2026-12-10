@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -15,7 +15,7 @@ from app.modules.punches.service import compute_payload_hash
 REQUEST_TYPES = {"MISSED_IN", "MISSED_OUT", "BOTH", "ON_DUTY"}
 
 
-def assert_inside_day(calendar_date, punch_time: datetime | None) -> None:
+def assert_inside_day(calendar_date: date, punch_time: datetime | None) -> None:
     if punch_time is None:
         return
     if punch_time.tzinfo is None:
@@ -42,7 +42,7 @@ async def create_request(
     session: AsyncSession,
     tenant_id: UUID,
     employee_id: UUID,
-    calendar_date,
+    calendar_date: date,
     request_type: str,
     requested_in: datetime | None,
     requested_out: datetime | None,

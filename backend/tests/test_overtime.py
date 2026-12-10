@@ -17,18 +17,12 @@ from app.models.employee import Employee
 from app.models.iam import Role, Tenant, User, UserRole
 from app.models.leave import LeaveTransaction, LeaveType
 from app.models.overtime import OvertimeRecord
-from app.models.policy import PolicyMaster
 from app.models.punch import PunchEvent, RawEnvelope
 from app.models.roster import DatedShiftInstance
 from app.models.shift import ShiftTemplate
 from app.modules.attendance.engine.contracts import SessionWindow, ShiftInstanceContract
 from app.modules.attendance.service import calculate_and_save_daily_attendance
 from app.modules.overtime.repository import get_overtime_record, list_overtime_records
-from app.modules.overtime.schemas import (
-    OvertimeApproveRequest,
-    OvertimeConvertCompOffRequest,
-    OvertimeRejectRequest,
-)
 from app.modules.overtime.service import (
     approve_overtime,
     convert_to_compoff,

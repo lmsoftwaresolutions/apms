@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import CurrentUser, SessionDep, require_permission
 from app.modules.pending_actions.schemas import (
@@ -53,7 +53,7 @@ async def get_pending_actions_count(
 async def scan_actions(
     session: SessionDep,
     current: Annotated[CurrentUser, Depends(require_permission("pending_action:update", "pending.action.update"))],
-) -> dict:
+) -> dict[str, str | int]:
     """Manually trigger background alert scan for probation expiries and milestones."""
     created = await scan_probation_expiries(session, current.tenant_id)
     return {"status": "ok", "new_actions_created": created}
