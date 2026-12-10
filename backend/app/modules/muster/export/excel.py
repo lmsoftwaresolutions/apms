@@ -113,12 +113,12 @@ def generate_muster_xlsx(
 
     # 2. Table Column Headers
     header_row_idx = 5
-    headers = [
+    headers: list[str | int] = [
         "Employee Code",
         "Employee Name",
         "Department",
         "Designation",
-        *[d for d in range(1, num_days + 1)],
+        *range(1, num_days + 1),
         "Total Days in Month",
         "Total Present Days",
         "Total Leave Days",
@@ -134,7 +134,7 @@ def generate_muster_xlsx(
     right_align = Alignment(horizontal="right", vertical="center")
 
     for col_idx, h in enumerate(headers, start=1):
-        cell = ws.cell(row=header_row_idx, column=col_idx, value=str(h))
+        cell = ws.cell(row=header_row_idx, column=col_idx, value=h)
         cell.font = header_font
         cell.fill = header_fill
         cell.alignment = center_align
