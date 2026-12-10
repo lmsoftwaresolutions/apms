@@ -2,12 +2,11 @@ from datetime import UTC, date, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import CurrentUser, SessionDep, require_permission
 from app.core.errors import ProblemError
 from app.modules.attendance.repository import (
-    get_attendance_record_by_id,
     get_trace_by_record_id,
     list_attendance_records,
     list_rollup_failures,
@@ -82,9 +81,9 @@ async def get_trace_endpoint(
     )
     if trace is None:
         raise ProblemError(
-            status_code=404,
-            title="Explanation trace not found",
-            detail="No explanation trace found for this attendance record.",
+            404,
+            "Explanation trace not found",
+            "No explanation trace found for this attendance record.",
         )
     return AttendanceTraceRead(
         id=trace.id,

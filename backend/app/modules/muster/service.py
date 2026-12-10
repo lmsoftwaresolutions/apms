@@ -1,4 +1,5 @@
 import calendar
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -88,7 +89,9 @@ def classify_muster_cell(
     return "A", 0.0, 1.0, 0.0
 
 
-def _leave_days(start: date, end: date, portion: str, window_start: date, window_end: date):
+def _leave_days(
+    start: date, end: date, portion: str, window_start: date, window_end: date
+) -> Iterator[tuple[date, Decimal, str]]:
     if portion in {"FIRST_HALF", "SECOND_HALF"}:
         if window_start <= start <= window_end:
             yield start, Decimal("0.5"), portion

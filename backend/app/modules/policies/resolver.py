@@ -1,5 +1,5 @@
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -8,6 +8,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.employee import Employee
 from app.models.policy import PolicyMaster, PolicyScopeOverride
+
+
+def _matching_overrides(
+    chain: list[tuple[str, PolicyScopeOverride | None]],
+    selected: Callable[[PolicyScopeOverride], bool],
+) -> list[tuple[str, PolicyScopeOverride]]:
+    override: PolicyScopeOverride | None
+    found: list[tuple[str, PolicyScopeOverride]] = []
+    for scope_name, override in chain:
+        if override is not None and selected(override):
+            found.append((scope_name, override))
+    return found
 
 
 @dataclass
@@ -91,29 +103,32 @@ async def resolve_effective_policy(
     # A. allow_wfh
     effective_allow_wfh = base_allow_wfh
     sources["allow_wfh"] = "BASE_POLICY"
-    for scope_name, ov in priority_chain:
-        if ov and ov.allow_wfh is not None:
-            effective_allow_wfh = ov.allow_wfh
-            sources["allow_wfh"] = scope_name
-            break
+    wfh_choice = _matching_overrides(priority_chain, lambda item: item.allow_wfh is not None)
+    if wfh_choice:
+        scope_name, chosen = wfh_choice[0]
+        effective_allow_wfh = chosen.allow_wfh
+        sources["allow_wfh"] = scope_name
 
     # B. wfh_monthly_quota (supports ABSOLUTE and ADDITIVE)
-    # Check absolute starting quota: first non-null absolute override or base
     starting_quota = base_wfh_quota
     quota_source = "BASE_POLICY"
-    for scope_name, ov in priority_chain:
-        if ov and ov.wfh_monthly_quota is not None and ov.wfh_quota_mode == "ABSOLUTE":
-            starting_quota = ov.wfh_monthly_quota
-            quota_source = scope_name
-            break
+    absolute_quota = _matching_overrides(
+        priority_chain,
+        lambda item: item.wfh_monthly_quota is not None and item.wfh_quota_mode == "ABSOLUTE",
+    )
+    if absolute_quota:
+        scope_name, chosen = absolute_quota[0]
+        starting_quota = chosen.wfh_monthly_quota
+        quota_source = scope_name
 
-    # Add any additive overrides
     additive_total = 0
     additive_scopes: list[str] = []
-    for scope_name, ov in priority_chain:
-        if ov and ov.wfh_monthly_quota is not None and ov.wfh_quota_mode == "ADDITIVE":
-            additive_total += ov.wfh_monthly_quota
-            additive_scopes.append(f"{scope_name}(+{ov.wfh_monthly_quota})")
+    for scope_name, chosen in _matching_overrides(
+        priority_chain,
+        lambda item: item.wfh_monthly_quota is not None and item.wfh_quota_mode == "ADDITIVE",
+    ):
+        additive_total += chosen.wfh_monthly_quota or 0
+        additive_scopes.append(f"{scope_name}(+{chosen.wfh_monthly_quota})")
 
     effective_wfh_quota: int | None
     if starting_quota is None and additive_total == 0:
@@ -128,38 +143,40 @@ async def resolve_effective_policy(
     # C. allow_overtime
     effective_allow_ot = base_allow_ot
     sources["allow_overtime"] = "BASE_POLICY"
-    for scope_name, ov in priority_chain:
-        if ov and ov.allow_overtime is not None:
-            effective_allow_ot = ov.allow_overtime
-            sources["allow_overtime"] = scope_name
-            break
+    overtime_choice = _matching_overrides(priority_chain, lambda item: item.allow_overtime is not None)
+    if overtime_choice:
+        scope_name, chosen = overtime_choice[0]
+        effective_allow_ot = chosen.allow_overtime
+        sources["allow_overtime"] = scope_name
 
     # D. ot_approval_mode
     effective_ot_mode = base_ot_approval_mode
     sources["ot_approval_mode"] = "BASE_POLICY"
-    for scope_name, ov in priority_chain:
-        if ov and ov.ot_approval_mode is not None:
-            effective_ot_mode = ov.ot_approval_mode
-            sources["ot_approval_mode"] = scope_name
-            break
+    mode_choice = _matching_overrides(priority_chain, lambda item: item.ot_approval_mode is not None)
+    if mode_choice:
+        scope_name, chosen = mode_choice[0]
+        effective_ot_mode = chosen.ot_approval_mode
+        sources["ot_approval_mode"] = scope_name
 
     # E. allow_wfh_overtime
     effective_allow_wfh_ot = base_allow_wfh_ot
     sources["allow_wfh_overtime"] = "BASE_POLICY"
-    for scope_name, ov in priority_chain:
-        if ov and ov.allow_wfh_overtime is not None:
-            effective_allow_wfh_ot = ov.allow_wfh_overtime
-            sources["allow_wfh_overtime"] = scope_name
-            break
+    wfh_ot_choice = _matching_overrides(priority_chain, lambda item: item.allow_wfh_overtime is not None)
+    if wfh_ot_choice:
+        scope_name, chosen = wfh_ot_choice[0]
+        effective_allow_wfh_ot = chosen.allow_wfh_overtime
+        sources["allow_wfh_overtime"] = scope_name
 
     # F. wfh_ot_requires_approval
     effective_wfh_ot_req = base_wfh_ot_requires_approval
     sources["wfh_ot_requires_approval"] = "BASE_POLICY"
-    for scope_name, ov in priority_chain:
-        if ov and ov.wfh_ot_requires_approval is not None:
-            effective_wfh_ot_req = ov.wfh_ot_requires_approval
-            sources["wfh_ot_requires_approval"] = scope_name
-            break
+    approval_choice = _matching_overrides(
+        priority_chain, lambda item: item.wfh_ot_requires_approval is not None
+    )
+    if approval_choice:
+        scope_name, chosen = approval_choice[0]
+        effective_wfh_ot_req = chosen.wfh_ot_requires_approval
+        sources["wfh_ot_requires_approval"] = scope_name
 
     return EffectivePolicy(
         employee_id=employee_id,

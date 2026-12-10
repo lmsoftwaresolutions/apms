@@ -74,6 +74,16 @@ jobs:
           cd backend
           pytest -v
 
+      - name: Ruff
+        run: |
+          cd backend
+          ruff check app tests
+
+      - name: Mypy
+        run: |
+          cd backend
+          mypy --strict app
+
   frontend:
     name: Frontend (React, TypeScript, Vite)
     runs-on: ubuntu-latest
@@ -93,6 +103,11 @@ jobs:
         run: |
           cd frontend
           npm ci
+
+      - name: Vitest
+        run: |
+          cd frontend
+          npm test
 
       - name: Type check and production build
         run: |

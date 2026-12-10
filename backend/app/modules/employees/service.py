@@ -469,18 +469,18 @@ async def configure_portal_access(
     else:
         if emp.user_id is None:
             raise ProblemError(404, "No linked login", "This employee does not have a linked portal account.")
-        user = await iam_repo.get_user_by_id(session, emp.user_id)
-        if user is None or user.tenant_id != tenant_id:
+        account = await iam_repo.get_user_by_id(session, emp.user_id)
+        if account is None or account.tenant_id != tenant_id:
             raise ProblemError(404, "User not found", "Linked user account was not found in this tenant.")
         if payload.action == "DISABLE":
-            user.is_active = False
+            account.is_active = False
         elif payload.action == "ENABLE":
-            user.is_active = True
+            account.is_active = True
         elif payload.action == "RESET_PASSWORD":
             if not payload.password:
                 raise ProblemError(422, "Password required", "Provide a new temporary password.")
-            user.hashed_password = hash_password(payload.password)
-            user.must_change_password = payload.must_change_password
+            account.hashed_password = hash_password(payload.password)
+            account.must_change_password = payload.must_change_password
         await session.flush()
 
     return await get_portal_access(session, tenant_id, emp.id)

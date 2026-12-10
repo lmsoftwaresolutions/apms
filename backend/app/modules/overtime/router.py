@@ -2,10 +2,11 @@ from datetime import date
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import CurrentUser, SessionDep, require_permission
 from app.core.errors import ProblemError
+from app.models.overtime import OvertimeRecord
 from app.modules.attendance.repository import list_attendance_durations
 from app.modules.employees.repository import get_employee_by_user_id, list_employee_labels
 from app.modules.overtime.repository import (
@@ -33,7 +34,7 @@ _REVIEW_CODES = ("overtime_record:update", "overtime.record.update")
 async def _with_context(
     session: SessionDep,
     tenant_id: UUID,
-    rows: list,
+    rows: list[OvertimeRecord],
 ) -> list[OvertimeRecordOut]:
     labels = await list_employee_labels(session, tenant_id, [row.employee_id for row in rows])
     durations = await list_attendance_durations(

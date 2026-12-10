@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import ProblemError
 from app.models.policy import PolicyMaster, PolicyScopeOverride
 from app.modules.policies.duplicates import duplicate_policy_groups, rule_signature
+from app.modules.policies.schemas import PolicyDuplicateGroup
 from app.modules.policies.repository import (
     count_shifts_using_policy,
     delete_override as repo_delete_override,
@@ -99,15 +100,15 @@ async def _reject_duplicate_rules(
     )
 
 
-def list_policy_duplicate_groups(policies: list[object]) -> list[dict[str, list[object]]]:
-    groups = []
+def list_policy_duplicate_groups(policies: list[PolicyMaster]) -> list[PolicyDuplicateGroup]:
+    groups: list[PolicyDuplicateGroup] = []
     for group in duplicate_policy_groups(policies):
         groups.append(
-            {
-                "policy_ids": [row.id for row in group],
-                "codes": [row.code for row in group],
-                "names": [row.name for row in group],
-            }
+            PolicyDuplicateGroup(
+                policy_ids=[row.id for row in group],
+                codes=[row.code for row in group],
+                names=[row.name for row in group],
+            )
         )
     return groups
 

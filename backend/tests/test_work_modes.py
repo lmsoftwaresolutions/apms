@@ -18,7 +18,6 @@ from app.models.iam import Role, Tenant, User, UserRole
 from app.models.punch import PunchEvent, RawEnvelope
 from app.models.roster import DatedShiftInstance
 from app.models.shift import ShiftTemplate
-from app.models.work_mode import WorkModeRequest
 from app.modules.attendance.engine.contracts import SessionWindow, ShiftInstanceContract
 from app.modules.attendance.engine.pairing import pair_punches_for_shift
 from app.modules.attendance.engine.rollup import evaluate_daily_rollup

@@ -291,7 +291,6 @@ async def test_unpaid_leave_type_and_holiday_flags():
         create_leave_request,
         create_leave_type,
         delete_holiday,
-        delete_leave_type,
         review_leave_request,
         update_holiday,
         update_leave_type,

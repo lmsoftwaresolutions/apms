@@ -4,7 +4,6 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import (
-    Boolean,
     Date,
     ForeignKey,
     ForeignKeyConstraint,
@@ -21,8 +20,6 @@ from app.models.base import Base
 if TYPE_CHECKING:
     from app.models.attendance import AttendanceDailyRecord
     from app.models.employee import Employee
-    from app.models.leave import LeaveTransaction
-    from app.models.iam import User
 
 
 class StatutoryOTCap(Base):

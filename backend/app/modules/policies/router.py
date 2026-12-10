@@ -38,7 +38,8 @@ async def list_policies_endpoint(
     current: Annotated[CurrentUser, Depends(require_permission("policy.master.read"))],
     is_active: Annotated[bool | None, Query()] = None,
 ) -> list[PolicyOut]:
-    return await list_policies(session, current.tenant_id, is_active=is_active)
+    rows = await list_policies(session, current.tenant_id, is_active=is_active)
+    return [PolicyOut.model_validate(row) for row in rows]
 
 
 @router.post("", response_model=PolicyOut, status_code=status.HTTP_201_CREATED)
@@ -48,7 +49,7 @@ async def create_policy_endpoint(
     data: PolicyCreate,
     idempotency_key: IdempotencyDep = None,
 ) -> PolicyOut:
-    return await create_policy(session, current.tenant_id, data)
+    return PolicyOut.model_validate(await create_policy(session, current.tenant_id, data))
 
 
 @router.post("/overrides", response_model=PolicyOverrideOut, status_code=status.HTTP_201_CREATED)
@@ -57,7 +58,7 @@ async def create_override_endpoint(
     current: Annotated[CurrentUser, Depends(require_permission("policy_override:create", "policy.override.create", "policy.master.create"))],
     data: PolicyOverrideCreate,
 ) -> PolicyOverrideOut:
-    return await create_override(session, current.tenant_id, data)
+    return PolicyOverrideOut.model_validate(await create_override(session, current.tenant_id, data))
 
 
 @router.get("/overrides", response_model=list[PolicyOverrideOut])
@@ -67,14 +68,15 @@ async def list_overrides_endpoint(
     scope_type: Annotated[str | None, Query()] = None,
     scope_id: Annotated[UUID | None, Query()] = None,
 ) -> list[PolicyOverrideOut]:
-    return await list_overrides(session, current.tenant_id, scope_type=scope_type, scope_id=scope_id)
+    rows = await list_overrides(session, current.tenant_id, scope_type=scope_type, scope_id=scope_id)
+    return [PolicyOverrideOut.model_validate(row) for row in rows]
 
 
 @router.get("/duplicates", response_model=list[PolicyDuplicateGroup])
 async def list_policy_duplicates_endpoint(
     session: SessionDep,
     current: Annotated[CurrentUser, Depends(require_permission("policy.master.read"))],
-) -> list[dict[str, list[object]]]:
+) -> list[PolicyDuplicateGroup]:
     rows = await list_policies(session, current.tenant_id)
     return list_policy_duplicate_groups(rows)
 
@@ -94,7 +96,7 @@ async def get_override_endpoint(
     current: Annotated[CurrentUser, Depends(require_permission("policy_override:read", "policy.override.read", "policy.master.read"))],
     override_id: UUID,
 ) -> PolicyOverrideOut:
-    return await get_override(session, current.tenant_id, override_id)
+    return PolicyOverrideOut.model_validate(await get_override(session, current.tenant_id, override_id))
 
 
 @router.put("/overrides/{override_id}", response_model=PolicyOverrideOut)
@@ -104,7 +106,9 @@ async def update_override_endpoint(
     override_id: UUID,
     data: PolicyOverrideUpdate,
 ) -> PolicyOverrideOut:
-    return await update_override(session, current.tenant_id, override_id, data)
+    return PolicyOverrideOut.model_validate(
+        await update_override(session, current.tenant_id, override_id, data)
+    )
 
 
 @router.delete("/overrides/{override_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -122,7 +126,7 @@ async def get_policy_endpoint(
     current: Annotated[CurrentUser, Depends(require_permission("policy.master.read"))],
     policy_id: UUID,
 ) -> PolicyOut:
-    return await get_policy(session, current.tenant_id, policy_id)
+    return PolicyOut.model_validate(await get_policy(session, current.tenant_id, policy_id))
 
 
 @router.put("/{policy_id}", response_model=PolicyOut)
@@ -132,7 +136,7 @@ async def update_policy_endpoint(
     policy_id: UUID,
     data: PolicyUpdate,
 ) -> PolicyOut:
-    return await update_policy(session, current.tenant_id, policy_id, data)
+    return PolicyOut.model_validate(await update_policy(session, current.tenant_id, policy_id, data))
 
 
 @router.delete("/{policy_id}", status_code=status.HTTP_204_NO_CONTENT)

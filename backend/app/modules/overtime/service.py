@@ -8,15 +8,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import ProblemError
 from app.models.leave import LeaveTransaction, LeaveType
 from app.models.overtime import OvertimeRecord
+from app.models.policy import PolicyMaster
 from app.modules.overtime.repository import (
     get_overtime_record,
     get_quarterly_approved_ot_minutes,
-    insert_or_update_overtime_record,
-    list_overtime_records,
 )
 
 
-async def _policy_for_day(session: AsyncSession, tenant_id: UUID, employee_id: UUID, day: date):
+async def _policy_for_day(
+    session: AsyncSession, tenant_id: UUID, employee_id: UUID, day: date
+) -> PolicyMaster | None:
     from app.modules.work_modes.service import resolve_employee_policy
 
     return await resolve_employee_policy(session, tenant_id, employee_id, day)

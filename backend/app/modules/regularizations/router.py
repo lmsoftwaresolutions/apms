@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import CurrentUser, SessionDep, require_permission
 from app.core.errors import ProblemError
+from app.models.regularization import AttendanceRegularization
 from app.modules.employees import repository as emp_repo
 from app.modules.regularizations.service import create_request, list_requests, review_request
 
@@ -41,7 +42,7 @@ class RegularizationOut(BaseModel):
     employee_name: str = ""
 
 
-def _out(row, label: tuple[str, str] = ("", "")) -> RegularizationOut:
+def _out(row: AttendanceRegularization, label: tuple[str, str] = ("", "")) -> RegularizationOut:
     return RegularizationOut(
         id=row.id,
         employee_id=row.employee_id,

@@ -102,13 +102,14 @@ async def update_department(
     if department is None:
         raise ProblemError(404, "Department not found", "No department with that id exists in this tenant.")
 
-    target_branch_id = payload.branch_id if payload.branch_id is not None else department.branch_id
-    branch_changed = payload.branch_id is not None and payload.branch_id != department.branch_id
+    moved_branch_id = payload.branch_id
+    target_branch_id = moved_branch_id if moved_branch_id is not None else department.branch_id
+    branch_changed = moved_branch_id is not None and moved_branch_id != department.branch_id
     reactivating = payload.is_active is True and not department.is_active
 
-    if branch_changed:
+    if moved_branch_id is not None and moved_branch_id != department.branch_id:
         await _require_active_branch(
-            session, tenant_id, payload.branch_id, "Cannot move a department to a deactivated branch."
+            session, tenant_id, moved_branch_id, "Cannot move a department to a deactivated branch."
         )
         if await dept_repo.has_sub_departments(session, tenant_id, department_id):
             raise ProblemError(
@@ -147,7 +148,7 @@ async def update_department(
             )
 
         # Cycle detection: traverse parent hierarchy
-        curr = parent
+        curr: Department | None = parent
         visited: set[UUID] = set()
         depth = 0
         while curr is not None and depth < MAX_DEPT_DEPTH:

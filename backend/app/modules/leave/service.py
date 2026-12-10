@@ -102,7 +102,7 @@ async def delete_leave_type(session: AsyncSession, tenant_id: UUID, leave_type_i
 
 
 async def create_holiday(
-    session: AsyncSession, tenant_id: UUID, branch_id: UUID, calendar_date, name: str, is_paid: bool = True
+    session: AsyncSession, tenant_id: UUID, branch_id: UUID, calendar_date: date, name: str, is_paid: bool = True
 ) -> Holiday:
     branch = await branch_repo.get_branch_by_id(session, tenant_id, branch_id)
     if branch is None:
@@ -168,8 +168,8 @@ async def create_leave_request(
     tenant_id: UUID,
     employee_id: UUID,
     leave_type_id: UUID,
-    start_date,
-    end_date,
+    start_date: date,
+    end_date: date,
     portion: str,
     reason: str,
 ) -> LeaveRequest:
@@ -211,7 +211,7 @@ async def credit_leave(
     employee_id: UUID,
     leave_type_id: UUID,
     days: Decimal,
-    calendar_date,
+    calendar_date: date,
     entry_type: str,
 ) -> LeaveTransaction:
     if entry_type not in {"ACCRUAL", "CREDIT"}:

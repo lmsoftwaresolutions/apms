@@ -1,13 +1,14 @@
 """Muster lines carry attendance and leave. They never carry wages."""
 
+from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 
 
 def muster_lines(
-    employees: list[tuple[object, str]],
-    attendance: list[tuple[object, date, str, int, int, str | None]],
-    leave_marks: list[tuple[object, date, str, Decimal, str]],
+    employees: Sequence[tuple[object, str]],
+    attendance: Sequence[tuple[object, date, str, int, int, str | None]],
+    leave_marks: Sequence[tuple[object, date, str, Decimal, str]],
 ) -> list[dict[str, object]]:
     names = {employee_id: code for employee_id, code in employees}
     by_key: dict[tuple[object, date], dict[str, object]] = {}

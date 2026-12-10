@@ -6,18 +6,22 @@ branch can punch without that circle.
 """
 
 
+def _field(source: object, name: str) -> object:
+    return getattr(source, name, None)
+
+
 def _id_set(values: object) -> set[str]:
-    if not values:
-        return set()
-    return {str(value) for value in values}  # type: ignore[union-attr]
+    if isinstance(values, list | tuple | set):
+        return {str(value) for value in values}
+    return set()
 
 
 def geofence_applies(branch: object, employee: object) -> bool:
-    departments = _id_set(getattr(branch, "geofence_department_ids", None))
-    employees = _id_set(getattr(branch, "geofence_employee_ids", None))
+    departments = _id_set(_field(branch, "geofence_department_ids"))
+    employees = _id_set(_field(branch, "geofence_employee_ids"))
     if not departments and not employees:
         return True
-    if str(getattr(employee, "id")) in employees:
+    if str(_field(employee, "id")) in employees:
         return True
-    department_id = getattr(employee, "department_id", None)
+    department_id = _field(employee, "department_id")
     return department_id is not None and str(department_id) in departments

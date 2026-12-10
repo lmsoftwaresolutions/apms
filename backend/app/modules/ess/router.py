@@ -4,6 +4,7 @@ from typing import Annotated
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import CurrentUser, SessionDep, require_permission
@@ -18,6 +19,7 @@ from app.modules.branches import repository as branch_repo
 from app.modules.branches.geofence import geofence_applies
 from app.modules.departments import repository as dept_repo
 from app.modules.designations import repository as desig_repo
+from app.models.employee import Employee
 from app.modules.employees import repository as emp_repo
 from app.modules.employees.service import employee_to_out
 from app.modules.leave.repository import list_holidays
@@ -34,7 +36,9 @@ from app.modules.work_modes.service import apply_work_mode, list_requests
 router = APIRouter(prefix="/ess", tags=["ess"])
 
 
-async def _own_employee(session, current: CurrentUser, *, require_active: bool = False):
+async def _own_employee(
+    session: AsyncSession, current: CurrentUser, *, require_active: bool = False
+) -> Employee:
     emp = await emp_repo.get_employee_by_user_id(session, current.tenant_id, current.user.id)
     if emp is None:
         raise ProblemError(404, "Employee profile missing", "This sign-in is not linked to an employee.")

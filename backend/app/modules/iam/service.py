@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ProblemError
 from app.core.security import hash_password
-from app.models.iam import Role, User
+from app.models.iam import User
 from app.modules.iam import repository as iam_repo
 from app.modules.iam.schemas import PermissionOut, RoleCreate, RoleOut, RoleUpdate, UserCreate, UserOut
 
