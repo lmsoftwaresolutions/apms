@@ -14,6 +14,7 @@ __all__ = [
     "PortalAccessIn",
     "PortalAccessOut",
     "DeletedOut",
+    "BulkAssignPolicyRequest",
 ]
 
 PAN_PATTERN = r"^[A-Z]{5}[0-9]{4}[A-Z]$"
@@ -45,6 +46,7 @@ class EmployeeCreate(BaseModel):
     department_id: UUID | None = None
     designation_id: UUID | None = None
     user_id: UUID | None = None
+    policy_id: UUID | None = None
     designation: str | None = Field(default=None, max_length=200)
     date_of_joining: date
     date_of_birth: date | None = None
@@ -80,6 +82,7 @@ class EmployeeUpdate(BaseModel):
     department_id: UUID | None = None
     designation_id: UUID | None = None
     user_id: UUID | None = None
+    policy_id: UUID | None = None
     designation: str | None = Field(default=None, max_length=200)
     date_of_joining: date | None = None
     date_of_birth: date | None = None
@@ -117,6 +120,7 @@ class EmployeeOut(BaseModel):
     branch_id: UUID
     department_id: UUID | None
     designation_id: UUID | None = None
+    policy_id: UUID | None = None
     employee_code: str
     full_name: str
     designation: str | None
@@ -155,3 +159,11 @@ class PortalAccessOut(BaseModel):
     is_active: bool | None = None
     must_change_password: bool | None = None
     roles: list[str] = Field(default_factory=list)
+
+
+class BulkAssignPolicyRequest(BaseModel):
+    policy_id: UUID
+    employee_ids: list[UUID] | None = None
+    branch_ids: list[UUID] | None = None
+    department_ids: list[UUID] | None = None
+    designation_ids: list[UUID] | None = None

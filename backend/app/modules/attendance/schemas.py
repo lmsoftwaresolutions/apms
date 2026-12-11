@@ -2,7 +2,7 @@ from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator, model_validator
 
 
 class DailyAttendanceRead(BaseModel):
@@ -37,3 +37,57 @@ class AttendanceTraceRead(BaseModel):
 class RecalculateAttendanceRequest(BaseModel):
     employee_id: UUID
     calendar_date: date
+
+
+class RecalculateRangeRequest(BaseModel):
+    start_date: date
+    end_date: date
+    employee_ids: list[UUID] | None = None
+    branch_ids: list[UUID] | None = None
+    department_ids: list[UUID] | None = None
+    designation_ids: list[UUID] | None = None
+
+    @field_validator("employee_ids")
+    @classmethod
+    def _employee_ids_non_empty(cls, v: list[UUID] | None) -> list[UUID] | None:
+        if v is not None and len(v) == 0:
+            raise ValueError("employee_ids must be non-empty when provided")
+        return v
+
+    @field_validator("branch_ids")
+    @classmethod
+    def _branch_ids_non_empty(cls, v: list[UUID] | None) -> list[UUID] | None:
+        if v is not None and len(v) == 0:
+            raise ValueError("branch_ids must be non-empty when provided")
+        return v
+
+    @field_validator("department_ids")
+    @classmethod
+    def _department_ids_non_empty(cls, v: list[UUID] | None) -> list[UUID] | None:
+        if v is not None and len(v) == 0:
+            raise ValueError("department_ids must be non-empty when provided")
+        return v
+
+    @field_validator("designation_ids")
+    @classmethod
+    def _designation_ids_non_empty(cls, v: list[UUID] | None) -> list[UUID] | None:
+        if v is not None and len(v) == 0:
+            raise ValueError("designation_ids must be non-empty when provided")
+        return v
+
+    @model_validator(mode="after")
+    def _validate_date_range(self) -> "RecalculateRangeRequest":
+        if self.end_date < self.start_date:
+            raise ValueError("end_date must be on or after start_date")
+        if (self.end_date - self.start_date).days > 62:
+            raise ValueError("date range must not exceed 62 days")
+        return self
+
+
+class RecalculateRangeResponse(BaseModel):
+    start_date: date
+    end_date: date
+    employees_processed: int
+    days_recalculated: int
+    failed: int
+    skipped: int = 0

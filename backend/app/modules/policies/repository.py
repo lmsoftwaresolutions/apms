@@ -3,8 +3,8 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.employee import Employee
 from app.models.policy import PolicyMaster, PolicyScopeOverride
-from app.models.shift import ShiftTemplate
 
 
 async def insert_policy(session: AsyncSession, row: PolicyMaster) -> PolicyMaster:
@@ -40,10 +40,10 @@ async def delete_policy(session: AsyncSession, row: PolicyMaster) -> None:
     await session.flush()
 
 
-async def count_shifts_using_policy(session: AsyncSession, tenant_id: UUID, policy_id: UUID) -> int:
-    stmt = select(func.count(ShiftTemplate.id)).where(
-        ShiftTemplate.tenant_id == tenant_id,
-        ShiftTemplate.policy_id == policy_id,
+async def count_employees_using_policy(session: AsyncSession, tenant_id: UUID, policy_id: UUID) -> int:
+    stmt = select(func.count(Employee.id)).where(
+        Employee.tenant_id == tenant_id,
+        Employee.policy_id == policy_id,
     )
     result = await session.scalar(stmt)
     return result or 0
@@ -65,7 +65,10 @@ async def get_override(
 
 
 async def get_override_by_scope(
-    session: AsyncSession, tenant_id: UUID, scope_type: str, scope_id: UUID
+    session: AsyncSession,
+    tenant_id: UUID,
+    scope_type: str,
+    scope_id: UUID,
 ) -> PolicyScopeOverride | None:
     stmt = select(PolicyScopeOverride).where(
         PolicyScopeOverride.tenant_id == tenant_id,
@@ -93,4 +96,3 @@ async def list_overrides(
 async def delete_override(session: AsyncSession, row: PolicyScopeOverride) -> None:
     await session.delete(row)
     await session.flush()
-

@@ -26,5 +26,8 @@ class ShiftInstanceContract:
     is_rest_day: bool = False
     is_cancelled_paid: bool = False  # N66d
     continuous_duty_hours: int | None = None
+    # Worked minutes that still qualify as a half day. Empty means half of the
+    # net scheduled minutes.
+    half_day_minutes: int | None = None
     sessions: list[SessionWindow] = field(default_factory=list)
     policy: Any | None = None

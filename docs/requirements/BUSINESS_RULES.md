@@ -99,6 +99,9 @@ Tenant policy bands map ratio $R$ to daily attendance status:
 - If $\theta_{half\_day} \le R < \theta_{present}$ (Default: $0.50 \le R < 0.90$): Status = **`HALF_DAY`** (Attendance Credit = 0.5).
 - If $R < \theta_{half\_day}$ (Default: $R < 0.50$): Status = **`ABSENT`** (Attendance Credit = 0.0).
 
+> Implementation note (2026-12-10): day-length thresholds come from the shift template, not from the linked policy. A template stores `half_day_minutes` (default: half of its net scheduled minutes). `PRESENT` is reached when worked minutes are within the combined `Grace In + Grace Out` allowance of the net scheduled minutes. Linking a policy changes allowances, late cutoffs, and overtime only.
+
+
 ### BR-ROL-03: Session Minimum-Presence Eligibility (Confirmed N66b)
 - Each session $j$ defines a minimum presence threshold:
   $$\text{MinPresence}_j = \mu_j \times \text{ScheduledDuration}_j \quad (\text{Default } \mu_j = 0.50)$$

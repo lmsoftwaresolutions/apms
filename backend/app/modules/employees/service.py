@@ -25,6 +25,7 @@ from app.modules.employees import repository as emp_repo
 from app.modules.privacy.repository import insert_consent_event
 from app.modules.privacy.service import consent_action
 from app.modules.employees.schemas import (
+    BulkAssignPolicyRequest,
     EmployeeCreate,
     EmployeeOut,
     EmployeeUpdate,
@@ -51,6 +52,7 @@ def employee_to_out(emp: Employee) -> EmployeeOut:
         branch_id=emp.branch_id,
         department_id=emp.department_id,
         designation_id=emp.designation_id,
+        policy_id=emp.policy_id,
         employee_code=emp.employee_code,
         full_name=emp.full_name,
         designation=emp.designation,
@@ -134,6 +136,15 @@ async def _require_user(session: AsyncSession, tenant_id: UUID, user_id: UUID) -
         raise ProblemError(400, "Inactive user", "Cannot link an employee to a deactivated user account.")
 
 
+async def _require_policy(session: AsyncSession, tenant_id: UUID, policy_id: UUID) -> None:
+    from app.modules.policies.repository import get_policy
+    policy = await get_policy(session, tenant_id, policy_id)
+    if policy is None:
+        raise ProblemError(404, "Policy not found", f"Policy with ID '{policy_id}' does not exist in this tenant.")
+    if not policy.is_active:
+        raise ProblemError(400, "Inactive policy", "Cannot assign a deactivated attendance policy to an employee.")
+
+
 async def create_employee(
     session: AsyncSession,
     tenant_id: UUID,
@@ -145,6 +156,8 @@ async def create_employee(
         await _require_department_in_branch(session, tenant_id, payload.department_id, payload.branch_id)
     if payload.user_id is not None:
         await _require_user(session, tenant_id, payload.user_id)
+    if payload.policy_id is not None:
+        await _require_policy(session, tenant_id, payload.policy_id)
 
     designation_name: str | None = None
     if payload.designation_id is not None:
@@ -164,6 +177,7 @@ async def create_employee(
         branch_id=payload.branch_id,
         department_id=payload.department_id,
         designation_id=payload.designation_id,
+        policy_id=payload.policy_id,
         employee_code=payload.employee_code.strip(),
         full_name=payload.full_name.strip(),
         designation=designation_name,
@@ -277,12 +291,17 @@ async def update_employee(
     elif "designation_id" not in payload.model_fields_set and reactivating and emp.designation_id is not None:
         await _require_designation_in_department(session, tenant_id, emp.designation_id, new_department_id)
 
+    if "policy_id" in payload.model_fields_set and payload.policy_id is not None:
+        await _require_policy(session, tenant_id, payload.policy_id)
+
     if payload.branch_id is not None:
         emp.branch_id = payload.branch_id
     if "department_id" in payload.model_fields_set:
         emp.department_id = payload.department_id
     if "user_id" in payload.model_fields_set:
         emp.user_id = payload.user_id
+    if "policy_id" in payload.model_fields_set:
+        emp.policy_id = payload.policy_id
 
     if payload.full_name is not None:
         emp.full_name = payload.full_name.strip()
@@ -484,3 +503,38 @@ async def configure_portal_access(
         await session.flush()
 
     return await get_portal_access(session, tenant_id, emp.id)
+
+
+async def bulk_assign_policy(
+    session: AsyncSession,
+    tenant_id: UUID,
+    payload: BulkAssignPolicyRequest,
+    actor_user_id: UUID | None = None,
+) -> int:
+    """Assign a policy to multiple employees. Returns count of updated employees."""
+    await _require_policy(session, tenant_id, payload.policy_id)
+
+    employee_ids = await emp_repo.list_active_employee_ids(
+        session,
+        tenant_id,
+        employee_ids=payload.employee_ids,
+        branch_ids=payload.branch_ids,
+        department_ids=payload.department_ids,
+        designation_ids=payload.designation_ids,
+    )
+
+    if not employee_ids:
+        return 0
+
+    from sqlalchemy import update
+
+    stmt = (
+        update(Employee)
+        .where(Employee.tenant_id == tenant_id, Employee.id.in_(list(employee_ids)))
+        .values(policy_id=payload.policy_id, updated_at=datetime.now(UTC))
+        .execution_options(synchronize_session="fetch")
+    )
+    await session.execute(stmt)
+    await session.flush()
+
+    return len(employee_ids)

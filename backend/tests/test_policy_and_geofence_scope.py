@@ -15,8 +15,6 @@ def _policy(**overrides: object) -> SimpleNamespace:
         "early_departure_allow_minutes": 0,
         "early_arrival_ignore_minutes": 0,
         "late_departure_ignore_minutes": 0,
-        "half_day_work_duration_minutes": 240,
-        "full_day_work_duration_minutes": 480,
         "half_day_late_cutoff_minutes": None,
         "absent_late_cutoff_minutes": None,
         "ot_minimum_minutes": 30,
@@ -47,7 +45,7 @@ def _policy(**overrides: object) -> SimpleNamespace:
 def test_same_rules_are_one_duplicate_group() -> None:
     first = _policy(code="GEN", name="General")
     second = _policy(code="GEN2", name="General copy")
-    different = _policy(code="SHORT", full_day_work_duration_minutes=420)
+    different = _policy(code="SHORT", late_arrival_allow_minutes=15)
     assert rule_signature(first) == rule_signature(second)
     groups = duplicate_policy_groups([first, second, different])
     assert len(groups) == 1

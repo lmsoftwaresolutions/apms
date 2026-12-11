@@ -10,6 +10,7 @@ from app.core.security import hash_password
 from app.models.branch import Branch
 from app.models.employee import Employee
 from app.models.iam import Permission, Role, RolePermission, Tenant, User, UserRole
+from app.models.policy import PolicyMaster
 from app.modules.departments.repository import get_department_by_code
 from app.modules.departments.schemas import DepartmentCreate
 from app.modules.departments.service import create_department
@@ -215,6 +216,24 @@ async def seed() -> None:
                 else:
                     dept_ids[dept_code] = existing_dept.id
 
+            # Create default policy for this tenant if it doesn't exist
+            default_policy = await session.scalar(
+                select(PolicyMaster).where(PolicyMaster.tenant_id == tenant.id, PolicyMaster.code == "DEFAULT")
+            )
+            if default_policy is None:
+                default_policy = PolicyMaster(
+                    id=uuid4(),
+                    tenant_id=tenant.id,
+                    code="DEFAULT",
+                    name="Default Attendance Policy",
+                    description="Default policy for attendance calculations",
+                    is_active=True,
+                    created_at=datetime.now(UTC),
+                    updated_at=datetime.now(UTC),
+                )
+                session.add(default_policy)
+                await session.flush()
+
             for emp_code, emp_name, dept_code, linked_email in spec["employees"]:
                 existing_emp = await session.scalar(
                     select(Employee).where(
@@ -238,6 +257,7 @@ async def seed() -> None:
                             user_id=linked_user_id,
                             branch_id=existing_branch.id,
                             department_id=dept_ids.get(dept_code),
+                            policy_id=default_policy.id,
                             employee_code=emp_code,
                             full_name=emp_name,
                             date_of_joining=date(2025, 1, 15),

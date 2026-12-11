@@ -1,8 +1,9 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { Pencil, Plus, Search, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Pencil, Plus, Search, SlidersHorizontal, Trash2, Users } from "lucide-react";
 import {
   api,
   AttendancePolicy,
+  Branch,
   Department,
   Designation,
   EffectivePolicy,
@@ -10,7 +11,6 @@ import {
   OtApprovalMode,
   PolicyOverride,
   PolicyScopeType,
-  ShiftTemplate,
 } from "../../api";
 import { Badge } from "../../components/common/Badge";
 import { Button } from "../../components/common/Button";
@@ -21,6 +21,7 @@ import { LoadingRow } from "../../components/common/Spinner";
 import { Modal } from "../../components/common/Modal";
 import { useAuth } from "../../context/AuthContext";
 import { PolicyFormModal } from "./PolicyFormModal";
+import { BulkAssignPolicyModal } from "../employees/BulkAssignPolicyModal";
 
 const SCOPE_RANK: Record<PolicyScopeType, string> = {
   EMPLOYEE: "1 · Employee",
@@ -83,8 +84,12 @@ export function PoliciesPage() {
   const [departments, setDepartments] = useState<Department[]>([]);
   const [designations, setDesignations] = useState<Designation[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
-  const [shifts, setShifts] = useState<ShiftTemplate[]>([]);
+  const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState(true);
+  const [policyEmployeesOpen, setPolicyEmployeesOpen] = useState(false);
+  const [selectedPolicy, setSelectedPolicy] = useState<AttendancePolicy | null>(null);
+  const [policyEmployeeSearch, setPolicyEmployeeSearch] = useState("");
+  const [isBulkAssignOpen, setIsBulkAssignOpen] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
@@ -119,13 +124,21 @@ export function PoliciesPage() {
   async function load() {
     setLoading(true);
     try {
-      const [policyRows, overrideRows, departmentRows, designationRows, employeeRows, shiftRows, duplicateRows] = await Promise.all([
+      const [
+        policyRows,
+        overrideRows,
+        departmentRows,
+        designationRows,
+        employeeRows,
+        branchRows,
+        duplicateRows,
+      ] = await Promise.all([
         api.policies(),
         api.policyOverrides().catch(() => [] as PolicyOverride[]),
         api.departments().catch(() => [] as Department[]),
         api.designations().catch(() => [] as Designation[]),
         api.employeesList({ is_active: true }).catch(() => [] as Employee[]),
-        api.shiftTemplates(false).catch(() => [] as ShiftTemplate[]),
+        api.branches().catch(() => [] as Branch[]),
         api.policyDuplicates().catch(() => []),
       ]);
       setPolicies(policyRows);
@@ -134,7 +147,7 @@ export function PoliciesPage() {
       setDepartments(departmentRows);
       setDesignations(designationRows);
       setEmployees(employeeRows);
-      setShifts(shiftRows);
+      setBranches(branchRows);
       setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load attendance policies");
@@ -158,6 +171,7 @@ export function PoliciesPage() {
   });
 
   const departmentName = useMemo(() => new Map(departments.map((row) => [row.id, `${row.code} · ${row.name}`])), [departments]);
+  const branchName = useMemo(() => new Map(branches.map((row) => [row.id, row.name])), [branches]);
   const designationName = useMemo(
     () => new Map(designations.map((row) => [row.id, `${row.code} · ${row.name}`])),
     [designations],
@@ -167,16 +181,58 @@ export function PoliciesPage() {
     [employees],
   );
   const policyName = useMemo(() => new Map(policies.map((row) => [row.id, `${row.code} · ${row.name}`])), [policies]);
-  const shiftsByPolicy = useMemo(() => {
-    const grouped = new Map<string, ShiftTemplate[]>();
-    for (const shift of shifts) {
-      if (!shift.policy_id) continue;
-      const current = grouped.get(shift.policy_id) ?? [];
-      current.push(shift);
-      grouped.set(shift.policy_id, current);
+  const employeesByPolicy = useMemo(() => {
+    const grouped = new Map<string, Employee[]>();
+    for (const emp of employees) {
+      if (!emp.policy_id) continue;
+      const current = grouped.get(emp.policy_id) ?? [];
+      current.push(emp);
+      grouped.set(emp.policy_id, current);
     }
     return grouped;
-  }, [shifts]);
+  }, [employees]);
+
+  const policyEmployees = useMemo(() => {
+    const rows = employeesByPolicy.get(selectedPolicy?.id ?? "") ?? [];
+    const q = policyEmployeeSearch.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter(
+      (emp) =>
+        emp.employee_code.toLowerCase().includes(q) || emp.full_name.toLowerCase().includes(q),
+    );
+  }, [employeesByPolicy, selectedPolicy, policyEmployeeSearch]);
+
+  function assignedToCell(policy: AttendancePolicy) {
+    const assigned = employeesByPolicy.get(policy.id) ?? [];
+    const count = assigned.length;
+    if (count === 0) {
+      return <span style={{ color: "var(--text-muted)", fontSize: "0.875rem" }}>No employees</span>;
+    }
+    return (
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={() => {
+          setSelectedPolicy(policy);
+          setPolicyEmployeeSearch("");
+          setPolicyEmployeesOpen(true);
+        }}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "0.4rem",
+          fontSize: "0.85rem",
+          padding: "0.22rem 0.65rem",
+          borderRadius: "9999px",
+          border: "1px solid var(--border-default)",
+          background: "var(--bg-surface)",
+        }}
+      >
+        <Users size={14} style={{ marginRight: "0.2rem" }} />
+        {count} {count === 1 ? "employee" : "employees"}
+      </Button>
+    );
+  }
 
   function scopeLabel(override: PolicyOverride): string {
     if (override.scope_type === "EMPLOYEE") return employeeName.get(override.scope_id) ?? override.scope_id;
@@ -342,7 +398,7 @@ export function PoliciesPage() {
         <div>
           <h2 className="card-title">Attendance policies</h2>
           <p style={{ margin: "0.25rem 0 0", fontSize: "0.875rem", color: "var(--text-muted)" }}>
-            These are the policies a shift can use. A linked policy's hours are what the attendance day uses. Unlinked days keep the standard ratio bands.
+            Policies define grace periods, late penalties, IN/OUT pairing, and overtime rules assigned to employees.
           </p>
         </div>
         {canCreate ? (
@@ -354,7 +410,7 @@ export function PoliciesPage() {
 
       {duplicateGroups.length > 0 ? (
         <div className="alert alert-error" style={{ marginBottom: "1rem" }}>
-          Duplicate rules: {duplicateGroups.map((group) => group.codes.join(" and ")).join("; ")}. Keep one policy and point the shifts at it.
+          Duplicate rules: {duplicateGroups.map((group) => group.codes.join(" and ")).join("; ")}. Keep one policy and assign employees to it.
         </div>
       ) : null}
 
@@ -395,7 +451,7 @@ export function PoliciesPage() {
         <div className="table-container">
           <table className="data-table">
             <tbody>
-              <LoadingRow cols={8} />
+              <LoadingRow cols={6} />
             </tbody>
           </table>
         </div>
@@ -403,7 +459,7 @@ export function PoliciesPage() {
         <EmptyState
           icon={<SlidersHorizontal size={36} />}
           title="No attendance policies"
-          description="Create a policy with both day lengths, then attach it on a shift template."
+          description="Create an attendance policy, then attach it to an employee policy."
           action={canCreate ? { label: "Add policy", onClick: openCreate, icon: <Plus size={16} /> } : undefined}
         />
       ) : (
@@ -412,11 +468,9 @@ export function PoliciesPage() {
             <thead>
               <tr>
                 <th>Policy</th>
-                <th>Half day</th>
-                <th>Full day</th>
                 <th>Late grace</th>
                 <th>Pairing</th>
-                <th>Used by</th>
+                <th>Assigned to</th>
                 <th>Status</th>
                 <th />
               </tr>
@@ -428,15 +482,9 @@ export function PoliciesPage() {
                     <div style={{ fontWeight: 600 }}>{policy.name}</div>
                     <div style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>{policy.code}</div>
                   </td>
-                  <td>{minutesLabel(policy.half_day_work_duration_minutes)}</td>
-                  <td>{minutesLabel(policy.full_day_work_duration_minutes)}</td>
                   <td>{minutesLabel(policy.late_arrival_allow_minutes)}</td>
                   <td>{policy.in_out_rule === "ALL_IN_OUT" ? "All pairs" : "First in, last out"}</td>
-                  <td>
-                    {(shiftsByPolicy.get(policy.id) ?? []).length === 0
-                      ? "No shift"
-                      : (shiftsByPolicy.get(policy.id) ?? []).map((shift) => shift.code).join(", ")}
-                  </td>
+                  <td>{assignedToCell(policy)}</td>
                   <td>
                     <Badge variant={policy.is_active ? "success" : "neutral"} size="sm">
                       {policy.is_active ? "Active" : "Inactive"}
@@ -459,7 +507,7 @@ export function PoliciesPage() {
                           Activate
                         </Button>
                       ) : null}
-                      {canDelete && (shiftsByPolicy.get(policy.id) ?? []).length === 0 ? (
+                      {canDelete && (employeesByPolicy.get(policy.id) ?? []).length === 0 ? (
                         <Button variant="secondary" icon={<Trash2 size={14} />} onClick={() => setDeleteTarget(policy)}>
                           Delete
                         </Button>
@@ -478,7 +526,7 @@ export function PoliciesPage() {
           <div>
             <h3 className="card-title">Scoped overrides</h3>
             <p style={{ margin: "0.25rem 0 0", fontSize: "0.875rem", color: "var(--text-muted)" }}>
-              Employee overrides win over designation, then department. A blank choice inherits the policy on the shift.
+              Employee overrides win over designation, then department. A blank choice inherits the employee policy.
             </p>
           </div>
           {canCreateOverride ? (
@@ -508,7 +556,7 @@ export function PoliciesPage() {
                   <tr key={override.id}>
                     <td>{SCOPE_RANK[override.scope_type] ?? override.scope_type}</td>
                     <td>{scopeLabel(override)}</td>
-                    <td>{override.policy_id ? policyName.get(override.policy_id) ?? "Linked policy" : "Shift policy"}</td>
+                    <td>{override.policy_id ? policyName.get(override.policy_id) ?? "Linked policy" : "Employee policy"}</td>
                     <td>{flagLabel(override.allow_wfh)}</td>
                     <td>{flagLabel(override.allow_overtime)}</td>
                     <td>
@@ -596,7 +644,7 @@ export function PoliciesPage() {
         title="Deactivate policy"
         message={
           deactivateTarget
-            ? `${deactivateTarget.name} will no longer be available for new shift links. Existing shifts keep the link until you change them.`
+            ? `${deactivateTarget.name} will no longer be available for new employee policy assignments. Existing employee policy assignments keep the link until you change them.`
             : ""
         }
         confirmText="Deactivate"
@@ -610,7 +658,7 @@ export function PoliciesPage() {
         title="Delete policy"
         message={
           deleteTarget
-            ? `${deleteTarget.name} is not attached to a shift. Deleting it removes the policy.`
+            ? `${deleteTarget.name} is not assigned to any employee. Deleting it removes the policy.`
             : ""
         }
         confirmText="Delete"
@@ -622,7 +670,7 @@ export function PoliciesPage() {
         onClose={() => setRemoveOverrideTarget(null)}
         onConfirm={confirmRemoveOverride}
         title="Remove override"
-        message="This person, designation, or department will follow the policy on the shift again."
+        message="This person, designation, or department will follow the employee policy again."
         confirmText="Remove"
         loading={removeOverrideSaving}
       />
@@ -677,9 +725,9 @@ export function PoliciesPage() {
                 ))}
               </select>
             </Field>
-            <Field label="Replace the shift policy" help="Leave as the shift policy to change only the flags below.">
+            <Field label="Replace the employee policy" help="Leave as the employee policy to change only the flags below.">
               <select className="select" value={overridePolicyId} onChange={(e) => setOverridePolicyId(e.target.value)}>
-                <option value="">Use the shift policy</option>
+                <option value="">Use the employee policy</option>
                 {policies
                   .filter((policy) => policy.is_active)
                   .map((policy) => (
@@ -720,6 +768,110 @@ export function PoliciesPage() {
           </div>
         </form>
       </Modal>
+      <Modal
+        isOpen={policyEmployeesOpen}
+        onClose={() => setPolicyEmployeesOpen(false)}
+        title={
+          selectedPolicy
+            ? `Employees on ${selectedPolicy.name} (${selectedPolicy.code}) · ${
+                (employeesByPolicy.get(selectedPolicy.id) ?? []).length
+              }`
+            : ""
+        }
+        size="md"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setPolicyEmployeesOpen(false)}>
+              Close
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setPolicyEmployeesOpen(false);
+                setIsBulkAssignOpen(true);
+              }}
+            >
+              Bulk Assign Policy
+            </Button>
+          </>
+        }
+      >
+        <div
+          style={{
+            display: "flex",
+            gap: "0.75rem",
+            marginBottom: "1rem",
+            alignItems: "center",
+          }}
+        >
+          <Search size={15} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+          <input
+            className="input"
+            placeholder="Search employees by name or code..."
+            value={policyEmployeeSearch}
+            onChange={(e) => setPolicyEmployeeSearch(e.target.value)}
+            style={{ flex: 1, minWidth: 220, paddingLeft: "2.2rem" }}
+          />
+        </div>
+        <div
+          style={{
+            maxHeight: "440px",
+            overflowY: "auto",
+            border: "1px solid var(--border-default)",
+            borderRadius: "0.5rem",
+            display: "grid",
+          }}
+        >
+          {policyEmployees.length === 0 ? (
+            <div style={{ padding: "1rem", color: "var(--text-muted)", fontSize: "0.875rem" }}>
+              No employees found.
+            </div>
+          ) : (
+            <>
+              {policyEmployees.map((emp) => (
+                <div
+                  key={emp.id}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "0.75rem",
+                    padding: "0.6rem 0.8rem",
+                    borderBottom: "1px solid var(--border-default)",
+                    fontSize: "0.875rem",
+                  }}
+                >
+                  <div style={{ color: "var(--text-muted)", minWidth: "120px", flexShrink: 0 }}>
+                    {emp.employee_code}
+                  </div>
+                  <div style={{ flex: 1, fontWeight: 500 }}>{emp.full_name}</div>
+                  <div
+                    style={{
+                      color: "var(--text-muted)",
+                      fontSize: "0.85rem",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {branchName.get(emp.branch_id) ?? "—"} /
+                    {emp.department_id ? departmentName.get(emp.department_id) ?? "—" : "—"}
+                  </div>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+      </Modal>
+
+      <BulkAssignPolicyModal
+        isOpen={isBulkAssignOpen}
+        onClose={() => setIsBulkAssignOpen(false)}
+        onAssigned={load}
+        defaultPolicyId={selectedPolicy?.id ?? undefined}
+        employees={employees}
+        branches={branches}
+        departments={departments}
+        designations={designations}
+        policies={policies}
+      />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, TypedDict
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +24,15 @@ from app.modules.attendance.repository import (
     save_explanation_trace,
 )
 from app.modules.punches.repository import list_punches_for_employee
+
+
+class RecalculateRangeSummary(TypedDict):
+    start_date: date
+    end_date: date
+    employees_processed: int
+    days_recalculated: int
+    failed: int
+    skipped: int
 
 
 async def _calendar_pay_flags(
@@ -153,21 +162,27 @@ async def calculate_and_save_daily_attendance(
                 detail=f"No scheduled shift found for employee {employee_id} on {calendar_date}. Roster materialization must be run before attendance evaluation.",
             )
 
-    # 0. Resolve policy if linked to shift template
+    # 0. Resolve the linked shift template: template owns the half-day minutes and in/out grace thresholds.
+    # The base policy now comes from the employee's policy_id (active policy).
     policy = getattr(shift_contract, "policy", None)
-    if policy is None and shift_contract.shift_template_id is not None:
+    if shift_contract.shift_template_id is not None:
         from app.modules.shifts.repository import get_shift_template_by_id
         tpl = await get_shift_template_by_id(session, tenant_id, shift_contract.shift_template_id)
-        if tpl is not None and tpl.policy_id is not None:
-            if tpl.policy is not None:
-                policy = tpl.policy
-            else:
-                from app.modules.policies.repository import get_policy
-                policy = await get_policy(session, tenant_id, tpl.policy_id)
-            shift_contract.policy = policy
         if tpl is not None:
             shift_contract.shift_type = tpl.shift_type
             shift_contract.continuous_duty_hours = tpl.continuous_duty_hours
+            shift_contract.half_day_minutes = tpl.half_day_minutes
+
+    # 0.05 Resolve base policy from employee's policy_id (active policy)
+    if policy is None:
+        from app.modules.employees.repository import get_employee_by_id
+        from app.modules.policies.repository import get_policy
+        employee = await get_employee_by_id(session, tenant_id, employee_id)
+        if employee is not None and employee.policy_id is not None:
+            policy = await get_policy(session, tenant_id, employee.policy_id)
+            if policy is not None and not policy.is_active:
+                policy = None
+            shift_contract.policy = policy
 
     # 0.05 Resolve Cascading Effective Policy (M12)
     from app.modules.policies.resolver import resolve_effective_policy
@@ -474,6 +489,83 @@ async def calculate_and_save_daily_attendance(
             )
 
     return record, trace
+
+
+async def recalculate_attendance_range(
+    session: AsyncSession,
+    tenant_id: UUID,
+    start_date: date,
+    end_date: date,
+    employee_ids: list[UUID] | None = None,
+    branch_ids: list[UUID] | None = None,
+    department_ids: list[UUID] | None = None,
+    designation_ids: list[UUID] | None = None,
+) -> RecalculateRangeSummary:
+    """Recalculate daily attendance for employees across an inclusive date range.
+
+    Each (employee, date) evaluation runs inside ``async with session.begin_nested():``
+    so an individual day's failure increments the failure counter without aborting
+    the rest of the batch. When ``employee_ids`` is None every active employee of
+    the tenant is recalculated, optionally filtered by branch/department/designation.
+    """
+    from app.modules.employees.repository import list_active_employee_ids
+
+    if employee_ids is None:
+        employee_ids = sorted(
+            await list_active_employee_ids(
+                session,
+                tenant_id,
+                branch_ids=branch_ids,
+                department_ids=department_ids,
+                designation_ids=designation_ids,
+            )
+        )
+    else:
+        valid_ids = await list_active_employee_ids(
+            session,
+            tenant_id,
+            employee_ids=employee_ids,
+            branch_ids=branch_ids,
+            department_ids=department_ids,
+            designation_ids=designation_ids,
+        )
+        employee_ids = [eid for eid in employee_ids if eid in valid_ids]
+
+    employees_processed = 0
+    days_recalculated = 0
+    failed = 0
+    skipped = 0
+
+    for employee_id in employee_ids:
+        employees_processed += 1
+        current = start_date
+        while current <= end_date:
+            try:
+                async with session.begin_nested():
+                    await calculate_and_save_daily_attendance(
+                        session=session,
+                        tenant_id=tenant_id,
+                        employee_id=employee_id,
+                        calendar_date=current,
+                    )
+                days_recalculated += 1
+            except ProblemError as exc:
+                if exc.status_code == 404 or exc.title == "Unscheduled shift evaluation":
+                    skipped += 1
+                else:
+                    failed += 1
+            except Exception:
+                failed += 1
+            current += timedelta(days=1)
+
+    return RecalculateRangeSummary(
+        start_date=start_date,
+        end_date=end_date,
+        employees_processed=employees_processed,
+        days_recalculated=days_recalculated,
+        failed=failed,
+        skipped=skipped,
+    )
 
 
 def _contract_from_roster(instance: Any, template: Any) -> ShiftInstanceContract | None:

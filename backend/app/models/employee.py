@@ -46,6 +46,12 @@ class Employee(Base):
             ["users.tenant_id", "users.id"],
             name="fk_employees_user",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "policy_id"],
+            ["policy_master.tenant_id", "policy_master.id"],
+            name="fk_employees_policy",
+            ondelete="RESTRICT",
+        ),
         Index(
             "uq_employees_tenant_pan",
             "tenant_id",
@@ -74,6 +80,7 @@ class Employee(Base):
             unique=True,
             postgresql_where=text("esic_number_fingerprint IS NOT NULL"),
         ),
+        Index("ix_employees_tenant_policy", "tenant_id", "policy_id"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -82,6 +89,7 @@ class Employee(Base):
     branch_id: Mapped[UUID]
     department_id: Mapped[UUID | None] = mapped_column(default=None)
     designation_id: Mapped[UUID | None] = mapped_column(default=None)
+    policy_id: Mapped[UUID | None] = mapped_column(default=None)
     employee_code: Mapped[str] = mapped_column(String(50))
     full_name: Mapped[str] = mapped_column(String(300))
     designation: Mapped[str | None] = mapped_column(String(200), default=None)

@@ -41,6 +41,10 @@ class DailyPairingResult:
     mid_gap_minutes_excluded: int = 0  # N65 gap
     total_punches_matched: int = 0
     has_single_punch: bool = False
+    # Shift-derived status thresholds. Empty means the caller built the result
+    # directly and the rollup should fall back to its ratio bands.
+    present_threshold_minutes: int | None = None
+    half_day_threshold_minutes: int | None = None
 
 
 def post_duty_rest_dates(calendar_date: date, start: time, duty_hours: int) -> list[date]:
@@ -311,6 +315,18 @@ def pair_punches_for_shift(
     result.total_early_exit_minutes = total_early
     result.total_punches_matched = len(all_matched_punches)
     result.has_single_punch = len(all_matched_punches) == 1 or any(s.is_single_punch for s in result.sessions)
+
+    # Option A: Policy owns grace. late_arrival_allow_minutes +
+    # early_departure_allow_minutes drive both per-session late/early-exit
+    # suppression (above) and the day's present threshold. Each session
+    # contributes its own policy grace allowance, so a multi-session shift's
+    # present threshold relaxes by (late + early) * session count.
+    grace_minutes = (late_grace + early_grace) * len(sorted_sessions)
+    half_day = shift.half_day_minutes if shift.half_day_minutes is not None else total_sched // 2
+    half_day = max(0, min(int(half_day), total_sched))
+    present = max(half_day + 1, total_sched - grace_minutes) if total_sched > 0 else 0
+    result.half_day_threshold_minutes = half_day
+    result.present_threshold_minutes = min(present, total_sched)
 
     return result
 

@@ -33,11 +33,17 @@ from app.modules.policies.service import create_policy
 
 
 async def _link_policy(session, tenant_id, employee_id, policy_id, *days: date) -> None:
+    # Set policy on employee directly (policy ownership moved from shift template to employee)
+    from app.modules.employees.repository import get_employee_by_id
+    employee = await get_employee_by_id(session, tenant_id, employee_id)
+    if employee:
+        employee.policy_id = policy_id
+        await session.flush()
+
     now = datetime.now(UTC)
     template = ShiftTemplate(
         id=uuid4(),
         tenant_id=tenant_id,
-        policy_id=policy_id,
         code=f"OT_{uuid4().hex[:6].upper()}",
         name="Overtime policy shift",
         shift_type="FIXED",
@@ -162,8 +168,6 @@ async def test_overtime_approval_modes_in_attendance_rollup(seeded_tenants: tupl
             PolicyCreate(
                 code=f"OT_ALL_{uuid4().hex[:6].upper()}",
                 name="OT Auto Approve All Policy",
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=540,
                 allow_overtime=True,
                 ot_multiplier=Decimal("1.50"),
                 overtime_auto_approval_enabled=True,
@@ -232,8 +236,6 @@ async def test_overtime_approval_modes_in_attendance_rollup(seeded_tenants: tupl
             PolicyCreate(
                 code=f"OT_REQ_{uuid4().hex[:6].upper()}",
                 name="OT Require Approval Policy",
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=540,
                 allow_overtime=True,
                 ot_multiplier=Decimal("1.50"),
                 ot_approval_mode="ALWAYS_REQUIRE_APPROVAL",
@@ -300,8 +302,6 @@ async def test_overtime_approval_modes_in_attendance_rollup(seeded_tenants: tupl
             PolicyCreate(
                 code=f"OT_THR_{uuid4().hex[:6].upper()}",
                 name="OT Threshold Policy",
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=540,
                 allow_overtime=True,
                 ot_multiplier=Decimal("1.50"),
                 overtime_auto_approval_enabled=True,
@@ -538,8 +538,6 @@ async def test_overtime_convert_to_compoff_double_entry(seeded_tenants: tuple[Te
             PolicyCreate(
                 code=f"COMP_{uuid4().hex[:6].upper()}",
                 name="Comp-off day length",
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=540,
                 comp_off_minutes_per_day=480,
             ),
         )
@@ -652,8 +650,6 @@ async def test_statutory_quarterly_cap_enforcement(seeded_tenants: tuple[Tenant,
             PolicyCreate(
                 code=f"CAP_{uuid4().hex[:6].upper()}",
                 name="Quarterly cap",
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=540,
                 quarterly_ot_cap_minutes=7500,
             ),
         )
@@ -813,8 +809,6 @@ async def test_overtime_rest_api_and_ess():
             PolicyCreate(
                 code=f"API_{uuid4().hex[:6].upper()}",
                 name="API overtime policy",
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=540,
                 quarterly_ot_cap_minutes=7500,
                 max_ot_minutes_per_day=180,
                 comp_off_minutes_per_day=480,

@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -14,6 +14,7 @@ from app.models.iam import Tenant
 from app.models.punch import PunchEvent, RawEnvelope
 from app.models.roster import DatedShiftInstance
 from app.modules.attendance.engine.contracts import SessionWindow, ShiftInstanceContract
+from app.modules.attendance.engine.pairing import pair_punches_for_shift
 from app.modules.attendance.service import calculate_and_save_daily_attendance
 
 
@@ -423,6 +424,7 @@ async def test_full_trace_schema_and_append_only(seeded_tenants: tuple[Tenant, T
         payload = trace1.trace_payload
         for k in ["engine_version", "evaluated_at", "calendar_date", "policy_bands", "sessions", "summary"]:
             assert k in payload
+        assert payload["policy_bands"]["mode"] == "SHIFT_THRESHOLD"
 
         for s in payload["sessions"]:
             for sk in ["session_order", "session_name", "scheduled_start", "scheduled_end", "window_start", "window_end", "session_eligibility"]:
@@ -697,3 +699,125 @@ async def test_attendance_composite_foreign_key_cross_tenant_rejected(seeded_ten
         with pytest.raises(Exception) as exc_info:
             await session.commit()
         assert "fk_attendance_dated_shift_instance" in str(exc_info.value).lower()
+
+
+def _engine_punch(punch_time: datetime) -> PunchEvent:
+    """Build a PunchEvent without touching the DB (only fields pairing.py reads)."""
+    return PunchEvent(
+        id=uuid4(),
+        tenant_id=uuid4(),
+        raw_envelope_id=uuid4(),
+        employee_id=uuid4(),
+        punch_time=punch_time,
+        source="TEST",
+        status="ACTIVE",
+        created_at=datetime.now(UTC),
+    )
+
+
+class _GracePolicy:
+    """Minimal policy exposing the Option A grace allowances."""
+    late_arrival_allow_minutes = 15
+    early_departure_allow_minutes = 15
+
+
+def test_policy_grace_lowers_present_threshold_and_suppresses_within_grace():
+    """Option A: Policy late_arrival_allow_minutes + early_departure_allow_minutes
+    lower present_threshold_minutes and suppress late_minutes / early_exit_minutes
+    when the deviation is within the allowance."""
+    cal_date = date(2026, 11, 20)
+    # 09:00-18:00 IST == 03:30-12:30 UTC, 540 scheduled minutes, one session
+    sched_start = datetime(2026, 11, 20, 3, 30, 0, tzinfo=UTC)
+    sched_end = datetime(2026, 11, 20, 12, 30, 0, tzinfo=UTC)
+
+    shift = ShiftInstanceContract(
+        calendar_date=cal_date,
+        shift_type="FIXED",
+        sessions=[
+            SessionWindow(
+                session_order=1,
+                start_time=time(9, 0),
+                end_time=time(18, 0),
+                pre_window_minutes=60,
+                post_window_minutes=120,
+                min_presence_ratio=0.50,
+                break_duration_minutes=0,
+            )
+        ],
+    )
+
+    # In 10m late (<= 15m grace) and out 10m early (<= 15m grace): both suppressed.
+    punches = [
+        _engine_punch(sched_start + timedelta(minutes=10)),
+        _engine_punch(sched_end - timedelta(minutes=10)),
+    ]
+
+    result = pair_punches_for_shift(shift, punches, policy=_GracePolicy())
+
+    # grace_minutes = (15 + 15) * 1 = 30; half_day = 270
+    # present_threshold = max(271, 540 - 30) = 510
+    assert result.total_scheduled_minutes == 540
+    assert result.half_day_threshold_minutes == 270
+    assert result.present_threshold_minutes == 510
+    assert result.total_late_minutes == 0
+    assert result.total_early_exit_minutes == 0
+    assert result.sessions[0].late_minutes == 0
+    assert result.sessions[0].early_exit_minutes == 0
+    assert result.total_worked_minutes == 520
+
+
+def test_policy_grace_multi_session_and_beyond_grace_counts():
+    """Multi-session grace accumulates per session; deviations beyond the
+    allowance still count as late / early exit."""
+    cal_date = date(2026, 11, 20)
+    shift = ShiftInstanceContract(
+        calendar_date=cal_date,
+        shift_type="SPLIT",
+        sessions=[
+            SessionWindow(
+                session_order=1,
+                start_time=time(9, 0),
+                end_time=time(12, 0),
+                pre_window_minutes=60,
+                post_window_minutes=60,
+                min_presence_ratio=0.50,
+            ),
+            SessionWindow(
+                session_order=2,
+                start_time=time(13, 0),
+                end_time=time(17, 0),
+                pre_window_minutes=60,
+                post_window_minutes=60,
+                min_presence_ratio=0.50,
+            ),
+        ],
+    )
+    # 09:00-12:00 IST == 03:30-06:30 UTC; 13:00-17:00 IST == 07:30-11:30 UTC
+    s1_start = datetime(2026, 11, 20, 3, 30, 0, tzinfo=UTC)
+    s1_end = datetime(2026, 11, 20, 6, 30, 0, tzinfo=UTC)
+    s2_start = datetime(2026, 11, 20, 7, 30, 0, tzinfo=UTC)
+    s2_end = datetime(2026, 11, 20, 11, 30, 0, tzinfo=UTC)
+
+    # S1: in 20m late (> 15 grace -> counts), out 20m early (> 15 grace -> counts)
+    # S2: in 10m late (<= 15 grace -> suppressed), out 10m early (<= 15 grace -> suppressed)
+    punches = [
+        _engine_punch(s1_start + timedelta(minutes=20)),
+        _engine_punch(s1_end - timedelta(minutes=20)),
+        _engine_punch(s2_start + timedelta(minutes=10)),
+        _engine_punch(s2_end - timedelta(minutes=10)),
+    ]
+
+    result = pair_punches_for_shift(shift, punches, policy=_GracePolicy())
+
+    # total_sched = 180 + 240 = 420; half_day = 210
+    # grace_minutes = (15 + 15) * 2 = 60
+    # present_threshold = max(211, 420 - 60) = 360
+    assert result.total_scheduled_minutes == 420
+    assert result.half_day_threshold_minutes == 210
+    assert result.present_threshold_minutes == 360
+    assert result.total_late_minutes == 20
+    assert result.total_early_exit_minutes == 20
+    assert result.sessions[0].late_minutes == 20
+    assert result.sessions[0].early_exit_minutes == 20
+    assert result.sessions[1].late_minutes == 0
+    assert result.sessions[1].early_exit_minutes == 0
