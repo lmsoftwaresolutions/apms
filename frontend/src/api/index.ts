@@ -40,8 +40,6 @@ export type PolicySummary = {
   is_active: boolean;
   late_arrival_allow_minutes: number;
   early_departure_allow_minutes: number;
-  half_day_work_duration_minutes: number;
-  full_day_work_duration_minutes: number;
 };
 
 export type ExtraHoursUnit = "MINUTE" | "HOUR" | "DAY";
@@ -96,8 +94,6 @@ export type PolicyWriteInput = {
   early_departure_allow_minutes: number;
   early_arrival_ignore_minutes: number;
   late_departure_ignore_minutes: number;
-  half_day_work_duration_minutes: number;
-  full_day_work_duration_minutes: number;
   half_day_late_cutoff_minutes?: number | null;
   absent_late_cutoff_minutes?: number | null;
   ot_minimum_minutes: number;
@@ -176,8 +172,6 @@ export type ShiftSessionInput = {
   end_time: string;
   pre_window_minutes?: number;
   post_window_minutes?: number;
-  grace_period_late_minutes?: number;
-  grace_period_early_minutes?: number;
   min_presence_ratio?: number | string;
   break_duration_minutes?: number;
 };
@@ -190,8 +184,6 @@ export type ShiftSession = {
   end_time: string;
   pre_window_minutes: number;
   post_window_minutes: number;
-  grace_period_late_minutes: number;
-  grace_period_early_minutes: number;
   min_presence_ratio: string;
   break_duration_minutes: number;
   is_overnight: boolean;
@@ -204,9 +196,9 @@ export type ShiftTemplate = {
   name: string;
   shift_type: "FIXED" | "FLEXI" | "OVERNIGHT" | "SPLIT" | "CONTINUOUS" | string;
   color_code: string | null;
-  policy_id: string | null;
   is_overnight: boolean;
   continuous_duty_hours: number | null;
+  half_day_minutes: number | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -218,8 +210,8 @@ export type ShiftTemplateCreateInput = {
   name: string;
   shift_type: string;
   color_code?: string | null;
-  policy_id?: string | null;
   continuous_duty_hours?: number | null;
+  half_day_minutes?: number | null;
   sessions: ShiftSessionInput[];
 };
 
@@ -228,8 +220,8 @@ export type ShiftTemplateUpdateInput = {
   shift_type?: string | null;
   is_active?: boolean | null;
   color_code?: string | null;
-  policy_id?: string | null;
   continuous_duty_hours?: number | null;
+  half_day_minutes?: number | null;
   sessions?: ShiftSessionInput[] | null;
 };
 
@@ -386,6 +378,15 @@ export type RollupFailure = {
   created_at: string;
 };
 
+export type RecalculateRangeResult = {
+  start_date: string;
+  end_date: string;
+  employees_processed: number;
+  days_recalculated: number;
+  failed: number;
+  skipped: number;
+};
+
 export type MusterRegisterEmployee = {
   employee_id: string;
   employee_code: string;
@@ -511,6 +512,14 @@ export type PortalAccessInput = {
   password?: string;
   user_id?: string;
   must_change_password?: boolean;
+};
+
+export type BulkAssignPolicyRequest = {
+  policy_id: string;
+  employee_ids?: string[] | null;
+  branch_ids?: string[] | null;
+  department_ids?: string[] | null;
+  designation_ids?: string[] | null;
 };
 
 export type EssCalendarDay = {
@@ -648,6 +657,7 @@ export type Employee = {
   branch_id: string;
   department_id: string | null;
   designation_id: string | null;
+  policy_id: string | null;
   designation: string | null;
   employee_code: string;
   full_name: string;
@@ -675,6 +685,7 @@ export type EmployeeCreateInput = {
   department_id?: string | null;
   designation_id?: string | null;
   user_id?: string | null;
+  policy_id?: string | null;
   designation?: string | null;
   date_of_joining: string;
   date_of_birth?: string | null;
@@ -697,6 +708,7 @@ export type EmployeeUpdateInput = {
   department_id?: string | null;
   designation_id?: string | null;
   user_id?: string | null;
+  policy_id?: string | null;
   designation?: string | null;
   date_of_joining?: string | null;
   date_of_birth?: string | null;
@@ -953,6 +965,11 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ designation_id }),
     }),
+  assignEmployeesPolicy: (payload: BulkAssignPolicyRequest) =>
+    request<{ updated: number; policy_id: string }>("/api/v1/employees/assign-policy", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   roles: () => request<Role[]>("/api/v1/roles"),
   permissions: () => request<Permission[]>("/api/v1/permissions"),
   createRole: (code: string, name: string, permissions: string[]) =>
@@ -1124,6 +1141,18 @@ export const api = {
     request<DailyAttendanceRecord>("/api/v1/attendance/recalculate", {
       method: "POST",
       body: JSON.stringify({ employee_id, calendar_date }),
+    }),
+  recalculateAttendanceRange: (payload: {
+    start_date: string;
+    end_date: string;
+    employee_ids?: string[] | null;
+    branch_ids?: string[] | null;
+    department_ids?: string[] | null;
+    designation_ids?: string[] | null;
+  }) =>
+    request<RecalculateRangeResult>("/api/v1/attendance/recalculate-range", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   attendanceRollupFailures: () =>
     request<RollupFailure[]>("/api/v1/attendance/rollup/failures"),

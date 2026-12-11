@@ -30,8 +30,6 @@ type Draft = {
   earlyDeparture: string;
   earlyArrivalIgnore: string;
   lateDepartureIgnore: string;
-  halfDay: string;
-  fullDay: string;
   halfDayLateCutoff: string;
   absentLateCutoff: string;
   otMinimum: string;
@@ -65,8 +63,6 @@ const EMPTY_DRAFT: Draft = {
   earlyDeparture: "0",
   earlyArrivalIgnore: "0",
   lateDepartureIgnore: "0",
-  halfDay: "",
-  fullDay: "",
   halfDayLateCutoff: "",
   absentLateCutoff: "",
   otMinimum: "",
@@ -106,8 +102,6 @@ function fromPolicy(policy: AttendancePolicy): Draft {
     earlyDeparture: String(policy.early_departure_allow_minutes),
     earlyArrivalIgnore: String(policy.early_arrival_ignore_minutes),
     lateDepartureIgnore: String(policy.late_departure_ignore_minutes),
-    halfDay: String(policy.half_day_work_duration_minutes),
-    fullDay: String(policy.full_day_work_duration_minutes),
     halfDayLateCutoff: textOf(policy.half_day_late_cutoff_minutes),
     absentLateCutoff: textOf(policy.absent_late_cutoff_minutes),
     otMinimum: String(policy.ot_minimum_minutes),
@@ -164,11 +158,6 @@ function optionalAmount(label: string, value: string): string | null {
 }
 
 function buildPayload(draft: Draft, includeCode: boolean): PolicyWriteInput {
-  const halfDay = requiredMinutes("Half-day minutes", draft.halfDay);
-  const fullDay = requiredMinutes("Full-day minutes", draft.fullDay);
-  if (halfDay >= fullDay) {
-    throw new Error("Half-day minutes must be less than full-day minutes.");
-  }
   const halfCutoff = optionalMinutes("Half-day late cutoff", draft.halfDayLateCutoff);
   const absentCutoff = optionalMinutes("Absent late cutoff", draft.absentLateCutoff);
   if (halfCutoff !== null && absentCutoff !== null && halfCutoff >= absentCutoff) {
@@ -196,8 +185,6 @@ function buildPayload(draft: Draft, includeCode: boolean): PolicyWriteInput {
     early_departure_allow_minutes: requiredMinutes("Early departure allowance", draft.earlyDeparture),
     early_arrival_ignore_minutes: requiredMinutes("Early arrival ignore", draft.earlyArrivalIgnore),
     late_departure_ignore_minutes: requiredMinutes("Late departure ignore", draft.lateDepartureIgnore),
-    half_day_work_duration_minutes: halfDay,
-    full_day_work_duration_minutes: fullDay,
     half_day_late_cutoff_minutes: halfCutoff,
     absent_late_cutoff_minutes: absentCutoff,
     ot_minimum_minutes: otMinimum,
@@ -295,7 +282,7 @@ export function PolicyFormModal({
       onClose={onClose}
       size="xl"
       title={policy ? `Edit ${policy.code}` : "New attendance policy"}
-      description="A shift uses this policy for the day length, grace, and overtime. Enter both day lengths. Caps stay blank until you set them."
+      description="An employee policy uses this policy for the day length, grace, and overtime. Enter both day lengths. Caps stay blank until you set them."
       footer={
         <>
           <Button type="button" variant="secondary" onClick={onClose}>
@@ -347,27 +334,7 @@ export function PolicyFormModal({
             </label>
           </Field>
         </Section>
-        <Section title="Day length">
-          <Field label="Half day (minutes)" required help="Required. A present day below the full day and at least this long is a half day.">
-            <input
-              className="input"
-              inputMode="numeric"
-              value={draft.halfDay}
-              onChange={(e) => set("halfDay", e.target.value)}
-              placeholder="Minutes"
-              required
-            />
-          </Field>
-          <Field label="Full day (minutes)" required help="Required. Worked minutes at or above this count as a full day.">
-            <input
-              className="input"
-              inputMode="numeric"
-              value={draft.fullDay}
-              onChange={(e) => set("fullDay", e.target.value)}
-              placeholder="Minutes"
-              required
-            />
-          </Field>
+        <Section title="Late cutoffs">
           <Field label="Half-day late cutoff (minutes)" help="Optional. Leave blank when late arrival does not force a half day.">
             <input
               className="input"

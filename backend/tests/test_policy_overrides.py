@@ -97,8 +97,6 @@ async def test_cascading_override_resolution(seeded_tenants: tuple[Tenant, Tenan
             PolicyCreate(
                 code=f"BASE_{uuid4().hex[:6].upper()}",
                 name="Base Factory Policy",
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=540,
                 allow_wfh=True,
                 wfh_monthly_auto_quota=4,
                 allow_overtime=True,
@@ -216,8 +214,6 @@ async def test_wfh_additive_quota_increases_allowance(seeded_tenants: tuple[Tena
                 code=f"ADD_{uuid4().hex[:6].upper()}",
                 name="Quota Four",
                 late_arrival_allow_minutes=11,
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=540,
                 wfh_monthly_auto_quota=4,
                 early_arrival_ignore_minutes=4,
             ),

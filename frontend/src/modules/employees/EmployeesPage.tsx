@@ -21,16 +21,19 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  FileText,
 } from "lucide-react";
-import { api, Branch, Department, Designation, Employee } from "../../api";
+import { api, Branch, Department, Designation, Employee, PolicySummary } from "../../api";
 import { useAuth } from "../../context/AuthContext";
 import { Button } from "../../components/common/Button";
 import { Badge } from "../../components/common/Badge";
 import { EmptyState } from "../../components/common/EmptyState";
 import { ConfirmModal } from "../../components/common/ConfirmModal";
 import { Spinner } from "../../components/common/Spinner";
+import { Field } from "../../components/common/Field";
 import { Employee360Modal } from "./Employee360Modal";
 import { EmployeeFormModal } from "./EmployeeFormModal";
+import { BulkAssignPolicyModal } from "./BulkAssignPolicyModal";
 
 export function EmployeesPage() {
   const { can } = useAuth();
@@ -40,6 +43,7 @@ export function EmployeesPage() {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [designations, setDesignations] = useState<Designation[]>([]);
+  const [policies, setPolicies] = useState<PolicySummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -60,21 +64,26 @@ export function EmployeesPage() {
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [toggleTarget, setToggleTarget] = useState<Employee | null>(null);
   const [toggleLoading, setToggleLoading] = useState(false);
+  
+  // Bulk Assign Policy Modal
+  const [isBulkAssignOpen, setIsBulkAssignOpen] = useState(false);
 
   async function loadData() {
     setLoading(true);
     setError("");
     try {
-      const [empList, branchList, deptList, desigList] = await Promise.all([
+      const [empList, branchList, deptList, desigList, policyList] = await Promise.all([
         api.employeesList(),
         api.branches(),
         api.departments(),
         api.designations(),
+        api.policies(true), // active only
       ]);
       setEmployees(empList);
       setBranches(branchList);
       setDepartments(deptList);
       setDesignations(desigList);
+      setPolicies(policyList);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load employee directory");
     } finally {
@@ -90,6 +99,7 @@ export function EmployeesPage() {
   const branchById = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
   const deptById = useMemo(() => new Map(departments.map((d) => [d.id, d])), [departments]);
   const desigById = useMemo(() => new Map(designations.map((des) => [des.id, des])), [designations]);
+  const policyById = useMemo(() => new Map(policies.map((p) => [p.id, p])), [policies]);
 
   // Cascading departments for filter bar
   const filterAvailableDepartments = useMemo(() => {
@@ -195,6 +205,12 @@ export function EmployeesPage() {
     setStatusFilter("ALL");
   }
 
+  // Bulk Assign Policy Handlers
+  async function handleBulkAssigned(result: { updated: number; policy_id: string }) {
+    setIsBulkAssignOpen(false);
+    await loadData();
+  }
+
   const hasActiveFilters = Boolean(
     search || branchFilter || deptFilter || typeFilter !== "ALL" || statusFilter !== "ALL",
   );
@@ -237,6 +253,11 @@ export function EmployeesPage() {
           >
             Refresh
           </Button>
+          {can("employee.employee.update") && (
+            <Button variant="secondary" icon={<FileText size={16} />} onClick={() => setIsBulkAssignOpen(true)}>
+              Bulk Assign Policy
+            </Button>
+          )}
           {can("employee.employee.create") && (
             <Button variant="primary" icon={<Plus size={16} />} onClick={handleOpenCreate}>
               Enroll Employee
@@ -579,6 +600,9 @@ export function EmployeesPage() {
                     Terms
                   </th>
                   <th style={{ padding: "0.85rem 1rem", fontSize: "0.75rem", fontWeight: 650, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                    Attendance Policy
+                  </th>
+                  <th style={{ padding: "0.85rem 1rem", fontSize: "0.75rem", fontWeight: 650, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
                     Statutory & Vault
                   </th>
                   <th style={{ padding: "0.85rem 1rem", fontSize: "0.75rem", fontWeight: 650, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
@@ -715,6 +739,30 @@ export function EmployeesPage() {
                             Joined: {emp.date_of_joining}
                           </span>
                         </div>
+                      </td>
+
+                      {/* Attendance Policy */}
+                      <td style={{ padding: "0.875rem 1rem" }}>
+                        {emp.policy_id ? (
+                          <>
+                            {(() => {
+                              const pol = policyById.get(emp.policy_id!);
+                              return pol ? (
+                                <span style={{ fontSize: "0.8125rem", fontWeight: 550, color: "var(--text-primary)" }}>
+                                  {pol.name} ({pol.code})
+                                </span>
+                              ) : (
+                                <span style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+                                  Policy not found
+                                </span>
+                              );
+                            })()}
+                          </>
+                        ) : (
+                          <span style={{ fontSize: "0.8125rem", color: "var(--text-muted)", fontStyle: "italic" }}>
+                            No policy assigned
+                          </span>
+                        )}
                       </td>
 
                       {/* Statutory & Vault */}
@@ -942,6 +990,7 @@ export function EmployeesPage() {
           branches={branches}
           departments={departments}
           designations={designations}
+          policies={policies}
         />
       )}
 
@@ -964,6 +1013,17 @@ export function EmployeesPage() {
           confirmVariant={toggleTarget.is_active ? "danger" : "primary"}
         />
       )}
+
+      <BulkAssignPolicyModal
+        isOpen={isBulkAssignOpen}
+        onClose={() => setIsBulkAssignOpen(false)}
+        onAssigned={handleBulkAssigned}
+        employees={employees}
+        branches={branches}
+        departments={departments}
+        designations={designations}
+        policies={policies}
+      />
     </div>
   );
 }

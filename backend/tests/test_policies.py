@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -24,8 +24,6 @@ from app.modules.policies.service import (
     list_policies,
     update_policy,
 )
-from app.modules.shifts.schemas import ShiftSessionCreate, ShiftTemplateCreate
-from app.modules.shifts.service import create_template
 
 
 @pytest.fixture
@@ -45,22 +43,11 @@ async def test_policy_crud_and_validation(seeded_tenants: tuple[Tenant, Tenant])
     async with SessionLocal() as session:
         await set_tenant(session, tenant_a.id)
 
-        # 1. Validation error: half_day >= full_day
-        with pytest.raises(ValueError, match="half_day_work_duration_minutes must be strictly less"):
-            PolicyCreate(
-                code="INVALID_DUR",
-                name="Invalid Policy",
-                half_day_work_duration_minutes=480,
-                full_day_work_duration_minutes=480,
-            )
-
-        # 2. Validation error: half_cutoff >= absent_cutoff
+        # 1. Validation error: half_cutoff >= absent_cutoff
         with pytest.raises(ValueError, match="half_day_late_cutoff_minutes must be strictly less"):
             PolicyCreate(
                 code="INVALID_CUTOFF",
                 name="Invalid Cutoff",
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=480,
                 half_day_late_cutoff_minutes=120,
                 absent_late_cutoff_minutes=120,
             )
@@ -75,8 +62,6 @@ async def test_policy_crud_and_validation(seeded_tenants: tuple[Tenant, Tenant])
                 description="Engineering unit attendance policy",
                 late_arrival_allow_minutes=15,
                 early_departure_allow_minutes=10,
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=480,
                 half_day_late_cutoff_minutes=90,
                 absent_late_cutoff_minutes=180,
                 ot_minimum_minutes=30,
@@ -141,42 +126,47 @@ async def test_shift_template_linkage_and_delete_protection(seeded_tenants: tupl
             PolicyCreate(
                 code=f"POL_LINK_{uuid4().hex[:6].upper()}",
                 name="Linkage Test Policy",
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=540,
+                late_arrival_allow_minutes=19,
+                early_departure_allow_minutes=7,
             ),
         )
         await session.commit()
         await set_tenant(session, tenant_a.id)
         pol_id = pol.id
 
-        # Create shift template referencing policy
-        tpl_code = f"SH_POL_{uuid4().hex[:6].upper()}"
-        tpl = await create_template(
+        # Create employee referencing policy
+        from app.models.branch import Branch
+        from app.models.department import Department
+        from app.modules.employees.schemas import EmployeeCreate
+        from app.modules.employees.service import create_employee
+        branch = await session.scalar(select(Branch).where(Branch.tenant_id == tenant_a.id))
+        dept = await session.scalar(
+            select(Department).where(
+                Department.tenant_id == tenant_a.id,
+                Department.branch_id == branch.id,
+            )
+        )
+        emp = await create_employee(
             session,
             tenant_a.id,
-            ShiftTemplateCreate(
-                code=tpl_code,
-                name="Policy Linked Shift",
+            EmployeeCreate(
+                employee_code=f"EMP_POL_{uuid4().hex[:6].upper()}",
+                full_name="Policy Linked Employee",
+                branch_id=branch.id,
+                department_id=dept.id if dept else None,
+                date_of_joining=date(2026, 1, 1),
                 policy_id=pol_id,
-                sessions=[
-                    ShiftSessionCreate(
-                        session_order=1,
-                        name="General",
-                        start_time=time(9, 0),
-                        end_time=time(18, 0),
-                    )
-                ],
             ),
         )
         await session.commit()
         await set_tenant(session, tenant_a.id)
-        assert tpl.policy_id == pol_id
+        assert emp.policy_id == pol_id
 
         # Verify deletion is blocked while policy is in use -> 409
         with pytest.raises(ProblemError) as exc_del:
             await delete_policy(session, tenant_a.id, pol_id)
         assert exc_del.value.status == 409
-        assert "attached to 1 shift template" in exc_del.value.detail
+        assert "assigned to 1 employee" in exc_del.value.detail
 
 
 @pytest.mark.asyncio
@@ -194,8 +184,6 @@ async def test_negative_rls_isolation(seeded_tenants: tuple[Tenant, Tenant]):
                 code=f"POL_A_{uuid4().hex[:6].upper()}",
                 name="Secret Policy A",
                 late_arrival_allow_minutes=7,
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=540,
                 early_arrival_ignore_minutes=1,
             ),
         )
@@ -226,25 +214,77 @@ async def test_negative_rls_isolation(seeded_tenants: tuple[Tenant, Tenant]):
         assert exc_del.value.status == 404
 
         # Cannot link Tenant A's policy to a shift in Tenant B -> 404
+        # Cannot assign Tenant A's policy to an employee in Tenant B -> 404
+        from app.models.branch import Branch
+        from app.modules.employees.schemas import EmployeeCreate
+        from app.modules.employees.service import create_employee
+        branch_b = await session_b.scalar(select(Branch).where(Branch.tenant_id == tenant_b.id))
         with pytest.raises(ProblemError) as exc_link:
-            await create_template(
+            await create_employee(
                 session_b,
                 tenant_b.id,
-                ShiftTemplateCreate(
-                    code=f"SH_B_{uuid4().hex[:6].upper()}",
-                    name="Tenant B Shift Trying To Steal Policy",
+                EmployeeCreate(
+                    employee_code=f"EMP_B_{uuid4().hex[:6].upper()}",
+                    full_name="Tenant B Employee",
+                    branch_id=branch_b.id,
+                    date_of_joining=date(2026, 1, 1),
                     policy_id=pol_a_id,
-                    sessions=[
-                        ShiftSessionCreate(
-                            session_order=1,
-                            name="General",
-                            start_time=time(9, 0),
-                            end_time=time(18, 0),
-                        )
-                    ],
                 ),
             )
         assert exc_link.value.status == 404
+
+
+@pytest.mark.asyncio
+async def test_employee_out_exposes_policy_id(seeded_tenants: tuple[Tenant, Tenant]):
+    """EmployeeOut returned by create_employee must include policy_id (frontend badge depends on it)."""
+    tenant_a, _ = seeded_tenants
+    from app.models.branch import Branch
+    from app.models.department import Department
+    from app.modules.employees.schemas import EmployeeCreate
+    from app.modules.employees.service import create_employee
+
+    async with SessionLocal() as session:
+        await set_tenant(session, tenant_a.id)
+        now = datetime.now(UTC)
+        pol = PolicyMaster(
+            id=uuid4(),
+            tenant_id=tenant_a.id,
+            code=f"POL_EO_{uuid4().hex[:6].upper()}",
+            name="Employee Out Policy",
+            late_arrival_allow_minutes=73,
+            early_departure_allow_minutes=41,
+            ot_minimum_minutes=999,
+            is_active=True,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(pol)
+        await session.flush()
+        branch = await session.scalar(select(Branch).where(Branch.tenant_id == tenant_a.id))
+        dept = await session.scalar(
+            select(Department).where(
+                Department.tenant_id == tenant_a.id,
+                Department.branch_id == branch.id,
+            )
+        )
+        assert branch is not None, "Tenant must be seeded with a branch"
+        emp = await create_employee(
+            session,
+            tenant_a.id,
+            EmployeeCreate(
+                employee_code=f"EMP_EO_{uuid4().hex[:6].upper()}",
+                full_name="Employee Out Employee",
+                branch_id=branch.id,
+                department_id=dept.id if dept else None,
+                date_of_joining=date(2026, 1, 1),
+                policy_id=pol.id,
+            ),
+        )
+        await session.commit()
+
+    assert emp.policy_id == pol.id
+    assert "policy_id" in emp.model_dump()
+    assert emp.model_dump()["policy_id"] == pol.id
 
 
 def test_golden_vector_late_grace():
@@ -275,8 +315,6 @@ def test_golden_vector_late_grace():
         name="15 Min Grace Policy",
         late_arrival_allow_minutes=15,
         early_departure_allow_minutes=10,
-        full_day_work_duration_minutes=480,
-        half_day_work_duration_minutes=240,
     )
 
     # Punches: In at 09:12 IST (03:42 UTC), Out at 18:00 IST (12:30 UTC)
@@ -324,8 +362,6 @@ def test_golden_vector_severe_late_cutoff():
         late_arrival_allow_minutes=15,
         half_day_late_cutoff_minutes=90,
         absent_late_cutoff_minutes=120,
-        full_day_work_duration_minutes=480,
-        half_day_work_duration_minutes=240,
     )
 
     # 130 minutes late: punch in at 11:10 IST (05:40 UTC), out at 18:00 IST (12:30 UTC)
@@ -342,6 +378,45 @@ def test_golden_vector_severe_late_cutoff():
     decision = evaluate_daily_rollup(pairing, policy=policy)
     assert decision.status == "ABSENT", "Arriving 130 minutes late when cutoff is 120 must mark ABSENT"
     assert decision.anomaly_code == "SEVERE_LATE_ABSENT"
+
+
+def test_half_day_late_cutoff_caps_a_present_day_to_half_day():
+    """A fully worked day that also arrives past the half-day late cutoff is capped at HALF_DAY."""
+    cal_date = date(2026, 11, 20)
+    shift = ShiftInstanceContract(
+        calendar_date=cal_date,
+        shift_type="FIXED",
+        sessions=[
+            SessionWindow(
+                session_order=1,
+                start_time=time(9, 0),
+                end_time=time(18, 0),
+                pre_window_minutes=60,
+                post_window_minutes=120,
+            )
+        ],
+    )
+    policy = PolicyMaster(
+        id=uuid4(),
+        tenant_id=uuid4(),
+        code="POL_CUTOFF30",
+        name="Half-day late cutoff 30",
+        half_day_late_cutoff_minutes=30,
+    )
+    # In at 09:30 (30 min late), Out at 19:15 -> 585 worked minutes,
+    # which is >= the 510 present threshold (540 - 30 grace).
+    p_in = datetime(2026, 11, 20, 4, 0, 0, tzinfo=UTC)
+    p_out = datetime(2026, 11, 20, 13, 45, 0, tzinfo=UTC)
+    punches = [
+        PunchEvent(id=uuid4(), tenant_id=policy.tenant_id, raw_envelope_id=uuid4(), employee_id=uuid4(), punch_time=p_in, status="ACTIVE"),
+        PunchEvent(id=uuid4(), tenant_id=policy.tenant_id, raw_envelope_id=uuid4(), employee_id=uuid4(), punch_time=p_out, status="ACTIVE"),
+    ]
+    pairing = pair_punches_for_shift(shift, punches, policy=policy)
+    assert pairing.total_worked_minutes == 585
+    assert pairing.total_late_minutes == 30
+    decision = evaluate_daily_rollup(pairing, policy=policy)
+    assert decision.status == "HALF_DAY"
+    assert "Capped at HALF_DAY" in decision.explanation
 
 
 def test_golden_vector_overtime_minimum_qualifier():
@@ -372,7 +447,6 @@ def test_golden_vector_overtime_minimum_qualifier():
         code="POL_OT",
         name="OT Qualifier Policy",
         ot_minimum_minutes=30,
-        full_day_work_duration_minutes=480,
     )
 
     # Case A: 20 minutes extra (in 09:00, out 18:20 -> 560m worked, scheduled 540m -> extra 20m)
@@ -397,8 +471,8 @@ def test_golden_vector_overtime_minimum_qualifier():
     assert decision_45.overtime_minutes == 45, "45m extra with 30m OT threshold must qualify and yield 45 OT minutes"
 
 
-def test_configured_hours_decide_present_without_the_ratio_band():
-    """A 9-hour present requirement does not treat 8 hours, or 90 percent, as present."""
+def test_shift_thresholds_do_not_treat_eight_hours_as_a_nine_hour_day():
+    """A 9-hour shift needs its grace allowance, not two-thirds of a policy day."""
     cal_date = date(2026, 11, 20)
     shift = ShiftInstanceContract(
         calendar_date=cal_date,
@@ -418,8 +492,8 @@ def test_configured_hours_decide_present_without_the_ratio_band():
         tenant_id=uuid4(),
         code="POL_NINE",
         name="Nine hour present",
-        half_day_work_duration_minutes=270,
-        full_day_work_duration_minutes=540,
+        late_arrival_allow_minutes=15,
+        early_departure_allow_minutes=15,
     )
     p_in = datetime(2026, 11, 20, 3, 30, 0, tzinfo=UTC)
     p_out = datetime(2026, 11, 20, 11, 30, 0, tzinfo=UTC)  # 8 hours
@@ -430,7 +504,113 @@ def test_configured_hours_decide_present_without_the_ratio_band():
     pairing = pair_punches_for_shift(shift, punches, policy=policy)
     decision = evaluate_daily_rollup(pairing, policy=policy)
     assert pairing.total_worked_minutes == 480
+    # 540 scheduled - 30 grace = 510 present threshold.
+    assert pairing.present_threshold_minutes == 510
     assert decision.status == "HALF_DAY"
+
+
+def test_fully_worked_short_shift_is_present_even_with_a_linked_policy():
+    """The reported bug: policy linkage must not turn 420/420 into HALF_DAY."""
+    cal_date = date(2026, 11, 20)
+    shift = ShiftInstanceContract(
+        calendar_date=cal_date,
+        shift_type="FIXED",
+        sessions=[
+            SessionWindow(
+                session_order=1,
+                start_time=time(9, 0),
+                end_time=time(16, 0),  # 7 hours, 420 minutes
+                break_duration_minutes=0,
+            )
+        ],
+    )
+    policy = PolicyMaster(
+        id=uuid4(),
+        tenant_id=uuid4(),
+        code="POL_GEN",
+        name="General policy",
+        late_arrival_allow_minutes=15,
+        early_departure_allow_minutes=15,
+    )
+    p_in = datetime(2026, 11, 20, 3, 30, 0, tzinfo=UTC)
+    p_out = datetime(2026, 11, 20, 10, 30, 0, tzinfo=UTC)  # 420 minutes
+    punches = [
+        PunchEvent(id=uuid4(), tenant_id=policy.tenant_id, raw_envelope_id=uuid4(), employee_id=uuid4(), punch_time=p_in, status="ACTIVE"),
+        PunchEvent(id=uuid4(), tenant_id=policy.tenant_id, raw_envelope_id=uuid4(), employee_id=uuid4(), punch_time=p_out, status="ACTIVE"),
+    ]
+    pairing = pair_punches_for_shift(shift, punches, policy=policy)
+    decision = evaluate_daily_rollup(pairing, policy=policy)
+    assert pairing.total_scheduled_minutes == 420
+    assert pairing.total_worked_minutes == 420
+    assert decision.worked_ratio == 1.0
+    assert decision.status == "PRESENT"
+    assert "PRESENT >= 390m" in decision.explanation
+
+
+def test_six_minutes_short_is_present_inside_the_policy_grace():
+    cal_date = date(2026, 11, 20)
+    shift = ShiftInstanceContract(
+        calendar_date=cal_date,
+        shift_type="FIXED",
+        sessions=[
+            SessionWindow(
+                session_order=1,
+                start_time=time(9, 0),
+                end_time=time(16, 0),
+                break_duration_minutes=0,
+            )
+        ],
+    )
+    policy = PolicyMaster(
+        id=uuid4(),
+        tenant_id=uuid4(),
+        code="POL_GRACE",
+        name="Grace policy",
+        late_arrival_allow_minutes=5,
+        early_departure_allow_minutes=5,
+    )
+    p_in = datetime(2026, 11, 20, 3, 30, 0, tzinfo=UTC)
+    p_out = datetime(2026, 11, 20, 10, 24, 0, tzinfo=UTC)  # 414 minutes
+    pairing = pair_punches_for_shift(shift, [_punch(uuid4(), p_in), _punch(uuid4(), p_out)], policy=policy)
+    decision = evaluate_daily_rollup(pairing, policy=policy)
+    assert pairing.total_worked_minutes == 414
+    assert decision.status == "PRESENT"
+
+
+def test_shift_half_day_minutes_decide_half_day_and_absent():
+    cal_date = date(2026, 11, 20)
+    shift = ShiftInstanceContract(
+        calendar_date=cal_date,
+        shift_type="FIXED",
+        half_day_minutes=300,
+        sessions=[
+            SessionWindow(
+                session_order=1,
+                start_time=time(9, 0),
+                end_time=time(16, 0),
+                break_duration_minutes=0,
+            )
+        ],
+    )
+    day_start = datetime(2026, 11, 20, 3, 30, 0, tzinfo=UTC)
+
+    at_half_day = pair_punches_for_shift(
+        shift,
+        [
+            _punch(uuid4(), day_start),
+            _punch(uuid4(), day_start + timedelta(minutes=300)),
+        ],
+    )
+    assert evaluate_daily_rollup(at_half_day).status == "HALF_DAY"
+
+    below_half_day = pair_punches_for_shift(
+        shift,
+        [
+            _punch(uuid4(), day_start),
+            _punch(uuid4(), day_start + timedelta(minutes=299)),
+        ],
+    )
+    assert evaluate_daily_rollup(below_half_day).status == "ABSENT"
 
 
 def test_regression_guard_unlinked_policy_uses_defaults():
@@ -464,8 +644,8 @@ def test_regression_guard_unlinked_policy_uses_defaults():
     assert pairing.total_late_minutes == 10, "Without policy, 10m late should have 0 grace"
 
     decision = evaluate_daily_rollup(pairing, policy=None)
-    # Worked 530 / 540 = 98.1% >= 90% -> PRESENT
-    assert decision.status == "PRESENT"
+    # Without policy grace (0m), full 540m is required for PRESENT -> 530m is HALF_DAY
+    assert decision.status == "HALF_DAY"
     assert decision.late_minutes == 10
 
 
@@ -497,8 +677,6 @@ async def test_policy_api_endpoints_and_rbac():
                 "name": "API Created Policy",
                 "late_arrival_allow_minutes": 15,
                 "early_departure_allow_minutes": 10,
-                "half_day_work_duration_minutes": 240,
-                "full_day_work_duration_minutes": 480,
                 "ot_minimum_minutes": 30,
             },
         )
@@ -587,8 +765,6 @@ def test_ignore_window_excludes_only_deviations_within_the_allowance():
         early_arrival_ignore_minutes=10,
         late_departure_ignore_minutes=30,
         ot_minimum_minutes=30,
-        full_day_work_duration_minutes=480,
-        half_day_work_duration_minutes=240,
     )
     arrived = datetime(2026, 11, 20, 3, 20, tzinfo=UTC)  # 08:50 IST
     left = datetime(2026, 11, 20, 13, 0, tzinfo=UTC)  # 18:30 IST
@@ -614,8 +790,6 @@ def test_early_arrival_beyond_ignore_counts_in_full():
         early_arrival_ignore_minutes=10,
         late_departure_ignore_minutes=30,
         ot_minimum_minutes=30,
-        full_day_work_duration_minutes=480,
-        half_day_work_duration_minutes=240,
     )
     arrived = datetime(2026, 11, 20, 2, 50, tzinfo=UTC)  # 08:20 IST
     left = datetime(2026, 11, 20, 12, 30, tzinfo=UTC)  # 18:00 IST
@@ -639,8 +813,6 @@ def test_late_departure_beyond_ignore_counts_in_full():
         early_arrival_ignore_minutes=10,
         late_departure_ignore_minutes=30,
         ot_minimum_minutes=30,
-        full_day_work_duration_minutes=480,
-        half_day_work_duration_minutes=240,
     )
     arrived = datetime(2026, 11, 20, 3, 30, tzinfo=UTC)  # 09:00 IST
     left = datetime(2026, 11, 20, 13, 15, tzinfo=UTC)  # 18:45 IST
@@ -664,8 +836,6 @@ def test_early_and_late_beyond_ignore_add_together():
         early_arrival_ignore_minutes=10,
         late_departure_ignore_minutes=30,
         ot_minimum_minutes=30,
-        full_day_work_duration_minutes=480,
-        half_day_work_duration_minutes=240,
     )
     arrived = datetime(2026, 11, 20, 2, 40, tzinfo=UTC)  # 08:10 IST
     left = datetime(2026, 11, 20, 13, 25, tzinfo=UTC)  # 18:55 IST
@@ -688,8 +858,6 @@ def test_all_in_out_excludes_the_gap_between_pairs():
         code="POL_ALL",
         name="All in out",
         in_out_rule="ALL_IN_OUT",
-        full_day_work_duration_minutes=480,
-        half_day_work_duration_minutes=240,
     )
     punches = [
         _punch(policy.tenant_id, datetime(2026, 11, 20, 3, 30, tzinfo=UTC)),  # 09:00
@@ -724,8 +892,6 @@ def test_all_in_out_does_not_subtract_a_punched_lunch_break_again():
         code="POL_LUNCH",
         name="Punched lunch",
         in_out_rule="ALL_IN_OUT",
-        full_day_work_duration_minutes=480,
-        half_day_work_duration_minutes=240,
     )
     punches = [
         _punch(policy.tenant_id, datetime(2026, 11, 20, 3, 30, tzinfo=UTC)),  # 09:00
@@ -760,8 +926,6 @@ def test_all_in_out_still_subtracts_an_unpunched_break():
         code="POL_UNPUNCHED",
         name="Unpunched break",
         in_out_rule="ALL_IN_OUT",
-        full_day_work_duration_minutes=480,
-        half_day_work_duration_minutes=240,
     )
     punches = [
         _punch(policy.tenant_id, datetime(2026, 11, 20, 3, 30, tzinfo=UTC)),
@@ -780,8 +944,6 @@ def test_all_in_out_open_pair_needs_review():
         code="POL_OPEN",
         name="Open pair",
         in_out_rule="ALL_IN_OUT",
-        full_day_work_duration_minutes=240,
-        half_day_work_duration_minutes=120,
     )
     punches = [
         _punch(policy.tenant_id, datetime(2026, 11, 20, 3, 30, tzinfo=UTC)),  # 09:00

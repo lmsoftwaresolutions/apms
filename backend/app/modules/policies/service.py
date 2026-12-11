@@ -8,7 +8,7 @@ from app.models.policy import PolicyMaster, PolicyScopeOverride
 from app.modules.policies.duplicates import duplicate_policy_groups, rule_signature
 from app.modules.policies.schemas import PolicyDuplicateGroup
 from app.modules.policies.repository import (
-    count_shifts_using_policy,
+    count_employees_using_policy,
     delete_override as repo_delete_override,
     delete_policy as repo_delete_policy,
     get_override as repo_get_override,
@@ -47,8 +47,6 @@ async def create_policy(session: AsyncSession, tenant_id: UUID, data: PolicyCrea
         early_departure_allow_minutes=data.early_departure_allow_minutes,
         early_arrival_ignore_minutes=data.early_arrival_ignore_minutes,
         late_departure_ignore_minutes=data.late_departure_ignore_minutes,
-        half_day_work_duration_minutes=data.half_day_work_duration_minutes,
-        full_day_work_duration_minutes=data.full_day_work_duration_minutes,
         half_day_late_cutoff_minutes=data.half_day_late_cutoff_minutes,
         absent_late_cutoff_minutes=data.absent_late_cutoff_minutes,
         ot_minimum_minutes=data.ot_minimum_minutes,
@@ -141,15 +139,6 @@ async def update_policy(
         return policy
 
     # Threshold cross-validation with existing or updated values
-    half_day = updates.get("half_day_work_duration_minutes", policy.half_day_work_duration_minutes)
-    full_day = updates.get("full_day_work_duration_minutes", policy.full_day_work_duration_minutes)
-    if half_day >= full_day:
-        raise ProblemError(
-            422,
-            "Invalid thresholds",
-            "half_day_work_duration_minutes must be strictly less than full_day_work_duration_minutes.",
-        )
-
     half_cutoff = updates.get("half_day_late_cutoff_minutes", policy.half_day_late_cutoff_minutes)
     absent_cutoff = updates.get("absent_late_cutoff_minutes", policy.absent_late_cutoff_minutes)
     if half_cutoff is not None and absent_cutoff is not None and half_cutoff >= absent_cutoff:
@@ -183,12 +172,12 @@ async def update_policy(
 async def delete_policy(session: AsyncSession, tenant_id: UUID, policy_id: UUID) -> None:
     policy = await get_policy(session, tenant_id, policy_id)
 
-    usage_count = await count_shifts_using_policy(session, tenant_id, policy_id)
+    usage_count = await count_employees_using_policy(session, tenant_id, policy_id)
     if usage_count > 0:
         raise ProblemError(
             409,
             "Policy in use",
-            f"Policy '{policy.code}' is currently attached to {usage_count} shift template(s) and cannot be deleted.",
+            f"Policy '{policy.code}' is currently assigned to {usage_count} employee(s) and cannot be deleted.",
         )
 
     await repo_delete_policy(session, policy)

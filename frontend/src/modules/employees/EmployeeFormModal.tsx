@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { User, Building2, Shield, Calendar, CreditCard, AlertCircle, AlertTriangle } from "lucide-react";
-import { api, Branch, Department, Designation, Employee, EmployeeCreateInput, EmployeeUpdateInput } from "../../api";
+import { User, Building2, Shield, Calendar, CreditCard, AlertCircle, AlertTriangle, FileText } from "lucide-react";
+import { api, Branch, Department, Designation, Employee, EmployeeCreateInput, EmployeeUpdateInput, PolicySummary } from "../../api";
 import { Modal } from "../../components/common/Modal";
 import { Button } from "../../components/common/Button";
 import { Field } from "../../components/common/Field";
@@ -13,6 +13,7 @@ export interface EmployeeFormModalProps {
   branches: Branch[];
   departments: Department[];
   designations: Designation[];
+  policies: PolicySummary[];
 }
 
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
@@ -30,6 +31,7 @@ export function EmployeeFormModal({
   branches,
   departments,
   designations,
+  policies,
 }: EmployeeFormModalProps) {
   const isEdit = Boolean(initialEmployee);
 
@@ -39,6 +41,7 @@ export function EmployeeFormModal({
   const [branchId, setBranchId] = useState("");
   const [departmentId, setDepartmentId] = useState("");
   const [designationId, setDesignationId] = useState("");
+  const [policyId, setPolicyId] = useState("");
   const [customDesignation, setCustomDesignation] = useState("");
   const [dateOfJoining, setDateOfJoining] = useState("");
   const [dateOfBirth, setDateOfBirth] = useState("");
@@ -73,6 +76,7 @@ export function EmployeeFormModal({
       setBranchId(initialEmployee.branch_id);
       setDepartmentId(initialEmployee.department_id || "");
       setDesignationId(initialEmployee.designation_id || "");
+      setPolicyId(initialEmployee.policy_id || "");
       setCustomDesignation(initialEmployee.designation || "");
       setDateOfJoining(initialEmployee.date_of_joining || "");
       setDateOfBirth(initialEmployee.date_of_birth || "");
@@ -94,6 +98,7 @@ export function EmployeeFormModal({
       setBranchId(firstActiveBranch?.id || "");
       setDepartmentId("");
       setDesignationId("");
+      setPolicyId("");
       setCustomDesignation("");
       setDateOfJoining(new Date().toISOString().slice(0, 10));
       setDateOfBirth("");
@@ -233,6 +238,7 @@ export function EmployeeFormModal({
           branch_id: branchId,
           department_id: departmentId || null,
           designation_id: designationId || null,
+          policy_id: policyId || null,
           designation: customDesignation.trim() || null,
           date_of_joining: dateOfJoining,
           date_of_birth: dateOfBirth || null,
@@ -258,6 +264,7 @@ export function EmployeeFormModal({
           branch_id: branchId,
           department_id: departmentId || null,
           designation_id: designationId || null,
+          policy_id: policyId || null,
           designation: customDesignation.trim() || null,
           date_of_joining: dateOfJoining,
           date_of_birth: dateOfBirth || null,
@@ -512,6 +519,22 @@ export function EmployeeFormModal({
                   value={customDesignation}
                   onChange={(e) => setCustomDesignation(e.target.value)}
                 />
+              </Field>
+              <Field label="Attendance Policy" help="Base attendance policy for this employee (controls allowances, late cutoffs, overtime)">
+                <select
+                  className="select"
+                  value={policyId}
+                  onChange={(e) => setPolicyId(e.target.value)}
+                >
+                  <option value="">— No policy assigned —</option>
+                  {policies
+                    .filter((p) => p.is_active || p.id === policyId)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.code})
+                      </option>
+                    ))}
+                </select>
               </Field>
             </div>
           </div>

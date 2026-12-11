@@ -46,8 +46,6 @@ def _snapshot_template_sessions(template: ShiftTemplate) -> list[dict[str, Any]]
             "end_time": s.end_time.strftime("%H:%M:%S"),
             "pre_window_minutes": s.pre_window_minutes,
             "post_window_minutes": s.post_window_minutes,
-            "grace_period_late_minutes": s.grace_period_late_minutes,
-            "grace_period_early_minutes": s.grace_period_early_minutes,
             "min_presence_ratio": format(Decimal(s.min_presence_ratio), "f"),
             "break_duration_minutes": s.break_duration_minutes,
             "is_overnight": s.is_overnight,

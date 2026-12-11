@@ -2,7 +2,6 @@ import { FormEvent, useEffect, useState } from "react";
 import { AlertTriangle, Clock, Info, Layers, Moon, Sun } from "lucide-react";
 import {
   api,
-  PolicySummary,
   ShiftSession,
   ShiftSessionInput,
   ShiftTemplate,
@@ -26,8 +25,6 @@ interface SessionDraft {
   name: string;
   start_time: string;
   end_time: string;
-  grace_period_late_minutes: number;
-  grace_period_early_minutes: number;
   break_duration_minutes: number;
   pre_window_minutes: number;
   post_window_minutes: number;
@@ -38,8 +35,6 @@ const DEFAULT_S1: SessionDraft = {
   name: "Primary Session",
   start_time: "09:00",
   end_time: "18:00",
-  grace_period_late_minutes: 15,
-  grace_period_early_minutes: 15,
   break_duration_minutes: 60,
   pre_window_minutes: 60,
   post_window_minutes: 120,
@@ -50,8 +45,6 @@ const DEFAULT_SPLIT_S1: SessionDraft = {
   name: "First Half",
   start_time: "08:00",
   end_time: "12:00",
-  grace_period_late_minutes: 15,
-  grace_period_early_minutes: 15,
   break_duration_minutes: 0,
   pre_window_minutes: 60,
   post_window_minutes: 60,
@@ -62,8 +55,6 @@ const DEFAULT_SPLIT_S2: SessionDraft = {
   name: "Second Half",
   start_time: "16:00",
   end_time: "20:00",
-  grace_period_late_minutes: 15,
-  grace_period_early_minutes: 15,
   break_duration_minutes: 0,
   pre_window_minutes: 60,
   post_window_minutes: 120,
@@ -74,7 +65,6 @@ export interface ShiftTemplateModalProps {
   isOpen: boolean;
   onClose: () => void;
   editingTemplate: ShiftTemplate | null;
-  policies: PolicySummary[];
   onSaved: () => Promise<void>;
 }
 
@@ -82,13 +72,12 @@ export function ShiftTemplateModal({
   isOpen,
   onClose,
   editingTemplate,
-  policies,
   onSaved,
 }: ShiftTemplateModalProps) {
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
-  const [policyId, setPolicyId] = useState("");
   const [colorCode, setColorCode] = useState("#3b82f6");
+  const [halfDayMinutes, setHalfDayMinutes] = useState("");
 
   // Orthogonal axes: Session Architecture vs Special Operational Flags
   const [isSplit, setIsSplit] = useState(false);
@@ -112,8 +101,12 @@ export function ShiftTemplateModal({
     if (editingTemplate) {
       setCode(editingTemplate.code);
       setName(editingTemplate.name);
-      setPolicyId(editingTemplate.policy_id || "");
       setColorCode(editingTemplate.color_code || "#3b82f6");
+      setHalfDayMinutes(
+        editingTemplate.half_day_minutes != null
+          ? String(editingTemplate.half_day_minutes)
+          : "",
+      );
 
       const sorted = [...editingTemplate.sessions].sort(
         (a, b) => a.session_order - b.session_order,
@@ -131,8 +124,6 @@ export function ShiftTemplateModal({
           name: sorted[0].name,
           start_time: formatTimeShort(sorted[0].start_time),
           end_time: formatTimeShort(sorted[0].end_time),
-          grace_period_late_minutes: sorted[0].grace_period_late_minutes,
-          grace_period_early_minutes: sorted[0].grace_period_early_minutes,
           break_duration_minutes: sorted[0].break_duration_minutes,
           pre_window_minutes: sorted[0].pre_window_minutes,
           post_window_minutes: sorted[0].post_window_minutes,
@@ -147,8 +138,6 @@ export function ShiftTemplateModal({
           name: sorted[1].name,
           start_time: formatTimeShort(sorted[1].start_time),
           end_time: formatTimeShort(sorted[1].end_time),
-          grace_period_late_minutes: sorted[1].grace_period_late_minutes,
-          grace_period_early_minutes: sorted[1].grace_period_early_minutes,
           break_duration_minutes: sorted[1].break_duration_minutes,
           pre_window_minutes: sorted[1].pre_window_minutes,
           post_window_minutes: sorted[1].post_window_minutes,
@@ -160,8 +149,8 @@ export function ShiftTemplateModal({
     } else {
       setCode("");
       setName("");
-      setPolicyId("");
       setColorCode("#3b82f6");
+      setHalfDayMinutes("");
       setIsSplit(false);
       setIsContinuousFlag(false);
       setDutyHours(24);
@@ -187,7 +176,12 @@ export function ShiftTemplateModal({
   const totalBreakMinutes =
     s1.break_duration_minutes + (isSplit ? s2.break_duration_minutes : 0);
   const netWorkingMinutes = Math.max(0, totalScheduledMinutes - totalBreakMinutes);
-
+  const thresholdScheduledMinutes =
+    isContinuousFlag && !isSplit && dutyHours
+      ? Math.max(0, dutyHours * 60 - s1.break_duration_minutes)
+      : netWorkingMinutes;
+  const defaultHalfDayMinutes = Math.floor(thresholdScheduledMinutes / 2);
+  const halfDayValue = halfDayMinutes !== "" ? halfDayMinutes : String(defaultHalfDayMinutes);
   const hasSessionOverlap = isSplit && !s1CrossesMidnight && !s2CrossesMidnight && gapMinutes < 0;
   const hasInvalidZeroDuration = s1Duration === 0 || (isSplit && s2Duration === 0);
 
@@ -232,6 +226,17 @@ export function ShiftTemplateModal({
       setError("Session 2 start time must be after Session 1 end time.");
       return;
     }
+    const parsedHalfDay = Number(halfDayValue);
+    if (!Number.isInteger(parsedHalfDay) || parsedHalfDay <= 0) {
+      setError("Half-day minutes must be a whole number greater than zero.");
+      return;
+    }
+    if (thresholdScheduledMinutes > 0 && parsedHalfDay > thresholdScheduledMinutes) {
+      setError(
+        `Half-day minutes cannot exceed the net scheduled work (${thresholdScheduledMinutes}m).`,
+      );
+      return;
+    }
 
     const sessionsPayload: ShiftSessionInput[] = [
       {
@@ -241,8 +246,6 @@ export function ShiftTemplateModal({
         end_time: toApiTime(s1.end_time),
         pre_window_minutes: s1.pre_window_minutes,
         post_window_minutes: s1.post_window_minutes,
-        grace_period_late_minutes: s1.grace_period_late_minutes,
-        grace_period_early_minutes: s1.grace_period_early_minutes,
         min_presence_ratio: s1.min_presence_ratio,
         break_duration_minutes: s1.break_duration_minutes,
       },
@@ -256,8 +259,6 @@ export function ShiftTemplateModal({
         end_time: toApiTime(s2.end_time),
         pre_window_minutes: s2.pre_window_minutes,
         post_window_minutes: s2.post_window_minutes,
-        grace_period_late_minutes: s2.grace_period_late_minutes,
-        grace_period_early_minutes: s2.grace_period_early_minutes,
         min_presence_ratio: s2.min_presence_ratio,
         break_duration_minutes: s2.break_duration_minutes,
       });
@@ -269,8 +270,6 @@ export function ShiftTemplateModal({
           end_time: toApiTime(session.end_time),
           pre_window_minutes: session.pre_window_minutes,
           post_window_minutes: session.post_window_minutes,
-          grace_period_late_minutes: session.grace_period_late_minutes,
-          grace_period_early_minutes: session.grace_period_early_minutes,
           min_presence_ratio: session.min_presence_ratio,
           break_duration_minutes: session.break_duration_minutes,
         });
@@ -286,8 +285,8 @@ export function ShiftTemplateModal({
           name: trimmedName,
           shift_type: resolveShiftType(),
           color_code: colorCode,
-          policy_id: policyId || null,
           continuous_duty_hours: resolveShiftType() === "CONTINUOUS" ? dutyHours : null,
+          half_day_minutes: parsedHalfDay,
           sessions: sessionsPayload,
         };
         await api.updateShiftTemplate(editingTemplate.id, updatePayload);
@@ -297,8 +296,8 @@ export function ShiftTemplateModal({
           name: trimmedName,
           shift_type: resolveShiftType(),
           color_code: colorCode,
-          policy_id: policyId || null,
           continuous_duty_hours: resolveShiftType() === "CONTINUOUS" ? dutyHours : null,
+          half_day_minutes: parsedHalfDay,
           sessions: sessionsPayload,
         };
         await api.createShiftTemplate(createPayload);
@@ -361,7 +360,7 @@ export function ShiftTemplateModal({
           </div>
         ) : null}
 
-        {/* Row 1: Basic Identification & Policy */}
+        {/* Row 1: Basic Identification */}
         <div
           style={{
             display: "grid",
@@ -391,23 +390,6 @@ export function ShiftTemplateModal({
               required
               maxLength={200}
             />
-          </Field>
-
-          <Field label="Linked Policy Master" help="Unlinked days use the ratio bands. There is no tenant default policy.">
-            <select
-              className="select"
-              value={policyId}
-              onChange={(e) => setPolicyId(e.target.value)}
-            >
-              <option value="">— No linked policy —</option>
-              {policies
-                .filter((p) => p.is_active || p.id === policyId)
-                .map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.code})
-                  </option>
-                ))}
-            </select>
           </Field>
         </div>
 
@@ -634,6 +616,38 @@ export function ShiftTemplateModal({
           </p>
         ) : null}
 
+        <div
+          style={{
+            marginTop: "0.75rem",
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+            gap: "0.75rem",
+            padding: "0.875rem",
+            borderRadius: "var(--radius)",
+            border: "1px solid var(--border-subtle)",
+            background: "var(--bg-subtle)",
+          }}
+        >
+          <Field
+            label="Half-day minutes"
+            help={`Defaults to half of the net scheduled work (${defaultHalfDayMinutes}m). Worked minutes at or above this qualify as a half day.`}
+          >
+            <input
+              type="number"
+              min={1}
+              max={Math.max(1, thresholdScheduledMinutes)}
+              className="input"
+              value={halfDayValue}
+              onChange={(e) => setHalfDayMinutes(e.target.value)}
+            />
+          </Field>
+          <Field label="Status thresholds" help="HALF_DAY uses the half-day minutes below. PRESENT is driven by the linked policy: worked minutes at or above scheduled minutes minus the policy's late arrival + early departure allowances (per session).">
+            <div style={{ fontSize: "0.85rem", color: "var(--text-muted)", paddingTop: "0.45rem" }}>
+              HALF_DAY ≥ {Math.min(thresholdScheduledMinutes, Math.max(0, Number(halfDayValue) || 0))}m
+            </div>
+          </Field>
+        </div>
+
         <div style={{ marginTop: "0.5rem", marginBottom: "1rem", textAlign: "right" }}>
           <button
             type="button"
@@ -842,38 +856,6 @@ function SessionEditorCard({
             value={session.end_time}
             onChange={(e) => onChange({ ...session, end_time: e.target.value })}
             required
-          />
-        </Field>
-
-        <Field label="Grace In (m)">
-          <input
-            type="number"
-            min={0}
-            max={180}
-            className="input"
-            value={session.grace_period_late_minutes}
-            onChange={(e) =>
-              onChange({
-                ...session,
-                grace_period_late_minutes: Math.max(0, parseInt(e.target.value || "0", 10)),
-              })
-            }
-          />
-        </Field>
-
-        <Field label="Grace Out (m)">
-          <input
-            type="number"
-            min={0}
-            max={180}
-            className="input"
-            value={session.grace_period_early_minutes}
-            onChange={(e) =>
-              onChange({
-                ...session,
-                grace_period_early_minutes: Math.max(0, parseInt(e.target.value || "0", 10)),
-              })
-            }
           />
         </Field>
 

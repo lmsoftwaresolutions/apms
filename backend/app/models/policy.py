@@ -1,15 +1,11 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import Boolean, ForeignKey, ForeignKeyConstraint, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
-
-if TYPE_CHECKING:
-    from app.models.shift import ShiftTemplate
 
 
 class PolicyMaster(Base):
@@ -38,9 +34,7 @@ class PolicyMaster(Base):
     early_arrival_ignore_minutes: Mapped[int] = mapped_column(Integer, default=0)
     late_departure_ignore_minutes: Mapped[int] = mapped_column(Integer, default=0)
 
-    # Attendance Status Thresholds
-    half_day_work_duration_minutes: Mapped[int] = mapped_column(Integer)
-    full_day_work_duration_minutes: Mapped[int] = mapped_column(Integer)
+    # Late-arrival cutoffs. Day-length thresholds live on the shift template.
     half_day_late_cutoff_minutes: Mapped[int | None] = mapped_column(Integer, default=None)
     absent_late_cutoff_minutes: Mapped[int | None] = mapped_column(Integer, default=None)
 
@@ -73,9 +67,6 @@ class PolicyMaster(Base):
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
 
-    shift_templates: Mapped[list["ShiftTemplate"]] = relationship(
-        back_populates="policy",
-    )
     scope_overrides: Mapped[list["PolicyScopeOverride"]] = relationship(
         back_populates="policy",
     )

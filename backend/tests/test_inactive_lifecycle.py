@@ -12,7 +12,6 @@ from app.core.security import hash_password
 from app.models.branch import Branch
 from app.models.iam import Role, Tenant, User
 from app.models.roster import DatedShiftInstance, RosterPattern
-from app.models.shift import ShiftTemplate
 from app.modules.attendance.cutoff import run_cutoff_rollup
 from app.modules.branches.schemas import BranchCreate
 from app.modules.branches.service import create_branch
@@ -282,20 +281,20 @@ async def test_shifts_roster_and_policies_reject_inactive_targets(tenant_a: Tena
                 name="Inactive Pol",
                 is_active=False,
                 late_arrival_allow_minutes=9,
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=540,
                 early_arrival_ignore_minutes=2,
             ),
         )
         with pytest.raises(ProblemError) as exc:
-            await create_template(
+            await create_employee(
                 session,
                 tenant_a.id,
-                ShiftTemplateCreate(
-                    code=f"SH_{suffix}",
-                    name="Shift",
+                EmployeeCreate(
+                    employee_code=f"EMP_{suffix}",
+                    full_name="Test Employee",
+                    branch_id=branch.id,
+                    department_id=dept.id,
+                    date_of_joining=date(2026, 1, 1),
                     policy_id=inactive_pol.id,
-                    sessions=[ShiftSessionCreate(session_order=1, start_time=time(9, 0), end_time=time(18, 0))],
                 ),
             )
         assert exc.value.status == 400
@@ -444,11 +443,8 @@ async def test_shifts_roster_and_policies_reject_inactive_targets(tenant_a: Tena
         assert exc.value.status == 400
         assert exc.value.title == "Inactive department"
 
-        # An inactive shift-linked policy is not used. There is no fallback policy.
-        inst.shift_template_id = active_shift.id
-        tpl_model = await session.get(ShiftTemplate, active_shift.id)
-        assert tpl_model is not None
-        tpl_model.policy_id = inactive_pol.id
+        # An inactive employee policy is not used.
+        emp.policy_id = inactive_pol.id
         await session.flush()
 
         resolved = await resolve_employee_policy(session, tenant_a.id, emp.id, date(2026, 12, 1))
