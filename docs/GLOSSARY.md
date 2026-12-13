@@ -67,6 +67,7 @@
    - [Negative Balance Lock (`allow_negative_balance`)](#negative-balance-lock-allow_negative_balance)
    - [Compensatory Off (Comp-Off)](#compensatory-off-comp-off)
 5. [Statutory & Indian Payroll Terminology](#5-statutory--indian-payroll-terminology)
+   - [Employee Khata (`PAY-08`)](#employee-khata-pay-08)
    - [Payroll Wizard (PAY-01)](#payroll-wizard-pay-01)
    - [Pay Run (`pay_run`)](#pay-run-pay_run)
    - [Period Lock & Next-Cycle Arrears Routing (BR-PAY-12)](#period-lock--next-cycle-arrears-routing-br-pay-12)
@@ -323,6 +324,9 @@ A leave credit for time worked on a weekly off or a holiday. No redemption windo
 ---
 
 ## 5. Statutory & Indian Payroll Terminology
+
+### Employee Khata (`PAY-08`)
+The payroll account kept for one employee. It records advances given, loans given, and amounts settled against them. The outstanding balance is the sum of those entries in paisa. Interest and the recovery schedule are not specified. Payroll owns the khata; attendance does not write it. In scope for R4 (the payroll release older notes call V2).
 
 ### Payroll Wizard (PAY-01)
 Confirmed `Q7` and SRS `PAY-01` require a guided 10-step payroll wizard with a pre-run reconciliation. The decision does not name the ten steps. Payroll is V2 and is not part of the attendance MVP.

@@ -28,7 +28,7 @@ Release order and status live in `CONTEXT.md` §11. Summary:
 | R1 Attendance Core | §4.1 CAP-01–07 and CAP-11, including the Android face terminal and branch geofence, §4.2, §4.3, §4.4, §4.6 ANA-01, §4.7, §4.8 |
 | R2 Platform Foundation | §4.9 PLT-08–14, §4.10 EDN-01–06, NFR-06 |
 | R3 Mobile App | §4.11 MOB-01–07 |
-| R4 Payroll | §4.5 PAY-01–07 |
+| R4 Payroll | §4.5 PAY-01–08 |
 | R5–R8 | CAP-08–10, M20 field tracking, M23 student attendance, H01–H10 HRMS (requirements written when the release is planned) |
 
 ### 1.3 Out of scope (all releases unless a later decision changes it)
@@ -128,6 +128,7 @@ Release order and status live in `CONTEXT.md` §11. Summary:
 | PAY-04 | Shall lock closed periods; post-lock fixes via arrears only | P0 |
 | PAY-05 | Shall generate password-protected payslip PDFs and bank export files | P0 |
 | PAY-06 | Should export Tally/Zoho journal artifacts | P1 |
+| PAY-08 | Each employee shall have one payroll khata: an append-only record of advances given, loans given, and amounts settled against them. The outstanding balance is the sum of those entries in paisa. Attendance shall not write the khata. Interest, installment size, and automatic recovery in a pay run are not specified | P0 |
 
 ### 4.6 Analytics processor
 

@@ -58,7 +58,11 @@ Outcome: employees self-serve from the React Native app. A matched face submits 
 
 ## R4 — Payroll
 
-Outcome: exact-paisa India payroll. Scope M12–M14, `PAY-01`–`PAY-07`; payslips on web and mobile. Detailed plan written before R4 starts; golden statutory vectors first.
+Outcome: exact-paisa India payroll. This is the payroll scope that older notes call MVP 2 / V2. Scope M12–M14, `PAY-01`–`PAY-08`; payslips on web and mobile. Detailed plan written before R4 starts; golden statutory vectors first.
+
+| Item | Requirement |
+| :--- | :--- |
+| Employee khata | One khata per employee. It records advances given, loans given, and amounts settled against them. Outstanding balance is the sum of those entries in paisa. Attendance does not write it. Interest, installment size, and automatic recovery in a pay run are not specified (`PAY-08`) |
 
 ## R5–R8 (RECOMMENDED order)
 

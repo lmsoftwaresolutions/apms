@@ -203,6 +203,13 @@ Tenant policy bands map ratio $R$ to daily attendance status:
 - Calculates monthly tax deduction by projecting annualized estimated taxable income.
 - Default tax regime: Section 115BAC (New Tax Regime) with statutory rebate under Section 87A (income up to ₹7,00,000 tax-free), unless employee formally submits an Old Regime declaration with verified exemptions (Section 80C, 80D, HRA Section 10(13A)).
 
+### BR-PAY-13: Employee Khata (`PAY-08`)
+- Payroll keeps one khata per employee. It is the employee's account of money advanced or lent, and of money settled back.
+- Each entry is one of `ADVANCE`, `LOAN`, or `SETTLEMENT`, with an amount in integer paisa. The outstanding balance is the sum of advances and loans minus settlements. It is not a separately edited balance.
+- The attendance processor does not create or change khata entries.
+- A locked pay period does not rewrite existing khata lines. A settlement that belongs to a closed period is a new entry in the next open cycle (`BR-PAY-12`).
+- Interest, the installment amount, and whether a pay run settles the khata automatically are not specified. Do not invent those rates or schedules.
+
 ### BR-PAY-12: Strict Period Lock & Next-Cycle Arrears Routing
 - Once a pay run status is marked `LOCKED`:
   - Attendance summaries, leave transactions, and payslip line items for that pay period become permanently immutable.
