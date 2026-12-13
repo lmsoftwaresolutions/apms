@@ -170,7 +170,7 @@ Style: **Modular monolith** (ADR-01); scale by splitting workers (ingest / atten
 | M11 | Leave & Holidays | Double-entry, sandwich, session half-day |
 | M12 | OT & Comp-Off | N20 approval-gated OT; **default 2.0× under OSH Code**; state caps versioned |
 | M13 | Allowances | Config ≠ calc; night/on-call/session pay |
-| M14 | Payroll | 10-step wizard; EPF/ESI/PT/LWF/TDS; bank/Tally; lock+arrears |
+| M14 | Payroll | 10-step wizard; EPF/ESI/PT/LWF/TDS; bank/Tally; lock+arrears; employee khata for advances, loans, and settled amounts (`PAY-08`) |
 | M15 | ESS | Calendar, regularization, leave, payslips |
 | M16 | Device Telemetry | Adapter health, Edge Agent, kiosk |
 | M17 | Analytics | Muster / OT registers (5-year retain), dashboards |
@@ -426,7 +426,7 @@ Order of R2 → R3 → R4 is **CONFIRMED** (`Q27`). Order from R5 onward is **RE
 | **R1** | Attendance Core | §10 | Explainable paid day on the customer's own devices | Built except live board + device heartbeat |
 | **R2** | Platform Foundation | M01 platform admin console + tenant lifecycle · M02 plans & feature flags · M22 editions (Factory, Hospital, Education, Office) · Redis job queue (`ADR-11`) · object storage (`ADR-35`) · shared TypeScript API client for web + mobile · R1 leftovers (live board, heartbeat) | Onboard a hospital, school, factory or office tenant from the console and each sees its own app | **Next** |
 | **R3** | Mobile App | M19 React Native app (`Q29`): ESS, an on-device match that submits one punch with geo and the match outcome, offline queue, push. The punch does not carry the face image or template. Branch geofence already gates the current mobile punch | Employees self-serve from their phone | Planned |
-| **R4** | Payroll | M12 OT pay, M13 allowances, M14 payroll wizard, EPF/ESI/PT/LWF/TDS, payslips (web + mobile), bank/Tally export | Exact-paisa India payroll | Planned |
+| **R4** | Payroll | M12 OT pay, M13 allowances, M14 payroll wizard, EPF/ESI/PT/LWF/TDS, payslips (web + mobile), bank/Tally export, employee khata for advances, loans, and settled amounts (`PAY-08`) | Exact-paisa India payroll | Planned |
 | **R5** | Field & Live Tracking | M20 L1–L4 tracking for sales/field staff during duty hours, live map, visit logs; PostGIS | Managers see where field staff are, with consent | RECOMMENDED |
 | **R6** | CCTV Attendance | Edge CCTV service (RTSP/ONVIF, local face match) → `adapter.cctv_frame` | Office/plant cameras mark attendance; cloud gets events only | RECOMMENDED |
 | **R7** | Industry Depth | M23 student attendance + timetables, hospital duty packs, retail/security editions, RFID, kiosk, Matrix/Hikvision adapters | Editions feel native, not just relabelled | RECOMMENDED |
@@ -452,7 +452,7 @@ Normative prose lives in `docs/product/SRS.md`. These discovery IDs stay stable 
 | DEV / PCH | DEV-01–04, PCH-01–06 | Device catalog, heartbeat, kiosk, drift, immutable ingest, edge, CSV, OOO |
 | ATT | 01–15 | Pairing through read/write decoupling |
 | LVE / HOL | leave ledger, sandwich, holidays | See BUSINESS_RULES |
-| PAY / STA | 10-step wizard, statutory tables | See BUSINESS_RULES |
+| PAY / STA | 10-step wizard, statutory tables, employee khata `PAY-08` | See BUSINESS_RULES |
 | PRV / NFR | PRV-01–03, NFR-01–03 | DPDP, erasure, **minor/guardian consent**, 10k punches/min, 8-year ledger retention, ₹80 infra cap |
 | PLT (new) | PLT-08–PLT-14 | Platform admin console, tenant lifecycle, plans, feature flags, support access (added 2026-11-29) |
 | EDN | EDN-01–EDN-06 | Industry editions: edition per tenant, terminology, navigation, dashboards, default templates (added 2026-11-29) |

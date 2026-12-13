@@ -34,7 +34,7 @@ flowchart LR
 | R1 (built) | M03 IAM, M04 employee, M05 org, M06 policies (thin), M07 shifts, M08 roster, M09 capture, M10 attendance, M11 leave, M12 OT hours only, M15 ESS web, M17 muster only | Factory-first paid day and muster | `iam`, `org`, `employee`, `shift`, `roster`, `capture`, `attendance`, `leave`, `muster` |
 | R2 | M01 platform console + tenants, M02 plans & flags, M22 editions; job queue; object storage; live board; M16 device heartbeat | Platform foundation | platform realm (not tenant permissions); feature keys per module |
 | R3 | M19 mobile app & selfie punch; M18 push notifications (basic) | React Native app | `capture` (mobile source), `ess` |
-| R4 | M12 OT pay, M13 allowances, M14 payroll | India statutory payroll | `payroll` |
+| R4 | M12 OT pay, M13 allowances, M14 payroll, employee khata (`PAY-08`) | India statutory payroll | `payroll` |
 | R5 | M20 field tracking | Live location for field/sales | `field` |
 | R6 | M09 CCTV adapter + edge CCTV service | CCTV attendance | `capture` |
 | R7 | M23 student attendance, edition depth, RFID / kiosk / more OEM adapters | Industry depth | `student`, `capture` |
