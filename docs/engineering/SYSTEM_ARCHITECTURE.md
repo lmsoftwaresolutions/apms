@@ -90,9 +90,9 @@ Login uses `iam_lookup_user` (security definer) so the lookup is not blocked by 
 | Piece | State |
 | :--- | :--- |
 | IAM, roles, permissions, branches, departments, designations | Implemented |
-| Employees + PII vault, shifts, roster, punch ingest (ZKTeco, eTimeOffice, CSV), attendance engine, regularization, leave, OT hours, muster, ESS web | Implemented |
-| Edge agent | SQLite buffer only; upload loop not built |
-| Job queue (Redis + worker) | Cutoff beat only (Celery, every 15 minutes). Ingest still recalculates in the request. The rest of `ADR-11` is R2 |
+| Employees + PII vault, shifts, roster, punch ingest (ZKTeco, eTimeOffice, CSV), attendance engine, employee-linked policy hours, regularization, leave, OT hours, muster, ESS web | Implemented (#87) |
+| Edge agent | Optional site program (`python -m edge_agent`). Reads a TCP 4370 terminal that cannot reach APMS, through the current buffer command, queues punches, and uploads them when that computer has a link. Not part of the cloud stack. A real-terminal trial, the ingest test, and an installer are still open. Device heartbeat is still R2 phase 2.6 |
+| Job queue (Redis + worker) | Cutoff beat only (Celery, every 15 minutes). Ingest and `recalculate-range` still run in the request. Moving them is R2 phase 2.1 (`ADR-11`) |
 | Platform console, plans, flags, editions | Not built — R2 (`ADR-32`, `ADR-33`) |
 | Object storage | Not built — R2 (`ADR-35`) |
 | Mobile app | Not built — R3 (`ADR-34`) |

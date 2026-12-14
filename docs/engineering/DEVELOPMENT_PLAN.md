@@ -31,12 +31,29 @@ flowchart LR
 | P0 Verify | Compose, Postgres, RLS, IAM matrix | Done |
 | P1 Org and employee | Departments, designations, employees, PII vault, tenant name + logo | Done |
 | P2 Shifts and roster | Dated instances, N67, continuous duties | Done |
-| P3 Capture | Adapter SPI, append-only envelopes, CSV + ZKTeco + eTimeOffice | Done (Edge upload loop, device heartbeat open) |
-| P4 Attendance | Pairing, N65/N66, traces, single-punch review, cutoff | Done |
+| P3 Capture | Adapter SPI, append-only envelopes, CSV + ZKTeco + eTimeOffice | Done. Optional site program for a TCP 4370 terminal with no internet path (`backend/edge_agent`). Device heartbeat remains open |
+| P4 Attendance | Pairing, N65/N66, traces, single-punch review, cutoff, employee-linked policy hours (#87) | Done |
 | P5 Leave and muster | Ledger, sandwich, comp-off, OT approval, muster export | Done |
 | P6 Live shift UI | Supervisor board: in, late, missing | **Open — moved into R2 phase 2.6** |
 
 R1 DoD: RLS, no punch drops, deterministic recalc, trace per day, alternate punch path, consent/notice logged.
+
+### Optional edge upload — completed and still open
+
+For a TCP 4370 terminal that cannot reach APMS. Not used by terminals that already push. Not started with the cloud stack.
+
+| | Item |
+| :--- | :--- |
+| Done | Local queue. Uploaded copies are kept 7 days. Unsent punches stay until the cloud accepts them. |
+| Done | Current terminals: prepare a buffer and read it in chunks. A terminal that only answers the older attendance command is still read. |
+| Done | Upload when this computer can reach APMS. The wait doubles after a failed upload, up to 5 minutes. |
+| Done | Templates are not read. The terminal log is not cleared. A repeated line is not queued again. |
+| Done | Tests against a simulated terminal. |
+| Open | A trial on a real eSSL or ZKTeco terminal. |
+| Left out for now | Upload test through the APMS ingest API. An installer or always-on site service. |
+| Not this feature | Device heartbeat. That stays in phase 2.6. |
+
+Shipped in #87 and still inside R1: the employee keeps `policy_id`; an active linked policy’s half-day and full-day minutes decide the day; a day with no active policy is present at 100% of scheduled minutes and half day at 50%; grace does not lower that bar; a deleted policy stays in the database, on the employee, and in the attendance audit, and does not decide new days until it is activated again. `POST /api/v1/attendance/recalculate-range` exists and still runs inside the HTTP request. Moving that work, and ingest recalculation, onto the queue is phase 2.1.
 
 ## R2 — Platform Foundation (next)
 
@@ -44,7 +61,7 @@ Outcome: a platform admin onboards a hospital, school, factory, or office tenant
 
 | Phase | Build | Gate | Refs |
 | :--- | :--- | :--- | :--- |
-| 2.1 Job queue | Redis + worker (Celery or ARQ — pick in the PR); move attendance recalculation, cutoff, and exports to jobs | Ingest returns before recalculation; replaying a job is a no-op | `ADR-11`, `NFR-06` |
+| 2.1 Job queue | **Next.** Redis + worker (Celery is already the cutoff broker; confirm or switch in the PR); move ingest recalculation, `recalculate-range`, and exports to jobs. Cutoff beat stays | Ingest and range recalculation return before the day is recomputed; replaying a job is a no-op | `ADR-11`, `NFR-06` |
 | 2.2 Tenant model | `edition`, `plan_code`, `status`, plans, plan features, tenant overrides; migration + seed | RLS tests still green; existing tenants default to `FACTORY` + current plan | `ADR-32`, `PLT-10`, `PLT-11` |
 | 2.3 Feature enforcement | `require_feature` on every flag-controlled router; `GET /api/v1/tenant/config` | Disabled module → refused on every route (parametrised test) | `PLT-12`, `PLT-13` |
 | 2.4 Platform console | Platform users (MFA), platform JWT, tenant create / suspend / change plan / override flags, audited support session | Tenant JWT cannot reach platform routes and vice versa; every support read audited | `PLT-08`, `PLT-09`, `PLT-14` |

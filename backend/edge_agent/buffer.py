@@ -27,6 +27,16 @@ class PunchBuffer:
         )
         self._db.commit()
 
+    def remember(self, payload: str, queued_at: datetime | None = None) -> int | None:
+        """Queue a payload once. A row already stored, sent or not, is left as it is."""
+        existing = self._db.execute(
+            "SELECT id FROM queued_punch WHERE payload = ? LIMIT 1",
+            (payload,),
+        ).fetchone()
+        if existing is not None:
+            return None
+        return self.enqueue(payload, queued_at)
+
     def enqueue(self, payload: str, queued_at: datetime | None = None) -> int:
         moment = (queued_at or datetime.now(UTC)).astimezone(UTC).isoformat()
         cursor = self._db.execute(
