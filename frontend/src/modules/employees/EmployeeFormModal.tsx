@@ -531,7 +531,7 @@ export function EmployeeFormModal({
                     .filter((p) => p.is_active || p.id === policyId)
                     .map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name} ({p.code})
+                        {p.name} ({p.code}){p.deleted_at ? " — Deleted" : ""}
                       </option>
                     ))}
                 </select>

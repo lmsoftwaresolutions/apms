@@ -242,8 +242,9 @@ $$R = \frac{\sum_{j=1}^k \text{WorkedDuration}_j}{\sum_{j=1}^k \text{ScheduledDu
 
 ### Policy Threshold Bands ($\theta_{present}, \theta_{half\_day}$)
 Configurable tenant policy thresholds defining status boundaries:
-- **$\theta_{present}$ (Default: `0.90` / 90%)**: If $R \ge 0.90 \rightarrow \text{PRESENT}$ (1.0 day credit).
-- **$\theta_{half\_day}$ (Default: `0.50` / 50%)**: If $0.50 \le R < 0.90 \rightarrow \text{HALF_DAY}$ (0.5 day credit).
+- **$\theta_{present}$ (Default when no policy is linked: `1.0` / 100%)**: If $R \ge 1.0 \rightarrow \text{PRESENT}$ (1.0 day credit).
+- **$\theta_{half\_day}$ (Default when no policy is linked: `0.50` / 50%)**: If $0.50 \le R < 1.0 \rightarrow \text{HALF_DAY}$ (0.5 day credit).
+- A linked policy uses its own full-day and half-day minute fields instead of these ratios.
 - **Below $\theta_{half\_day}$ ($R < 0.50$)**: Status $\rightarrow \text{ABSENT}$ (0.0 credit).
 
 ### Daily Attendance Statuses: PRESENT, HALF_DAY, ABSENT, NEEDS_REVIEW, REST_DAY

@@ -84,7 +84,7 @@ Build the vendor-agnostic punch capture pipeline and deterministic attendance ca
   - Enforces **N65 mid-session gap exclusion**: Strictly ignores and drops any time between $T_{end, 1}$ and $T_{start, 2}$.
 - `engine/rollup.py`:
   - Calculates $R = \sum \text{Worked} / \sum \text{Scheduled}$.
-  - Maps to status: $R \ge 0.90 \rightarrow \text{PRESENT}$, $0.50 \le R < 0.90 \rightarrow \text{HALF\_DAY}$, $< 0.50 \rightarrow \text{ABSENT}$.
+  - Maps to status when no policy is linked: $R \ge 1.0 \rightarrow \text{PRESENT}$, $0.50 \le R < 1.0 \rightarrow \text{HALF\_DAY}$, $< 0.50 \rightarrow \text{ABSENT}$. A linked policy uses its own full-day and half-day minutes.
   - Enforces **N66b split-session cap**: If any session worked duration $< \mu \times \text{Scheduled}$, daily status is capped at `HALF_DAY`.
   - Enforces **Q4 single punch anomaly**: Lone punch $\rightarrow$ status = `NEEDS_REVIEW`, anomaly = `LONE_PUNCH_ANOMALY`, overtime = 0.
 - `engine/trace.py`:

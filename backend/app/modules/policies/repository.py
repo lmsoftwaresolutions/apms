@@ -35,11 +35,6 @@ async def get_policy_by_code(session: AsyncSession, tenant_id: UUID, code: str) 
     return await session.scalar(stmt)
 
 
-async def delete_policy(session: AsyncSession, row: PolicyMaster) -> None:
-    await session.delete(row)
-    await session.flush()
-
-
 async def count_employees_using_policy(session: AsyncSession, tenant_id: UUID, policy_id: UUID) -> int:
     stmt = select(func.count(Employee.id)).where(
         Employee.tenant_id == tenant_id,

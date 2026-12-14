@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import Boolean, ForeignKey, ForeignKeyConstraint, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, ForeignKeyConstraint, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -27,6 +27,7 @@ class PolicyMaster(Base):
     name: Mapped[str] = mapped_column(String(120))
     description: Mapped[str | None] = mapped_column(Text, default=None)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
     # Grace & Allowances (Minutes)
     late_arrival_allow_minutes: Mapped[int] = mapped_column(Integer, default=0)
@@ -34,7 +35,9 @@ class PolicyMaster(Base):
     early_arrival_ignore_minutes: Mapped[int] = mapped_column(Integer, default=0)
     late_departure_ignore_minutes: Mapped[int] = mapped_column(Integer, default=0)
 
-    # Late-arrival cutoffs. Day-length thresholds live on the shift template.
+    # Day length when this policy is linked. An unlinked day uses 100% and 50% of the shift.
+    half_day_work_duration_minutes: Mapped[int] = mapped_column(Integer)
+    full_day_work_duration_minutes: Mapped[int] = mapped_column(Integer)
     half_day_late_cutoff_minutes: Mapped[int | None] = mapped_column(Integer, default=None)
     absent_late_cutoff_minutes: Mapped[int | None] = mapped_column(Integer, default=None)
 

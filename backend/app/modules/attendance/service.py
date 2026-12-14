@@ -92,13 +92,19 @@ def punch_search_window(calendar_date: date, extra_hours: int = 0) -> tuple[date
     return start, end
 
 
+def _policy_decides_day(policy: object | None) -> bool:
+    if policy is None or getattr(policy, "deleted_at", None) is not None:
+        return False
+    return bool(getattr(policy, "is_active", True))
+
+
 async def calculate_and_save_daily_attendance(
     session: AsyncSession,
     tenant_id: UUID,
     employee_id: UUID,
     calendar_date: date,
     shift_contract: ShiftInstanceContract | None = None,
-    theta_present: float = 0.90,
+    theta_present: float = 1.0,
     theta_half_day: float = 0.50,
     apply_sandwich: bool = True,
 ) -> tuple[AttendanceDailyRecord, AttendanceExplanationTrace]:
@@ -173,16 +179,21 @@ async def calculate_and_save_daily_attendance(
             shift_contract.continuous_duty_hours = tpl.continuous_duty_hours
             shift_contract.half_day_minutes = tpl.half_day_minutes
 
-    # 0.05 Resolve base policy from employee's policy_id (active policy)
+    # 0.05 Resolve base policy from employee's policy_id.
+    # A deleted or inactive policy stays linked for the audit trace and does not decide the day.
+    linked_policy = policy
     if policy is None:
         from app.modules.employees.repository import get_employee_by_id
         from app.modules.policies.repository import get_policy
         employee = await get_employee_by_id(session, tenant_id, employee_id)
         if employee is not None and employee.policy_id is not None:
-            policy = await get_policy(session, tenant_id, employee.policy_id)
-            if policy is not None and not policy.is_active:
-                policy = None
+            linked_policy = await get_policy(session, tenant_id, employee.policy_id)
+            policy = linked_policy if _policy_decides_day(linked_policy) else None
             shift_contract.policy = policy
+    elif not _policy_decides_day(policy):
+        linked_policy = policy
+        policy = None
+        shift_contract.policy = None
 
     # 0.05 Resolve Cascading Effective Policy (M12)
     from app.modules.policies.resolver import resolve_effective_policy
@@ -344,6 +355,7 @@ async def calculate_and_save_daily_attendance(
         theta_present,
         theta_half_day,
         policy=effective_policy,
+        linked_policy=linked_policy,
         work_mode=work_mode_code,
         session_target=session_target,
         late_penalty=late_penalty_info,

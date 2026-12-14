@@ -36,44 +36,7 @@ def upgrade() -> None:
     # 3. Create index on employees(tenant_id, policy_id)
     op.create_index("ix_employees_tenant_policy", "employees", ["tenant_id", "policy_id"])
 
-    # 4. Backfill employees.policy_id from each employee's latest dated_shift_instances -> shift_templates.policy_id
-    # For each employee, find their most recent dated_shift_instance that has a shift_template with a policy_id
-    op.execute(
-        """
-        UPDATE employees e
-        SET policy_id = latest.policy_id
-        FROM (
-            SELECT DISTINCT ON (dsi.employee_id) dsi.employee_id, st.policy_id
-            FROM dated_shift_instances dsi
-            JOIN shift_templates st ON st.tenant_id = dsi.tenant_id AND st.id = dsi.shift_template_id
-            WHERE dsi.shift_template_id IS NOT NULL
-              AND st.policy_id IS NOT NULL
-            ORDER BY dsi.employee_id, dsi.calendar_date DESC
-        ) latest
-        WHERE e.tenant_id = latest.employee_id::uuid -- This won't work, need proper join
-    """
-    )
-
-    # The above approach is complex. Let me write a proper backfill query.
-    # Actually, dated_shift_instances.tenant_id and employees.tenant_id should match.
-    op.execute(
-        """
-        UPDATE employees e
-        SET policy_id = sub.policy_id
-        FROM (
-            SELECT DISTINCT ON (dsi.employee_id) dsi.employee_id, st.policy_id
-            FROM dated_shift_instances dsi
-            JOIN shift_templates st ON st.tenant_id = dsi.tenant_id AND st.id = dsi.shift_template_id
-            WHERE dsi.shift_template_id IS NOT NULL
-              AND st.policy_id IS NOT NULL
-            ORDER BY dsi.employee_id, dsi.calendar_date DESC
-        ) sub
-        WHERE e.id = sub.employee_id
-          AND e.tenant_id = (SELECT tenant_id FROM dated_shift_instances WHERE employee_id = sub.employee_id LIMIT 1)
-    """
-    )
-
-    # Simpler approach: use a CTE with proper tenant filtering
+    # 4. Backfill employees.policy_id from each employee's latest rostered shift policy.
     op.execute(
         """
         WITH latest_shift_policy AS (

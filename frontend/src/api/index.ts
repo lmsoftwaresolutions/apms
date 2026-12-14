@@ -38,6 +38,7 @@ export type PolicySummary = {
   code: string;
   name: string;
   is_active: boolean;
+  deleted_at?: string | null;
   late_arrival_allow_minutes: number;
   early_departure_allow_minutes: number;
 };
@@ -59,6 +60,8 @@ export type AttendancePolicy = PolicySummary & {
   description: string | null;
   early_arrival_ignore_minutes: number;
   late_departure_ignore_minutes: number;
+  half_day_work_duration_minutes: number;
+  full_day_work_duration_minutes: number;
   half_day_late_cutoff_minutes: number | null;
   absent_late_cutoff_minutes: number | null;
   ot_minimum_minutes: number;
@@ -81,6 +84,7 @@ export type AttendancePolicy = PolicySummary & {
   max_free_lates_per_month: number;
   late_penalty_action: LatePenaltyAction;
   late_penalty_leave_type_id: string | null;
+  deleted_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -94,6 +98,8 @@ export type PolicyWriteInput = {
   early_departure_allow_minutes: number;
   early_arrival_ignore_minutes: number;
   late_departure_ignore_minutes: number;
+  half_day_work_duration_minutes: number;
+  full_day_work_duration_minutes: number;
   half_day_late_cutoff_minutes?: number | null;
   absent_late_cutoff_minutes?: number | null;
   ot_minimum_minutes: number;

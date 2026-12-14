@@ -487,7 +487,7 @@ export function PoliciesPage() {
                   <td>{assignedToCell(policy)}</td>
                   <td>
                     <Badge variant={policy.is_active ? "success" : "neutral"} size="sm">
-                      {policy.is_active ? "Active" : "Inactive"}
+                      {policy.deleted_at ? "Deleted" : policy.is_active ? "Active" : "Inactive"}
                     </Badge>
                   </td>
                   <td>
@@ -507,7 +507,7 @@ export function PoliciesPage() {
                           Activate
                         </Button>
                       ) : null}
-                      {canDelete && (employeesByPolicy.get(policy.id) ?? []).length === 0 ? (
+                      {canDelete && policy.deleted_at == null ? (
                         <Button variant="secondary" icon={<Trash2 size={14} />} onClick={() => setDeleteTarget(policy)}>
                           Delete
                         </Button>
@@ -658,7 +658,7 @@ export function PoliciesPage() {
         title="Delete policy"
         message={
           deleteTarget
-            ? `${deleteTarget.name} is not assigned to any employee. Deleting it removes the policy.`
+            ? `${deleteTarget.name} stays in the database. Employees who use it keep that link, and attendance audit records keep pointing at it. It will not decide new attendance days until you activate it again.`
             : ""
         }
         confirmText="Delete"

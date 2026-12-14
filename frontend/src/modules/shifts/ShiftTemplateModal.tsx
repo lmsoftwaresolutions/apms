@@ -630,7 +630,7 @@ export function ShiftTemplateModal({
         >
           <Field
             label="Half-day minutes"
-            help={`Defaults to half of the net scheduled work (${defaultHalfDayMinutes}m). Worked minutes at or above this qualify as a half day.`}
+            help={`Stored on the shift. It does not decide the day. A linked policy uses its own half-day and full-day minutes. With no policy, present is 100% of scheduled time and half day is 50% (${defaultHalfDayMinutes}m of this shift).`}
           >
             <input
               type="number"
@@ -641,9 +641,9 @@ export function ShiftTemplateModal({
               onChange={(e) => setHalfDayMinutes(e.target.value)}
             />
           </Field>
-          <Field label="Status thresholds" help="HALF_DAY uses the half-day minutes below. PRESENT is driven by the linked policy: worked minutes at or above scheduled minutes minus the policy's late arrival + early departure allowances (per session).">
+          <Field label="How the day is decided" help="Grace changes late and early-exit minutes. It does not lower the present bar.">
             <div style={{ fontSize: "0.85rem", color: "var(--text-muted)", paddingTop: "0.45rem" }}>
-              HALF_DAY ≥ {Math.min(thresholdScheduledMinutes, Math.max(0, Number(halfDayValue) || 0))}m
+              Linked policy hours, or 100% and 50% of {thresholdScheduledMinutes}m when no policy is linked.
             </div>
           </Field>
         </div>

@@ -1,8 +1,8 @@
 """Drop shift-session grace columns; Policy owns grace (Option A).
 
 late_arrival_allow_minutes and early_departure_allow_minutes now live on the
-linked attendance policy and drive both per-session late/early-exit
-suppression and the day's present threshold. The shift template no longer
+linked attendance policy and suppress per-session late and early-exit
+minutes. They do not change the day's present bar. The shift template no longer
 stores per-session grace.
 
 Revision ID: 028_drop_shift_session_grace
