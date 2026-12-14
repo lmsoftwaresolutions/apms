@@ -158,7 +158,9 @@ export function DailyAttendancePage() {
     const span = result.start_date === result.end_date
       ? result.start_date
       : `${result.start_date} to ${result.end_date}`;
-    setRecalcBanner(`Recalculation queued for ${span}. The register updates after the job finishes.`);
+    setRecalcBanner(
+      `Recalculation queued for ${span}. Press Refresh after the worker finishes to load the new days.`
+    );
     await loadData();
   }
 

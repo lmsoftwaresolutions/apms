@@ -51,6 +51,41 @@ def test_enqueue_recalc_days_swallows_a_broker_outage(monkeypatch):
     enqueue_recalc_days([(str(uuid4()), str(uuid4()), "2026-01-05")])
 
 
+async def test_range_endpoint_returns_queued_without_calculating(monkeypatch):
+    from app.modules.attendance.router import recalculate_attendance_range_endpoint
+    from app.modules.attendance.schemas import RecalculateRangeRequest
+
+    tenant_id = uuid4()
+
+    def enqueue(**kwargs):
+        assert kwargs["tenant_id"] == tenant_id
+        assert kwargs["start_date"] == date(2026, 1, 5)
+        assert kwargs["end_date"] == date(2026, 1, 6)
+        return "job-1"
+
+    async def must_not_calculate(*_args, **_kwargs):
+        raise AssertionError("range recalculation ran inside the request")
+
+    monkeypatch.setattr("app.modules.attendance.router.enqueue_recalculate_range", enqueue)
+    monkeypatch.setattr(
+        "app.modules.attendance.service.recalculate_attendance_range",
+        must_not_calculate,
+    )
+
+    class _User:
+        def __init__(self) -> None:
+            self.tenant_id = tenant_id
+
+    result = await recalculate_attendance_range_endpoint(
+        RecalculateRangeRequest(start_date=date(2026, 1, 5), end_date=date(2026, 1, 6)),
+        _User(),  # type: ignore[arg-type]
+    )
+    assert result.job_id == "job-1"
+    assert result.status == "queued"
+    assert result.start_date == date(2026, 1, 5)
+    assert result.end_date == date(2026, 1, 6)
+
+
 def test_enqueue_recalculate_range_reports_a_broker_outage(monkeypatch):
     def send_task(*_args: object, **_kwargs: object) -> None:
         raise ConnectionError("redis down")
