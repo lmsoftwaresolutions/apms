@@ -400,11 +400,13 @@ Formulas: `docs/requirements/BUSINESS_RULES.md`. ADR index: `docs/decisions/DECI
 | Employee master with encrypted PII vault, probation lifecycle | Built |
 | Dated shifts: fixed, overnight, split session (unpaid gap), continuous 24/36-hour duties (`Q5` start-date credit) | Built |
 | Roster patterns, dated instances, N67 same-day changes | Built |
-| Capture: ZKTeco ADMS, eTimeOffice, CSV through the adapter SPI; Edge Agent buffer | Built (Edge upload loop + device heartbeat not built) |
+| Capture: ZKTeco ADMS, eTimeOffice, CSV through the adapter SPI | Built |
+| Optional site program for a TCP 4370 terminal that cannot reach the internet: local queue, upload when the link returns (`Q19`, `CAP-02`) | Built. Not used by terminals that already push. Device heartbeat not built |
 | Paid-day result with stored explanation; single punch stays in review; cutoff rollup | Built |
 | Missed-punch correction / regularization that recalculates the day and keeps the raw punch | Built |
 | Leave ledger, sandwich rule, comp-off bank; weekly off and holiday as calendar flags | Built |
-| Overtime hours approval (N20), work modes, policies, pending actions | Built |
+| Overtime hours approval (N20), work modes, pending actions | Built |
+| Employee-linked policy: active policy hours decide the day; no active policy uses 100% / 50% of scheduled minutes; deleted policies stay stored and audited | Built (#87) |
 | Site muster export (status, hours, overtime hours, reason). No salary math | Built |
 | Biometric consent ledger + alternate punch path | Built |
 | ESS web portal | Built |
