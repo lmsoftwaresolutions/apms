@@ -11,6 +11,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.errors import ProblemError
+from app.modules.attendance.repository import find_attendance_record
 from app.modules.attendance.schemas import (
     RecalculateRangeRequest,
     RecalculateRangeResponse,
@@ -29,10 +30,14 @@ class _FakeNested:
 class _FakeSession:
     def __init__(self) -> None:
         self.begin_nested_calls = 0
+        self.expunge_all_calls = 0
 
     def begin_nested(self):
         self.begin_nested_calls += 1
         return _FakeNested()
+
+    def expunge_all(self) -> None:
+        self.expunge_all_calls += 1
 
 
 def _mk_request(**kwargs):
@@ -436,3 +441,126 @@ async def test_service_preserves_order_when_employee_ids_provided(monkeypatch):
     ]
     assert calc_calls == [(e2, date(2026, 1, 5)), (e1, date(2026, 1, 5)), (e3, date(2026, 1, 5))]
     assert session.begin_nested_calls == 3
+
+
+# ---------------------------------------------------------------------------
+# Savepoint isolation: expunge on failure
+# ---------------------------------------------------------------------------
+
+
+async def test_recalculate_expunge_all_on_failure(monkeypatch):
+    """A failed per-(employee, date) recalculation cleans the session.
+
+    The nested savepoint rolls back the DB changes and expunge_all() clears any
+    stale objects flushed during the failed evaluation so they can't leak into
+    the next iteration (orphaned rows or a poisoned outer session).
+    """
+    e1 = uuid4()
+    calc_calls = []
+
+    async def fake_calculate(session, tenant_id, employee_id, calendar_date, **kwargs):
+        calc_calls.append((employee_id, calendar_date))
+        raise RuntimeError("evaluation failed")
+
+    monkeypatch.setattr(
+        "app.modules.attendance.service.calculate_and_save_daily_attendance",
+        fake_calculate,
+    )
+
+    async def fake_list_active(session, tenant_id, **_kwargs):
+        return {e1}
+
+    monkeypatch.setattr(
+        "app.modules.employees.repository.list_active_employee_ids", fake_list_active
+    )
+
+    session = _FakeSession()
+    tenant_id = uuid4()
+    result = await recalculate_attendance_range(
+        session, tenant_id, date(2026, 1, 5), date(2026, 1, 5)
+    )
+
+    assert result == {
+        "start_date": date(2026, 1, 5),
+        "end_date": date(2026, 1, 5),
+        "employees_processed": 1,
+        "days_recalculated": 0,
+        "failed": 1,
+        "skipped": 0,
+    }
+    assert session.begin_nested_calls == 1
+    assert session.expunge_all_calls == 1
+    assert calc_calls == [(e1, date(2026, 1, 5))]
+
+
+async def test_recalculate_expunge_all_on_problem_error(monkeypatch):
+    """A ProblemError per-(employee, date) also cleans the session."""
+    e1 = uuid4()
+    calc_calls = []
+
+    async def fake_calculate(session, tenant_id, employee_id, calendar_date, **kwargs):
+        calc_calls.append((employee_id, calendar_date))
+        raise ProblemError(
+            status=422,
+            title="Unscheduled shift evaluation",
+            detail="No scheduled shift found.",
+        )
+
+    monkeypatch.setattr(
+        "app.modules.attendance.service.calculate_and_save_daily_attendance",
+        fake_calculate,
+    )
+
+    async def fake_list_active(session, tenant_id, **_kwargs):
+        return {e1}
+
+    monkeypatch.setattr(
+        "app.modules.employees.repository.list_active_employee_ids", fake_list_active
+    )
+
+    session = _FakeSession()
+    tenant_id = uuid4()
+    result = await recalculate_attendance_range(
+        session, tenant_id, date(2026, 1, 5), date(2026, 1, 5)
+    )
+
+    assert result["skipped"] == 1
+    assert result["failed"] == 0
+    assert session.expunge_all_calls == 1
+
+
+# ---------------------------------------------------------------------------
+# Row locking: find_attendance_record applies FOR UPDATE
+# ---------------------------------------------------------------------------
+
+
+class _CapturedStmt:
+    def scalar_one_or_none(self):
+        return None
+
+
+class _CaptureStmtSession:
+    def __init__(self) -> None:
+        self.stmt = None
+
+    async def execute(self, stmt, **_kwargs):
+        self.stmt = stmt
+        return _CapturedStmt()
+
+
+async def test_find_attendance_record_for_update_adds_row_lock():
+    tenant_id = uuid4()
+    employee_id = uuid4()
+    calendar_date = date(2026, 1, 5)
+
+    locked = _CaptureStmtSession()
+    await find_attendance_record(
+        locked, tenant_id, employee_id, calendar_date, for_update=True
+    )
+    assert locked.stmt is not None
+    assert locked.stmt._for_update_arg is not None
+
+    unlocked = _CaptureStmtSession()
+    await find_attendance_record(unlocked, tenant_id, employee_id, calendar_date)
+    assert unlocked.stmt is not None
+    assert unlocked.stmt._for_update_arg is None

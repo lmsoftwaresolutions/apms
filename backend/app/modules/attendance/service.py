@@ -364,7 +364,10 @@ async def calculate_and_save_daily_attendance(
     )
 
     # 5. Persist AttendanceDailyRecord
-    existing = await find_attendance_record(session, tenant_id, employee_id, calendar_date)
+    existing = await find_attendance_record(
+        session, tenant_id, employee_id, calendar_date, for_update=True
+    )
+    previous_status = existing.status if existing is not None else None
     now = datetime.now(UTC)
 
     worked_ratio_decimal = Decimal(str(decision.worked_ratio))
@@ -435,6 +438,25 @@ async def calculate_and_save_daily_attendance(
             has_pay_rate=pay.basis != "NONE",
         )
 
+        if ot_status == "APPROVED_FOR_PAY":
+            # Auto-approval must respect the daily and quarterly caps, exactly like
+            # manual approval. If a cap would be breached, leave the record UNREVIEWED
+            # for a supervisor to decide instead of silently over-approving.
+            from app.modules.overtime.service import validate_ot_caps
+
+            try:
+                await validate_ot_caps(
+                    session,
+                    tenant_id,
+                    employee_id,
+                    calendar_date,
+                    approved_mins,
+                    exclude_record_id=existing_ot.id if existing_ot is not None else None,
+                )
+            except ProblemError:
+                ot_status = "UNREVIEWED"
+                approved_mins = 0
+
         if pay.basis == "NONE":
             if existing_ot is not None and existing_ot.status == "UNREVIEWED":
                 existing_ot.raw_overtime_minutes = raw_ot_mins
@@ -500,6 +522,11 @@ async def calculate_and_save_daily_attendance(
                 apply_sandwich=False,
             )
 
+    if previous_status == "ABSENT" and decision.status != "ABSENT":
+        from app.modules.leave.service import reverse_sandwich_gap
+
+        await reverse_sandwich_gap(session, tenant_id, employee_id, calendar_date)
+
     return record, trace
 
 
@@ -562,11 +589,17 @@ async def recalculate_attendance_range(
                     )
                 days_recalculated += 1
             except ProblemError as exc:
+                # Roll back the per-day savepoint and clear any stale objects
+                # flushed during the failed evaluation so they can't leak into
+                # the next (employee, date) iteration (orphaned rows / poisoned
+                # outer session).
+                session.expunge_all()
                 if exc.status_code == 404 or exc.title == "Unscheduled shift evaluation":
                     skipped += 1
                 else:
                     failed += 1
             except Exception:
+                session.expunge_all()
                 failed += 1
             current += timedelta(days=1)
 

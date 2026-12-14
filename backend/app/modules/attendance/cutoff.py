@@ -128,5 +128,9 @@ async def run_cutoff_rollup(session: AsyncSession, tenant_id: UUID, now: datetim
                 )
             evaluated += 1
         except Exception as exc:
+            # The per-date savepoint was rolled back by the nested context
+            # manager; clear stale objects flushed during the failed evaluation
+            # so they can't leak into the rollup-failure record or later dates.
+            session.expunge_all()
             await record_rollup_failure(session, tenant_id, instance.employee_id, instance.calendar_date, exc)
     return evaluated

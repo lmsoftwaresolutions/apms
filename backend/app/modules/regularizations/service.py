@@ -141,12 +141,12 @@ async def review_request(
             raw_envelope_id=envelope.id,
             employee_id=row.employee_id,
             punch_time=punch_time,
-            punch_direction="UNKNOWN",
+            punch_direction="IN" if index == 0 else "OUT",
             source="REGULARIZATION",
             status="ACTIVE",
             created_at=now,
         )
-        for punch_time in (row.requested_in, row.requested_out)
+        for index, punch_time in enumerate((row.requested_in, row.requested_out))
         if punch_time is not None
     ]
     await insert_punch_events(session, events)

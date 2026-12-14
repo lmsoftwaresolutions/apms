@@ -23,6 +23,41 @@ async def _policy_for_day(
     return await resolve_employee_policy(session, tenant_id, employee_id, day)
 
 
+async def validate_ot_caps(
+    session: AsyncSession,
+    tenant_id: UUID,
+    employee_id: UUID,
+    overtime_date: date,
+    approved_minutes: int,
+    *,
+    exclude_record_id: UUID | None = None,
+) -> None:
+    """Raise ProblemError if ``approved_minutes`` breaches the daily or quarterly cap.
+
+    Shared by manual approval (``approve_overtime``) and auto-approval during daily
+    attendance calculation so both paths enforce the caps identically.
+    """
+    policy = await _policy_for_day(session, tenant_id, employee_id, overtime_date)
+    daily_cap = getattr(policy, "max_ot_minutes_per_day", None) if policy is not None else None
+    if daily_cap is not None and approved_minutes > daily_cap:
+        raise ProblemError(
+            422,
+            "Daily overtime cap exceeded",
+            f"Approval exceeds the daily overtime cap of {daily_cap} minutes configured on the policy.",
+        )
+    quarter = (overtime_date.month - 1) // 3 + 1
+    used_minutes = await get_quarterly_approved_ot_minutes(
+        session, tenant_id, employee_id, overtime_date.year, quarter, exclude_record_id=exclude_record_id
+    )
+    quarterly_cap = getattr(policy, "quarterly_ot_cap_minutes", None) if policy is not None else None
+    if quarterly_cap is not None and (used_minutes + approved_minutes) > quarterly_cap:
+        raise ProblemError(
+            422,
+            "Quarterly overtime cap exceeded",
+            f"Approval exceeds the quarterly overtime cap of {quarterly_cap} minutes configured on the policy.",
+        )
+
+
 async def approve_overtime(
     session: AsyncSession,
     tenant_id: UUID,
@@ -40,25 +75,14 @@ async def approve_overtime(
     if approved_minutes <= 0:
         raise ProblemError(422, "Invalid overtime minutes", "approved_minutes must be greater than zero.")
 
-    quarter = (rec.overtime_date.month - 1) // 3 + 1
-    used_minutes = await get_quarterly_approved_ot_minutes(
-        session, tenant_id, rec.employee_id, rec.overtime_date.year, quarter, exclude_record_id=rec.id
+    await validate_ot_caps(
+        session,
+        tenant_id,
+        rec.employee_id,
+        rec.overtime_date,
+        approved_minutes,
+        exclude_record_id=rec.id,
     )
-    policy = await _policy_for_day(session, tenant_id, rec.employee_id, rec.overtime_date)
-    daily_cap = getattr(policy, "max_ot_minutes_per_day", None) if policy is not None else None
-    if daily_cap is not None and approved_minutes > daily_cap:
-        raise ProblemError(
-            422,
-            "Daily overtime cap exceeded",
-            f"Approval exceeds the daily overtime cap of {daily_cap} minutes configured on the policy.",
-        )
-    quarterly_cap = getattr(policy, "quarterly_ot_cap_minutes", None) if policy is not None else None
-    if quarterly_cap is not None and (used_minutes + approved_minutes) > quarterly_cap:
-        raise ProblemError(
-            422,
-            "Quarterly overtime cap exceeded",
-            f"Approval exceeds the quarterly overtime cap of {quarterly_cap} minutes configured on the policy.",
-        )
 
     now = datetime.now(UTC)
     rec.status = "APPROVED_FOR_PAY"

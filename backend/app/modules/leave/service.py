@@ -415,42 +415,23 @@ SANDWICH_SOURCE = "SANDWICH"
 SANDWICH_LOOKAROUND_DAYS = 45
 
 
-async def post_sandwich_gap(
+async def _build_sandwich_days(
     session: AsyncSession,
     tenant_id: UUID,
     employee_id: UUID,
-    calendar_date: date,
-) -> list[date]:
-    """Debit leave for weekly offs and holidays between two stored absences.
+    start: date,
+    end: date,
+) -> tuple[list[tuple[date, str, str]], object | None]:
+    """Build the (calendar_date, kind, status) table for the sandwich window.
 
-    A day with no attendance record is not treated as absent. An approved leave
-    on either side does not sandwich the gap.
+    A WORK day with no attendance record is "UNKNOWN" and is never treated as
+    ABSENT. Returns ``(days, employee)`` where ``employee`` is None when the
+    employee does not exist.
     """
-    types = [row for row in await list_leave_types(session, tenant_id) if row.sandwich_enabled]
-    if not types:
-        return []
     employee = await get_employee_by_id(session, tenant_id, employee_id)
     if employee is None:
-        return []
+        return [], None
 
-    transactions = await list_transactions(session, tenant_id, employee_id)
-    balances = {
-        leave_type.id: balance(
-            [
-                (item.entry_type, Decimal(item.days))
-                for item in transactions
-                if item.leave_type_id == leave_type.id
-            ]
-        )
-        for leave_type in types
-    }
-    chosen_id = choose_sandwich_leave_type(
-        [(str(leave_type.id), balances[leave_type.id], leave_type.allow_negative_balance) for leave_type in types]
-    )
-    leave_type = next(row for row in types if str(row.id) == chosen_id)
-
-    start = calendar_date - timedelta(days=SANDWICH_LOOKAROUND_DAYS)
-    end = calendar_date + timedelta(days=SANDWICH_LOOKAROUND_DAYS)
     from app.modules.attendance.repository import list_attendance_records
     from app.modules.roster.repository import list_dated_shift_instances
 
@@ -494,16 +475,76 @@ async def post_sandwich_gap(
             status = ""
         days.append((cursor, kind, status))
         cursor += timedelta(days=1)
+    return days, employee
+
+
+async def _reconcile_sandwich_window(
+    session: AsyncSession,
+    tenant_id: UUID,
+    employee_id: UUID,
+    start: date,
+    end: date,
+) -> tuple[list[date], list[date]]:
+    """Reconcile SANDWICH debits across ``[start, end]``.
+
+    SANDWICH transactions on rest/holiday dates that are no longer sandwiched are
+    removed (reversal), then debits are posted for newly sandwiched dates lacking a
+    transaction. A WORK day with no attendance record ("UNKNOWN") is never treated as
+    ABSENT, so it never bounds a sandwich gap.
+
+    Returns ``(posted_dates, reversed_dates)``.
+    """
+    types = [row for row in await list_leave_types(session, tenant_id) if row.sandwich_enabled]
+    if not types:
+        return [], []
+    days, employee = await _build_sandwich_days(session, tenant_id, employee_id, start, end)
+    if employee is None:
+        return [], []
+
+    sandwiched = set(sandwiched_dates(days))
+
+    transactions = await list_transactions(session, tenant_id, employee_id)
+    reversed_dates: list[date] = []
+    still_valid: list[LeaveTransaction] = []
+    for row in transactions:
+        if (
+            row.source == SANDWICH_SOURCE
+            and row.calendar_date is not None
+            and start <= row.calendar_date <= end
+            and row.calendar_date not in sandwiched
+        ):
+            await session.delete(row)
+            await session.flush()
+            reversed_dates.append(row.calendar_date)
+        else:
+            still_valid.append(row)
+
+    balances = {
+        leave_type.id: balance(
+            [
+                (item.entry_type, Decimal(item.days))
+                for item in still_valid
+                if item.leave_type_id == leave_type.id
+            ]
+        )
+        for leave_type in types
+    }
+    chosen_id = choose_sandwich_leave_type(
+        [(str(leave_type.id), balances[leave_type.id], leave_type.allow_negative_balance) for leave_type in types]
+    )
+    if chosen_id is None:
+        return [], reversed_dates
+    leave_type = next(row for row in types if str(row.id) == chosen_id)
+    current = balances[leave_type.id]
 
     existing = {
         row.calendar_date
-        for row in transactions
+        for row in still_valid
         if row.source == SANDWICH_SOURCE and row.calendar_date is not None
     }
     posted: list[date] = []
     now = datetime.now(UTC)
-    current = balances[leave_type.id]
-    for gap_date in sandwiched_dates(days):
+    for gap_date in sorted(sandwiched):
         if gap_date in existing:
             continue
         debit_days, lop_days = split_shortfall(current, Decimal("1"), leave_type.allow_negative_balance)
@@ -539,4 +580,38 @@ async def post_sandwich_gap(
                 ),
             )
         posted.append(gap_date)
+    return posted, reversed_dates
+
+
+async def post_sandwich_gap(
+    session: AsyncSession,
+    tenant_id: UUID,
+    employee_id: UUID,
+    calendar_date: date,
+) -> list[date]:
+    """Debit leave for weekly offs and holidays between two stored absences.
+
+    A day with no attendance record is not treated as absent. An approved leave
+    on either side does not sandwich the gap. Idempotent: also reverses any SANDWICH
+    debits in the lookaround window that are no longer sandwiched.
+    """
+    start = calendar_date - timedelta(days=SANDWICH_LOOKAROUND_DAYS)
+    end = calendar_date + timedelta(days=SANDWICH_LOOKAROUND_DAYS)
+    posted, _reversed = await _reconcile_sandwich_window(session, tenant_id, employee_id, start, end)
     return posted
+
+
+async def reverse_sandwich_gap(
+    session: AsyncSession,
+    tenant_id: UUID,
+    employee_id: UUID,
+    calendar_date: date,
+) -> list[date]:
+    """Reverse SANDWICH debits on weekly-offs/holidays around ``calendar_date`` that
+    are no longer sandwiched because ``calendar_date`` is no longer an absent bounding
+    day (for example it was recalculated ABSENT -> PRESENT).
+    """
+    start = calendar_date - timedelta(days=SANDWICH_LOOKAROUND_DAYS)
+    end = calendar_date + timedelta(days=SANDWICH_LOOKAROUND_DAYS)
+    _posted, reversed_dates = await _reconcile_sandwich_window(session, tenant_id, employee_id, start, end)
+    return reversed_dates

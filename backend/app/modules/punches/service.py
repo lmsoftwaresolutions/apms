@@ -255,6 +255,11 @@ async def process_and_ingest_punches(
                         calendar_date=cal_date,
                     )
             except Exception as exc:
+                # The per-date savepoint was already rolled back by the nested
+                # context manager; clear any stale objects flushed during the
+                # failed evaluation so they can't be flushed again (orphaned
+                # attendance/trace/overtime rows) or poison the outer session.
+                session.expunge_all()
                 await record_rollup_failure(session, tenant_id, emp_id, cal_date, exc)
 
     return PunchIngestResult(

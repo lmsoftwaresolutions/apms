@@ -14,12 +14,19 @@ async def find_attendance_record(
     tenant_id: UUID,
     employee_id: UUID,
     calendar_date: date,
+    *,
+    for_update: bool = False,
 ) -> AttendanceDailyRecord | None:
     stmt = select(AttendanceDailyRecord).where(
         AttendanceDailyRecord.tenant_id == tenant_id,
         AttendanceDailyRecord.employee_id == employee_id,
         AttendanceDailyRecord.calendar_date == calendar_date,
     )
+    if for_update:
+        # Row-level lock serializes concurrent recalculations for the same
+        # (tenant_id, employee_id, calendar_date) so they don't overwrite each
+        # other's attendance, trace, overtime, or rest-day rows.
+        stmt = stmt.with_for_update()
     result = await session.execute(stmt)
     return result.scalar_one_or_none()
 
