@@ -201,7 +201,6 @@ def evaluate_daily_rollup(
     if len(pairing.sessions) >= 2 and any(s.status == "BELOW_MIN" for s in pairing.sessions):
         if tentative_status == "PRESENT":
             tentative_status = "HALF_DAY"
-        if tentative_status == "HALF_DAY":
             status_cap_applied = True
 
     if status_cap_applied:
