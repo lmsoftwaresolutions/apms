@@ -41,6 +41,10 @@ class DailyPairingResult:
     mid_gap_minutes_excluded: int = 0  # N65 gap
     total_punches_matched: int = 0
     has_single_punch: bool = False
+    # Shift-derived status thresholds. Empty means the caller built the result
+    # directly and the rollup should fall back to its ratio bands.
+    present_threshold_minutes: int | None = None
+    half_day_threshold_minutes: int | None = None
 
 
 def post_duty_rest_dates(calendar_date: date, start: time, duty_hours: int) -> list[date]:
@@ -311,7 +315,6 @@ def pair_punches_for_shift(
     result.total_early_exit_minutes = total_early
     result.total_punches_matched = len(all_matched_punches)
     result.has_single_punch = len(all_matched_punches) == 1 or any(s.is_single_punch for s in result.sessions)
-
     return result
 
 

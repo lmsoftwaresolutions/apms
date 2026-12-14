@@ -93,11 +93,16 @@ This document serves as the **single source of truth** for all business logic, m
   $$R = \frac{\sum_{j=1}^k \text{WorkedDuration}_j}{\sum_{j=1}^k \text{ScheduledDuration}_j}$$
 - Where $\text{WorkedDuration}_j = \min(\text{SessionActualDuration}_j, \text{ScheduledDuration}_j + \text{PermittedEarlyArrival})$.
 
-### BR-ROL-02: Status Mapping Bands (Confirmed N66a)
-Tenant policy bands map ratio $R$ to daily attendance status:
-- If $R \ge \theta_{present}$ (Default: 0.90 / 90%): Status = **`PRESENT`** (Attendance Credit = 1.0).
-- If $\theta_{half\_day} \le R < \theta_{present}$ (Default: $0.50 \le R < 0.90$): Status = **`HALF_DAY`** (Attendance Credit = 0.5).
-- If $R < \theta_{half\_day}$ (Default: $R < 0.50$): Status = **`ABSENT`** (Attendance Credit = 0.0).
+### BR-ROL-02: Status Mapping Bands (Confirmed N66a, revised 2026-12-14)
+When the employee has a linked policy, the policy's `full_day_work_duration_minutes` and `half_day_work_duration_minutes` decide the day. Worked minutes at or above the full-day value are **`PRESENT`**. Worked minutes at or above the half-day value and below the full-day value are **`HALF_DAY`**. Anything shorter is **`ABSENT`**.
+
+When no policy is linked, the day uses the scheduled minutes:
+- If $R \ge 1.0$ (100% of scheduled minutes): Status = **`PRESENT`** (Attendance Credit = 1.0).
+- If $0.50 \le R < 1.0$: Status = **`HALF_DAY`** (Attendance Credit = 0.5).
+- If $R < 0.50$: Status = **`ABSENT`** (Attendance Credit = 0.0).
+
+Grace allowances change late and early-exit minutes. They do not lower the present bar. A shift template's optional `half_day_minutes` field does not decide the day.
+
 
 ### BR-ROL-03: Session Minimum-Presence Eligibility (Confirmed N66b)
 - Each session $j$ defines a minimum presence threshold:

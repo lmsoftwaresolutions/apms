@@ -51,6 +51,44 @@ def _duty_hours(shift_type: str, hours: int | None) -> int | None:
     return hours
 
 
+def _net_scheduled_minutes(
+    sessions: list[ShiftSessionCreate] | list[ShiftSession],
+    *,
+    shift_type: str,
+    duty_hours: int | None,
+) -> int:
+    """Net worked minutes the template schedules, after unpaid breaks."""
+    if shift_type == "CONTINUOUS" and duty_hours and len(sessions) == 1:
+        return max(0, duty_hours * 60 - int(sessions[0].break_duration_minutes))
+    total = 0
+    for s in sessions:
+        start = s.start_time.hour * 60 + s.start_time.minute
+        end = s.end_time.hour * 60 + s.end_time.minute
+        span = end - start
+        if span < 0:
+            span += 24 * 60
+        total += max(0, span - int(s.break_duration_minutes))
+    return total
+
+
+def _validate_half_day_minutes(half_day_minutes: int | None, scheduled_minutes: int) -> None:
+    if half_day_minutes is None:
+        return
+    if half_day_minutes <= 0:
+        raise ProblemError(
+            422,
+            "Invalid half-day minutes",
+            "Half-day minutes must be greater than zero.",
+        )
+    if scheduled_minutes > 0 and half_day_minutes > scheduled_minutes:
+        raise ProblemError(
+            422,
+            "Invalid half-day minutes",
+            "Half-day minutes cannot exceed the template's net scheduled minutes "
+            f"({scheduled_minutes}).",
+        )
+
+
 def _validate_and_build_sessions(
     tenant_id: UUID,
     template_id: UUID,
@@ -107,8 +145,6 @@ def _validate_and_build_sessions(
                 end_time=s.end_time,
                 pre_window_minutes=s.pre_window_minutes,
                 post_window_minutes=s.post_window_minutes,
-                grace_period_late_minutes=s.grace_period_late_minutes,
-                grace_period_early_minutes=s.grace_period_early_minutes,
                 min_presence_ratio=s.min_presence_ratio,
                 break_duration_minutes=s.break_duration_minutes,
                 is_overnight=is_session_overnight,
@@ -143,32 +179,20 @@ async def create_template(
 
     shift_type = _normalize_shift_type(payload.shift_type, is_overnight=is_overnight)
     duty_hours = _duty_hours(shift_type, payload.continuous_duty_hours)
-
-    if payload.policy_id is not None:
-        from app.modules.policies.repository import get_policy
-        pol = await get_policy(session, tenant_id, payload.policy_id)
-        if pol is None:
-            raise ProblemError(
-                404,
-                "Policy not found",
-                f"Policy with ID '{payload.policy_id}' does not exist in this tenant.",
-            )
-        if not pol.is_active:
-            raise ProblemError(
-                400,
-                "Inactive policy",
-                "Cannot attach a deactivated attendance policy to a shift template.",
-            )
+    scheduled_minutes = _net_scheduled_minutes(
+        session_models, shift_type=shift_type, duty_hours=duty_hours
+    )
+    _validate_half_day_minutes(payload.half_day_minutes, scheduled_minutes)
 
     template = ShiftTemplate(
         id=template_id,
         tenant_id=tenant_id,
-        policy_id=payload.policy_id,
         code=payload.code,
         name=payload.name,
         shift_type=shift_type,
         is_overnight=is_overnight,
         continuous_duty_hours=duty_hours,
+        half_day_minutes=payload.half_day_minutes,
         is_active=True,
         color_code=payload.color_code,
         created_at=now,
@@ -236,32 +260,6 @@ async def update_template(
         updates["is_active"] = payload.is_active
     if "color_code" in payload.model_fields_set:
         updates["color_code"] = payload.color_code
-    if "policy_id" in payload.model_fields_set:
-        if payload.policy_id is not None:
-            from app.modules.policies.repository import get_policy
-            pol = await get_policy(session, tenant_id, payload.policy_id)
-            if pol is None:
-                raise ProblemError(
-                    404,
-                    "Policy not found",
-                    f"Policy with ID '{payload.policy_id}' does not exist in this tenant.",
-                )
-            if (payload.policy_id != template.policy_id or (payload.is_active is True and not template.is_active)) and not pol.is_active:
-                raise ProblemError(
-                    400,
-                    "Inactive policy",
-                    "Cannot attach a deactivated attendance policy to a shift template.",
-                )
-        updates["policy_id"] = payload.policy_id
-    elif payload.is_active is True and not template.is_active and template.policy_id is not None:
-        from app.modules.policies.repository import get_policy
-        pol = await get_policy(session, tenant_id, template.policy_id)
-        if pol is not None and not pol.is_active:
-            raise ProblemError(
-                400,
-                "Inactive policy",
-                "Cannot activate a shift template attached to a deactivated attendance policy.",
-            )
 
     new_session_models = None
     if payload.sessions is not None:
@@ -281,6 +279,22 @@ async def update_template(
         next_type = str(updates.get("shift_type", template.shift_type))
         requested = updates.get("continuous_duty_hours", template.continuous_duty_hours)
         updates["continuous_duty_hours"] = _duty_hours(next_type, requested if isinstance(requested, int) or requested is None else None)
+
+    if "half_day_minutes" in payload.model_fields_set:
+        updates["half_day_minutes"] = payload.half_day_minutes
+    next_sessions = new_session_models if new_session_models is not None else template.sessions
+    next_type = str(updates.get("shift_type", template.shift_type))
+    next_duty = updates.get("continuous_duty_hours", template.continuous_duty_hours)
+    scheduled_minutes = _net_scheduled_minutes(
+        next_sessions,
+        shift_type=next_type,
+        duty_hours=next_duty if isinstance(next_duty, int) else None,
+    )
+    next_half_day = updates.get("half_day_minutes", template.half_day_minutes)
+    _validate_half_day_minutes(
+        next_half_day if isinstance(next_half_day, int) else None,
+        scheduled_minutes,
+    )
 
     updated = await update_shift_template(
         session, tenant_id, template, updates, new_session_models

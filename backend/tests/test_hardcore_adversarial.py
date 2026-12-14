@@ -654,8 +654,8 @@ async def test_adversarial_append_only_punch_grants(seeded_tenants: tuple[Tenant
 async def test_adversarial_n66b_split_session_caps_present_at_half_day(seeded_tenants: tuple[Tenant, Tenant]):
     """Vector C: a completed long session plus a missed short session stays HALF_DAY.
 
-    9h worked of 10h scheduled is 0.90, which would be PRESENT. N66b caps it because
-    the second session has no punches.
+    9h worked of 10h scheduled is already below a 100% present day. N66b also caps
+    a completed long session when the second session has no punches.
     """
     tenant, _ = seeded_tenants
 

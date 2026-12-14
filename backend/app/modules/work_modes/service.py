@@ -52,19 +52,15 @@ async def resolve_employee_policy(
     employee_id: UUID,
     calendar_date: date,
 ) -> PolicyMaster | None:
+    from app.modules.employees.repository import get_employee_by_id
     from app.modules.policies.repository import get_policy
-    from app.modules.roster.repository import list_dated_shift_instances
-    from app.modules.shifts.repository import get_shift_template_by_id
 
-    instances = await list_dated_shift_instances(
-        session, tenant_id, employee_id=employee_id, start_date=calendar_date, end_date=calendar_date
-    )
-    if instances and instances[0].shift_template_id:
-        tpl = await get_shift_template_by_id(session, tenant_id, instances[0].shift_template_id)
-        if tpl and tpl.policy_id:
-            policy = await get_policy(session, tenant_id, tpl.policy_id)
-            if policy is not None and policy.is_active:
-                return policy
+    # Base policy now comes from employee's policy_id (active policy)
+    employee = await get_employee_by_id(session, tenant_id, employee_id)
+    if employee is not None and employee.policy_id is not None:
+        policy = await get_policy(session, tenant_id, employee.policy_id)
+        if policy is not None and policy.is_active:
+            return policy
 
     return None
 

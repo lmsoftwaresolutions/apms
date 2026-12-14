@@ -17,15 +17,31 @@ async def insert_employee(session: AsyncSession, employee: Employee) -> Employee
 async def list_active_employee_ids(
     session: AsyncSession,
     tenant_id: UUID,
-    employee_ids: Sequence[UUID],
+    employee_ids: Sequence[UUID] | None = None,
+    branch_ids: Sequence[UUID] | None = None,
+    department_ids: Sequence[UUID] | None = None,
+    designation_ids: Sequence[UUID] | None = None,
 ) -> set[UUID]:
-    if not employee_ids:
+    if employee_ids is not None and not employee_ids:
+        return set()
+    if branch_ids is not None and not branch_ids:
+        return set()
+    if department_ids is not None and not department_ids:
+        return set()
+    if designation_ids is not None and not designation_ids:
         return set()
     stmt = select(Employee.id).where(
         Employee.tenant_id == tenant_id,
-        Employee.id.in_(list(employee_ids)),
         Employee.is_active.is_(True),
     )
+    if employee_ids is not None:
+        stmt = stmt.where(Employee.id.in_(list(employee_ids)))
+    if branch_ids is not None:
+        stmt = stmt.where(Employee.branch_id.in_(list(branch_ids)))
+    if department_ids is not None:
+        stmt = stmt.where(Employee.department_id.in_(list(department_ids)))
+    if designation_ids is not None:
+        stmt = stmt.where(Employee.designation_id.in_(list(designation_ids)))
     return set((await session.scalars(stmt)).all())
 
 

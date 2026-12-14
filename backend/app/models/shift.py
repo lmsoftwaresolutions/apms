@@ -1,6 +1,5 @@
 from datetime import datetime, time
 from decimal import Decimal
-from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import ForeignKey, ForeignKeyConstraint, Numeric, UniqueConstraint
@@ -8,40 +7,28 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
 
-if TYPE_CHECKING:
-    from app.models.policy import PolicyMaster
-
 
 class ShiftTemplate(Base):
     __tablename__ = "shift_templates"
     __table_args__ = (
         UniqueConstraint("tenant_id", "id", name="uq_shift_templates_tenant_id"),
         UniqueConstraint("tenant_id", "code", name="uq_shift_templates_tenant_code"),
-        ForeignKeyConstraint(
-            ["tenant_id", "policy_id"],
-            ["policy_master.tenant_id", "policy_master.id"],
-            name="fk_shift_template_policy",
-            ondelete="RESTRICT",
-        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
-    policy_id: Mapped[UUID | None] = mapped_column(default=None)
     code: Mapped[str]
     name: Mapped[str]
     shift_type: Mapped[str] = mapped_column(default="FIXED")  # FIXED, FLEXI, OVERNIGHT, SPLIT, CONTINUOUS
     is_overnight: Mapped[bool] = mapped_column(default=False)
     continuous_duty_hours: Mapped[int | None] = mapped_column(default=None)
+    # Worked minutes that still qualify as a half day. Empty means half of the
+    # template's net scheduled minutes.
+    half_day_minutes: Mapped[int | None] = mapped_column(default=None)
     is_active: Mapped[bool] = mapped_column(default=True)
     color_code: Mapped[str | None] = mapped_column(default=None)
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
-
-    policy: Mapped["PolicyMaster | None"] = relationship(
-        back_populates="shift_templates",
-        lazy="selectin",
-    )
 
     sessions: Mapped[list["ShiftSession"]] = relationship(
         back_populates="shift_template",
@@ -73,8 +60,6 @@ class ShiftSession(Base):
     end_time: Mapped[time]
     pre_window_minutes: Mapped[int] = mapped_column(default=60)
     post_window_minutes: Mapped[int] = mapped_column(default=120)
-    grace_period_late_minutes: Mapped[int] = mapped_column(default=15)
-    grace_period_early_minutes: Mapped[int] = mapped_column(default=15)
     min_presence_ratio: Mapped[Decimal] = mapped_column(Numeric(3, 2), default=Decimal("0.50"))
     break_duration_minutes: Mapped[int] = mapped_column(default=0)
     is_overnight: Mapped[bool] = mapped_column(default=False)

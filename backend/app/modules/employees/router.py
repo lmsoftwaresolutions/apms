@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from app.api.deps import CurrentUser, IdempotencyDep, SessionDep, require_permission
 from app.modules.employees import service as emp_service
 from app.modules.employees.schemas import (
+    BulkAssignPolicyRequest,
     DeletedOut,
     EmployeeCreate,
     EmployeeOut,
@@ -131,3 +132,13 @@ async def configure_portal_access(
     _: Annotated[CurrentUser, Depends(require_permission("iam.assignment.create"))],
 ) -> PortalAccessOut:
     return await emp_service.configure_portal_access(session, current.tenant_id, employee_id, payload)
+
+
+@router.post("/assign-policy", response_model=dict[str, str | int], summary="Bulk assign attendance policy to employees")
+async def assign_policy_bulk(
+    payload: BulkAssignPolicyRequest,
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("employee.employee.update"))],
+) -> dict[str, str | int]:
+    updated_count = await emp_service.bulk_assign_policy(session, current.tenant_id, payload, actor_user_id=current.user.id)
+    return {"updated": updated_count, "policy_id": str(payload.policy_id)}

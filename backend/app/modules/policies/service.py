@@ -8,9 +8,7 @@ from app.models.policy import PolicyMaster, PolicyScopeOverride
 from app.modules.policies.duplicates import duplicate_policy_groups, rule_signature
 from app.modules.policies.schemas import PolicyDuplicateGroup
 from app.modules.policies.repository import (
-    count_shifts_using_policy,
     delete_override as repo_delete_override,
-    delete_policy as repo_delete_policy,
     get_override as repo_get_override,
     get_override_by_scope as repo_get_override_by_scope,
     get_policy as repo_get_policy,
@@ -141,15 +139,6 @@ async def update_policy(
         return policy
 
     # Threshold cross-validation with existing or updated values
-    half_day = updates.get("half_day_work_duration_minutes", policy.half_day_work_duration_minutes)
-    full_day = updates.get("full_day_work_duration_minutes", policy.full_day_work_duration_minutes)
-    if half_day >= full_day:
-        raise ProblemError(
-            422,
-            "Invalid thresholds",
-            "half_day_work_duration_minutes must be strictly less than full_day_work_duration_minutes.",
-        )
-
     half_cutoff = updates.get("half_day_late_cutoff_minutes", policy.half_day_late_cutoff_minutes)
     absent_cutoff = updates.get("absent_late_cutoff_minutes", policy.absent_late_cutoff_minutes)
     if half_cutoff is not None and absent_cutoff is not None and half_cutoff >= absent_cutoff:
@@ -173,6 +162,8 @@ async def update_policy(
 
     for field, val in updates.items():
         setattr(policy, field, val)
+    if updates.get("is_active") is True:
+        policy.deleted_at = None
     await _reject_duplicate_rules(session, tenant_id, policy, ignore_id=policy.id)
 
     policy.updated_at = datetime.now(UTC)
@@ -181,17 +172,18 @@ async def update_policy(
 
 
 async def delete_policy(session: AsyncSession, tenant_id: UUID, policy_id: UUID) -> None:
+    """Retire a policy without removing the row.
+
+    Employees keep policy_id, and attendance traces keep the same id, so a
+    deleted policy can still be read from the audit log. It stops deciding
+    new attendance days until an admin activates it again.
+    """
     policy = await get_policy(session, tenant_id, policy_id)
-
-    usage_count = await count_shifts_using_policy(session, tenant_id, policy_id)
-    if usage_count > 0:
-        raise ProblemError(
-            409,
-            "Policy in use",
-            f"Policy '{policy.code}' is currently attached to {usage_count} shift template(s) and cannot be deleted.",
-        )
-
-    await repo_delete_policy(session, policy)
+    now = datetime.now(UTC)
+    policy.is_active = False
+    policy.deleted_at = now
+    policy.updated_at = now
+    await session.flush()
 
 
 async def _validate_override_targets(

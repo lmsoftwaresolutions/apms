@@ -47,9 +47,11 @@ def _policy(**overrides: object) -> SimpleNamespace:
 def test_same_rules_are_one_duplicate_group() -> None:
     first = _policy(code="GEN", name="General")
     second = _policy(code="GEN2", name="General copy")
-    different = _policy(code="SHORT", full_day_work_duration_minutes=420)
+    different = _policy(code="SHORT", late_arrival_allow_minutes=15)
+    other_hours = _policy(code="LONG", full_day_work_duration_minutes=540)
     assert rule_signature(first) == rule_signature(second)
-    groups = duplicate_policy_groups([first, second, different])
+    assert rule_signature(first) != rule_signature(other_hours)
+    groups = duplicate_policy_groups([first, second, different, other_hours])
     assert len(groups) == 1
     assert {row.code for row in groups[0]} == {"GEN", "GEN2"}
 

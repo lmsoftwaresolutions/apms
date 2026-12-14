@@ -17,9 +17,28 @@ class DailyRollupDecision:
     explanation: str
 
 
+def day_length_thresholds(
+    pairing: DailyPairingResult,
+    policy: object | None,
+    theta_present: float,
+    theta_half_day: float,
+) -> tuple[int, int, str]:
+    """Return half-day minutes, present minutes, and the rule that produced them.
+
+    A linked policy uses its own hour fields. A day with no policy, or a policy
+    object that does not carry both fields, uses the duration ratios.
+    """
+    scheduled = max(1, pairing.total_scheduled_minutes)
+    full_day = getattr(policy, "full_day_work_duration_minutes", None) if policy is not None else None
+    half_day = getattr(policy, "half_day_work_duration_minutes", None) if policy is not None else None
+    if full_day is not None and half_day is not None:
+        return int(half_day), int(full_day), "POLICY_HOURS"
+    return round(scheduled * theta_half_day), round(scheduled * theta_present), "DURATION_RATIO"
+
+
 def evaluate_daily_rollup(
     pairing: DailyPairingResult,
-    theta_present: float = 0.90,
+    theta_present: float = 1.0,
     theta_half_day: float = 0.50,
     policy: object | None = None,
     work_mode: str | None = None,
@@ -143,35 +162,30 @@ def evaluate_daily_rollup(
             explanation=f"Marked ABSENT: late arrival ({pairing.total_late_minutes}m) exceeded cutoff ({absent_late_cutoff}m).",
         )
 
-    # 6. DURATION_RATIO & Work Duration Thresholds (N66a)
+    # 6. Day length (BR-ROL-01/02). A linked policy uses its own hour fields.
+    # A day with no policy is present at 100% of scheduled minutes and half
+    # day at 50%. Grace changes late and early-exit minutes, not these bars.
     sched = max(1, pairing.total_scheduled_minutes)
     ratio = round(pairing.total_worked_minutes / sched, 4)
+    half_day_minutes, present_minutes, threshold_mode = day_length_thresholds(
+        pairing, policy, theta_present, theta_half_day
+    )
 
-    full_day_mins = getattr(policy, "full_day_work_duration_minutes", None) if policy else None
-    half_day_mins = getattr(policy, "half_day_work_duration_minutes", None) if policy else None
-
-    if full_day_mins is not None and half_day_mins is not None:
-        # A linked policy uses only the hours the tenant configured.
-        if pairing.total_worked_minutes >= full_day_mins:
-            tentative_status = "PRESENT"
-        elif pairing.total_worked_minutes >= half_day_mins:
-            tentative_status = "HALF_DAY"
-        else:
-            tentative_status = "ABSENT"
-        policy_code = getattr(policy, "code", None)
-        named = f"Policy {policy_code} applied. " if policy_code else "Linked policy applied. "
-        explanation = (
-            f"{named}Worked {pairing.total_worked_minutes} minutes against policy hours "
-            f"{half_day_mins} half day and {full_day_mins} present."
-        )
+    worked = pairing.total_worked_minutes
+    if worked >= present_minutes:
+        tentative_status = "PRESENT"
+    elif worked >= half_day_minutes:
+        tentative_status = "HALF_DAY"
     else:
-        if ratio >= theta_present:
-            tentative_status = "PRESENT"
-        elif ratio >= theta_half_day:
-            tentative_status = "HALF_DAY"
-        else:
-            tentative_status = "ABSENT"
-        explanation = f"Rollup ratio {ratio:.2%} evaluated against bands."
+        tentative_status = "ABSENT"
+
+    policy_code = getattr(policy, "code", None) if policy else None
+    named = f"Policy {policy_code} linked. " if policy_code else "No policy. "
+    basis = "policy hours" if threshold_mode == "POLICY_HOURS" else "scheduled minutes"
+    explanation = (
+        f"{named}Worked {worked} of {pairing.total_scheduled_minutes} scheduled minutes. "
+        f"{basis}: PRESENT >= {present_minutes}m, HALF_DAY >= {half_day_minutes}m."
+    )
 
     # 7. Late Arrival Half Day Cutoff: if late_minutes >= half_day_late_cutoff_minutes -> cap at HALF_DAY
     half_day_late_cutoff = getattr(policy, "half_day_late_cutoff_minutes", None) if policy else None
@@ -184,12 +198,10 @@ def evaluate_daily_rollup(
     # In a multi-session split shift, if an employee is BELOW_MIN or absent for one full session,
     # daily status is strictly capped at HALF_DAY!
     status_cap_applied = False
-    if len(pairing.sessions) >= 2:
-        for s in pairing.sessions:
-            if s.status == "BELOW_MIN" and tentative_status == "PRESENT":
-                tentative_status = "HALF_DAY"
-                status_cap_applied = True
-                break
+    if len(pairing.sessions) >= 2 and any(s.status == "BELOW_MIN" for s in pairing.sessions):
+        if tentative_status == "PRESENT":
+            tentative_status = "HALF_DAY"
+            status_cap_applied = True
 
     if status_cap_applied:
         explanation += " Capped at HALF_DAY because one or more split sessions were BELOW_MIN per N66b."

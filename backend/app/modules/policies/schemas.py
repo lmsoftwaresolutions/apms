@@ -25,7 +25,7 @@ class PolicyBase(BaseModel):
     early_arrival_ignore_minutes: int = Field(default=0, ge=0)
     late_departure_ignore_minutes: int = Field(default=0, ge=0)
 
-    # Attendance Status Thresholds
+    # Attendance status when this policy is linked to the employee.
     half_day_work_duration_minutes: int = Field(ge=0)
     full_day_work_duration_minutes: int = Field(ge=0)
     half_day_late_cutoff_minutes: int | None = Field(default=None, ge=0)
@@ -135,6 +135,7 @@ class PolicyDuplicateGroup(BaseModel):
 class PolicyOut(PolicyBase):
     id: UUID
     tenant_id: UUID
+    deleted_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

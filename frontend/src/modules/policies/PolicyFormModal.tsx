@@ -295,7 +295,7 @@ export function PolicyFormModal({
       onClose={onClose}
       size="xl"
       title={policy ? `Edit ${policy.code}` : "New attendance policy"}
-      description="A shift uses this policy for the day length, grace, and overtime. Enter both day lengths. Caps stay blank until you set them."
+      description="An employee policy uses this policy for the day length, grace, and overtime. Enter both day lengths. Caps stay blank until you set them."
       footer={
         <>
           <Button type="button" variant="secondary" onClick={onClose}>
@@ -348,26 +348,26 @@ export function PolicyFormModal({
           </Field>
         </Section>
         <Section title="Day length">
-          <Field label="Half day (minutes)" required help="Required. A present day below the full day and at least this long is a half day.">
+          <Field label="Half-day minutes" required help="Worked time at or above this value, and below the full day, is a half day.">
             <input
               className="input"
               inputMode="numeric"
               value={draft.halfDay}
               onChange={(e) => set("halfDay", e.target.value)}
-              placeholder="Minutes"
               required
             />
           </Field>
-          <Field label="Full day (minutes)" required help="Required. Worked minutes at or above this count as a full day.">
+          <Field label="Full-day minutes" required help="Worked time at or above this value is present when this policy is linked.">
             <input
               className="input"
               inputMode="numeric"
               value={draft.fullDay}
               onChange={(e) => set("fullDay", e.target.value)}
-              placeholder="Minutes"
               required
             />
           </Field>
+        </Section>
+        <Section title="Late cutoffs">
           <Field label="Half-day late cutoff (minutes)" help="Optional. Leave blank when late arrival does not force a half day.">
             <input
               className="input"

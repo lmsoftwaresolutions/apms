@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { CalendarRange, Pencil, Plus, Search, Trash2 } from "lucide-react";
-import { api, PolicySummary, ShiftTemplate } from "../../api";
+import { api, ShiftTemplate } from "../../api";
 import { Badge } from "../../components/common/Badge";
 import { Button } from "../../components/common/Button";
 import { ConfirmModal } from "../../components/common/ConfirmModal";
@@ -89,13 +89,11 @@ function CoverageBar24h({ template }: { template: ShiftTemplate }) {
 export function ShiftTemplatesPage() {
   const { can } = useAuth();
   const [templates, setTemplates] = useState<ShiftTemplate[]>([]);
-  const [policies, setPolicies] = useState<PolicySummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   // Filters
   const [search, setSearch] = useState("");
-  const [policyFilter, setPolicyFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
 
   // Create / Edit Modal
@@ -111,12 +109,8 @@ export function ShiftTemplatesPage() {
   async function loadData() {
     setLoading(true);
     try {
-      const [templateList, policyList] = await Promise.all([
-        api.shiftTemplates(false),
-        api.policies().catch(() => [] as PolicySummary[]),
-      ]);
+      const templateList = await api.shiftTemplates(false);
       setTemplates(templateList);
-      setPolicies(policyList);
       setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load shift templates");
@@ -129,8 +123,6 @@ export function ShiftTemplatesPage() {
     void loadData();
   }, []);
 
-  const policyMap = new Map(policies.map((p) => [p.id, p]));
-
   const totalCount = templates.length;
   const activeCount = templates.filter((t) => t.is_active).length;
   const overnightCount = templates.filter(
@@ -140,7 +132,6 @@ export function ShiftTemplatesPage() {
   const filteredTemplates = templates.filter((tpl) => {
     if (statusFilter === "ACTIVE" && !tpl.is_active) return false;
     if (statusFilter === "INACTIVE" && tpl.is_active) return false;
-    if (policyFilter !== "ALL" && (tpl.policy_id || "") !== policyFilter) return false;
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       if (!tpl.code.toLowerCase().includes(q) && !tpl.name.toLowerCase().includes(q)) {
@@ -335,21 +326,6 @@ export function ShiftTemplatesPage() {
         <div style={{ display: "flex", gap: "0.65rem", alignItems: "center", flexWrap: "wrap" }}>
           <select
             className="select"
-            style={{ width: "auto", minWidth: "150px" }}
-            value={policyFilter}
-            onChange={(e) => setPolicyFilter(e.target.value)}
-          >
-            <option value="ALL">All policies</option>
-            <option value="">Unlinked</option>
-            {policies.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-
-          <select
-            className="select"
             style={{ width: "auto", minWidth: "135px" }}
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as "ALL" | "ACTIVE" | "INACTIVE")}
@@ -399,14 +375,12 @@ export function ShiftTemplatesPage() {
                   <th>Timing</th>
                   <th>24h Coverage</th>
                   <th>Break / N65</th>
-                  <th>Policy</th>
                   <th>Status</th>
                   <th style={{ textAlign: "right" }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredTemplates.map((tpl) => {
-                  const linkedPolicy = tpl.policy_id ? policyMap.get(tpl.policy_id) : null;
                   const timing = getTimingParts(tpl);
                   const isOvernight = tpl.is_overnight || tpl.shift_type === "OVERNIGHT";
 
@@ -455,11 +429,6 @@ export function ShiftTemplatesPage() {
                       </td>
                       <td style={{ fontSize: "0.825rem", color: "var(--text-secondary)" }}>
                         {formatBreakOrGap(tpl)}
-                      </td>
-                      <td>
-                        <Badge variant="neutral">
-                          {linkedPolicy ? linkedPolicy.name : "Unlinked"}
-                        </Badge>
                       </td>
                       <td>
                         <button
@@ -556,7 +525,6 @@ export function ShiftTemplatesPage() {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         editingTemplate={editingTemplate}
-        policies={policies}
         onSaved={loadData}
       />
 

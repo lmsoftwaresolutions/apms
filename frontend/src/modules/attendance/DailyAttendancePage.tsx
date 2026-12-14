@@ -8,7 +8,15 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
-import { api, DailyAttendanceRecord, Department, Employee } from "../../api";
+import {
+  api,
+  Branch,
+  DailyAttendanceRecord,
+  Designation,
+  Department,
+  Employee,
+  RecalculateRangeResult,
+} from "../../api";
 import { Badge } from "../../components/common/Badge";
 import { Button } from "../../components/common/Button";
 import { EmptyState } from "../../components/common/EmptyState";
@@ -46,10 +54,13 @@ export function DailyAttendancePage() {
   const [records, setRecords] = useState<DailyAttendanceRecord[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [designations, setDesignations] = useState<Designation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [cutoffBanner, setCutoffBanner] = useState("");
   const [runningCutoff, setRunningCutoff] = useState(false);
+  const [recalcBanner, setRecalcBanner] = useState("");
 
   // Filters
   const [startDate, setStartDate] = useState(bounds.start);
@@ -71,14 +82,18 @@ export function DailyAttendancePage() {
     }
     setLoading(true);
     try {
-      const [recList, empList, deptList] = await Promise.all([
+      const [recList, empList, deptList, branchList, desigList] = await Promise.all([
         api.dailyAttendance({ start_date: startDate, end_date: endDate }),
         employees.length > 0 ? Promise.resolve(employees) : api.employeesList(),
         departments.length > 0 ? Promise.resolve(departments) : api.departments(),
+        branches.length > 0 ? Promise.resolve(branches) : api.branches(),
+        designations.length > 0 ? Promise.resolve(designations) : api.designations(),
       ]);
       setRecords(recList);
       if (employees.length === 0) setEmployees(empList);
       if (departments.length === 0) setDepartments(deptList);
+      if (branches.length === 0) setBranches(branchList);
+      if (designations.length === 0) setDesignations(desigList);
       setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load daily attendance");
@@ -139,6 +154,15 @@ export function DailyAttendancePage() {
     }
   }
 
+  async function handleRecalculated(result: RecalculateRangeResult) {
+    const skippedPart = result.skipped > 0 ? ` (${result.skipped} unscheduled skipped)` : "";
+    const failedPart = result.failed > 0 ? ` (${result.failed} failed)` : "";
+    setRecalcBanner(
+      `Recalculated ${result.days_recalculated} attendance record(s) across ${result.employees_processed} employee(s)${skippedPart}${failedPart}.`
+    );
+    await loadData();
+  }
+
   function statusBadgeVariant(status: string): "success" | "warning" | "danger" | "info" | "neutral" {
     if (status === "PRESENT") return "success";
     if (status === "HALF_DAY" || status === "NEEDS_REVIEW") return "warning";
@@ -193,7 +217,7 @@ export function DailyAttendancePage() {
                 size="sm"
                 onClick={() => setIsRecalcOpen(true)}
               >
-                Recalculate Day
+                Recalculate
               </Button>
             </>
           ) : null}
@@ -223,6 +247,26 @@ export function DailyAttendancePage() {
         >
           <CheckCircle2 size={16} />
           <span>{cutoffBanner}</span>
+        </div>
+      ) : null}
+
+      {recalcBanner ? (
+        <div
+          style={{
+            padding: "0.75rem 1rem",
+            borderRadius: "var(--radius)",
+            background: "var(--color-success-bg)",
+            border: "1px solid var(--color-success-border)",
+            color: "var(--color-success-fg)",
+            marginBottom: "1rem",
+            display: "flex",
+            alignItems: "center",
+            gap: "0.5rem",
+            fontSize: "0.875rem",
+          }}
+        >
+          <CheckCircle2 size={16} />
+          <span>{recalcBanner}</span>
         </div>
       ) : null}
 
@@ -360,11 +404,11 @@ export function DailyAttendancePage() {
         <EmptyState
           icon={<CalendarCheck size={36} />}
           title="No attendance records found"
-          description="No evaluated daily attendance records match this date range or filter. Use Recalculate Day or Run Cutoff to evaluate scheduled shifts."
+          description="No evaluated daily attendance records match this date range or filter. Use Recalculate or Run Cutoff to evaluate scheduled shifts."
           action={
             can("attendance.daily.recalculate")
               ? {
-                  label: "Recalculate Day",
+                  label: "Recalculate",
                   onClick: () => setIsRecalcOpen(true),
                 }
               : undefined
@@ -497,13 +541,17 @@ export function DailyAttendancePage() {
         employee={traceRecord ? employeeMap.get(traceRecord.employee_id) || null : null}
       />
 
-      {/* Recalculate Day Modal */}
+      {/* Recalculate Modal */}
       <RecalculateModal
         isOpen={isRecalcOpen}
         onClose={() => setIsRecalcOpen(false)}
         employees={employees}
-        defaultDate={istToday()}
-        onRecalculated={loadData}
+        branches={branches}
+        departments={departments}
+        designations={designations}
+        defaultDate={startDate}
+        defaultEndDate={endDate}
+        onRecalculated={handleRecalculated}
       />
     </div>
   );

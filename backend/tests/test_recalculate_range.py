@@ -1,0 +1,438 @@
+"""Tests for bulk attendance recalculation across a date range.
+
+These tests mock the database session and calculate_and_save_daily_attendance so
+the suite runs with `pytest --noconftest` (no conftest / real DB fixtures).
+"""
+
+from datetime import date
+from uuid import uuid4
+
+import pytest
+from pydantic import ValidationError
+
+from app.core.errors import ProblemError
+from app.modules.attendance.schemas import (
+    RecalculateRangeRequest,
+    RecalculateRangeResponse,
+)
+from app.modules.attendance.service import recalculate_attendance_range
+
+
+class _FakeNested:
+    async def __aenter__(self):
+        return None
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+
+class _FakeSession:
+    def __init__(self) -> None:
+        self.begin_nested_calls = 0
+
+    def begin_nested(self):
+        self.begin_nested_calls += 1
+        return _FakeNested()
+
+
+def _mk_request(**kwargs):
+    data = {"start_date": "2026-01-05", "end_date": "2026-01-07"}
+    data.update(kwargs)
+    return RecalculateRangeRequest(**data)
+
+
+async def _awaitable(value):
+    return value
+
+
+# ---------------------------------------------------------------------------
+# Schema validation
+# ---------------------------------------------------------------------------
+
+
+def test_recalculate_range_request_valid():
+    req = _mk_request()
+    assert req.start_date == date(2026, 1, 5)
+    assert req.end_date == date(2026, 1, 7)
+    assert req.employee_ids is None
+
+
+def test_recalculate_range_request_with_employee_ids():
+    ids = [uuid4(), uuid4()]
+    req = _mk_request(employee_ids=ids)
+    assert req.employee_ids == ids
+
+
+def test_recalculate_range_request_employee_ids_must_be_non_empty():
+    with pytest.raises(ValidationError):
+        _mk_request(employee_ids=[])
+
+
+def test_recalculate_range_request_end_before_start():
+    with pytest.raises(ValidationError):
+        _mk_request(start_date="2026-01-10", end_date="2026-01-05")
+
+
+def test_recalculate_range_request_max_62_days():
+    # 63-day delta is rejected
+    with pytest.raises(ValidationError):
+        _mk_request(start_date="2026-01-01", end_date="2026-03-05")
+    # exactly 62 days is allowed
+    req = _mk_request(start_date="2026-01-01", end_date="2026-03-04")
+    assert (req.end_date - req.start_date).days == 62
+
+
+def test_recalculate_range_response_fields():
+    resp = RecalculateRangeResponse(
+        start_date=date(2026, 1, 5),
+        end_date=date(2026, 1, 7),
+        employees_processed=2,
+        days_recalculated=6,
+        failed=0,
+    )
+    assert resp.start_date == date(2026, 1, 5)
+    assert resp.end_date == date(2026, 1, 7)
+    assert resp.employees_processed == 2
+    assert resp.days_recalculated == 6
+    assert resp.failed == 0
+
+
+def test_recalculate_range_request_designation_ids_must_be_non_empty():
+    with pytest.raises(ValidationError):
+        _mk_request(designation_ids=[])
+
+
+# ---------------------------------------------------------------------------
+# recalculate_attendance_range behavior
+# ---------------------------------------------------------------------------
+
+
+def _install_calculate_fake(monkeypatch, boom_on=None):
+    """Stub calculate_and_save_daily_attendance. Returns the call list."""
+    calc_calls = []
+
+    async def fake_calculate(session, tenant_id, employee_id, calendar_date, **kwargs):
+        calc_calls.append((employee_id, calendar_date))
+        if boom_on is not None and (employee_id, calendar_date) == boom_on:
+            raise RuntimeError("evaluation failed")
+
+    monkeypatch.setattr(
+        "app.modules.attendance.service.calculate_and_save_daily_attendance",
+        fake_calculate,
+    )
+    return calc_calls
+
+
+async def test_recalculate_all_active_employees(monkeypatch):
+    e1, e2 = uuid4(), uuid4()
+    calc_calls = _install_calculate_fake(monkeypatch)
+
+    listed_calls = []
+
+    async def fake_list_active(session, tenant_id, **_kwargs):
+        listed_calls.append((session, tenant_id))
+        return {e1, e2}
+
+    monkeypatch.setattr(
+        "app.modules.employees.repository.list_active_employee_ids", fake_list_active
+    )
+
+    session = _FakeSession()
+    tenant_id = uuid4()
+    result = await recalculate_attendance_range(
+        session, tenant_id, date(2026, 1, 5), date(2026, 1, 7)
+    )
+
+    # list_active_employee_ids is fetched with (session, tenant_id) only
+    assert listed_calls == [(session, tenant_id)]
+    # 3 days x 2 employees = 6 evaluations, each in its own nested transaction
+    assert session.begin_nested_calls == 6
+    assert len(calc_calls) == 6
+    assert {emp for emp, _ in calc_calls} == {e1, e2}
+    assert {d for _, d in calc_calls} == {date(2026, 1, 5), date(2026, 1, 6), date(2026, 1, 7)}
+    assert result == {
+        "start_date": date(2026, 1, 5),
+        "end_date": date(2026, 1, 7),
+        "employees_processed": 2,
+        "days_recalculated": 6,
+        "failed": 0,
+        "skipped": 0,
+    }
+
+
+async def test_recalculate_individual_failures_do_not_abort_batch(monkeypatch):
+    e1, e2 = uuid4(), uuid4()
+    calc_calls = _install_calculate_fake(monkeypatch, boom_on=(e2, date(2026, 1, 6)))
+
+    async def fake_list_active(session, tenant_id, **_kwargs):
+        return {e1, e2}
+
+    monkeypatch.setattr(
+        "app.modules.employees.repository.list_active_employee_ids", fake_list_active
+    )
+
+    session = _FakeSession()
+    tenant_id = uuid4()
+    result = await recalculate_attendance_range(
+        session,
+        tenant_id,
+        date(2026, 1, 5),
+        date(2026, 1, 6),
+    )
+
+    # e2 on 2026-01-06 fails; everything else succeeds
+    assert result == {
+        "start_date": date(2026, 1, 5),
+        "end_date": date(2026, 1, 6),
+        "employees_processed": 2,
+        "days_recalculated": 3,
+        "failed": 1,
+        "skipped": 0,
+    }
+    assert session.begin_nested_calls == 4
+    assert (e2, date(2026, 1, 6)) in calc_calls
+
+
+async def test_recalculate_404_problem_error_increments_skipped_not_failed(monkeypatch):
+    e1 = uuid4()
+    calc_calls = []
+
+    async def fake_calculate(session, tenant_id, employee_id, calendar_date, **kwargs):
+        calc_calls.append((employee_id, calendar_date))
+        if (employee_id, calendar_date) == (e1, date(2026, 1, 6)):
+            raise ProblemError(
+                status=422,
+                title="Unscheduled shift evaluation",
+                detail=f"No scheduled shift found for employee {employee_id} on {calendar_date}. Roster materialization must be run before attendance evaluation.",
+            )
+
+    monkeypatch.setattr(
+        "app.modules.attendance.service.calculate_and_save_daily_attendance",
+        fake_calculate,
+    )
+
+    async def fake_list_active(session, tenant_id, **_kwargs):
+        return {e1}
+
+    monkeypatch.setattr(
+        "app.modules.employees.repository.list_active_employee_ids", fake_list_active
+    )
+
+    session = _FakeSession()
+    tenant_id = uuid4()
+    result = await recalculate_attendance_range(
+        session,
+        tenant_id,
+        date(2026, 1, 5),
+        date(2026, 1, 6),
+    )
+
+    # 2 evaluations; the 422 with title "Unscheduled shift evaluation" on 2026-01-06 is skipped, not failed
+    assert result == {
+        "start_date": date(2026, 1, 5),
+        "end_date": date(2026, 1, 6),
+        "employees_processed": 1,
+        "days_recalculated": 1,
+        "failed": 0,
+        "skipped": 1,
+    }
+    assert session.begin_nested_calls == 2
+    assert calc_calls == [(e1, date(2026, 1, 5)), (e1, date(2026, 1, 6))]
+
+
+async def test_recalculate_explicit_employee_ids(monkeypatch):
+    e1 = uuid4()
+    calc_calls = _install_calculate_fake(monkeypatch)
+
+    listed_calls = []
+
+    async def fake_list_active(session, tenant_id, **_kwargs):
+        listed_calls.append((session, tenant_id))
+        return {e1}
+
+    monkeypatch.setattr(
+        "app.modules.employees.repository.list_active_employee_ids", fake_list_active
+    )
+
+    session = _FakeSession()
+    tenant_id = uuid4()
+    result = await recalculate_attendance_range(
+        session, tenant_id, date(2026, 1, 5), date(2026, 1, 5), employee_ids=[e1]
+    )
+
+    # list_active_employee_ids is consulted to validate/filter explicit ids
+    assert len(listed_calls) == 1
+    assert session.begin_nested_calls == 1
+    assert calc_calls == [(e1, date(2026, 1, 5))]
+    assert result == {
+        "start_date": date(2026, 1, 5),
+        "end_date": date(2026, 1, 5),
+        "employees_processed": 1,
+        "days_recalculated": 1,
+        "failed": 0,
+        "skipped": 0,
+    }
+
+
+async def test_recalculate_explicit_empty_employee_ids(monkeypatch):
+    _install_calculate_fake(monkeypatch)
+
+    session = _FakeSession()
+    tenant_id = uuid4()
+    result = await recalculate_attendance_range(
+        session, tenant_id, date(2026, 1, 5), date(2026, 1, 7), employee_ids=[]
+    )
+
+    assert result == {
+        "start_date": date(2026, 1, 5),
+        "end_date": date(2026, 1, 7),
+        "employees_processed": 0,
+        "days_recalculated": 0,
+        "failed": 0,
+        "skipped": 0,
+    }
+    assert session.begin_nested_calls == 0
+
+
+async def test_service_returns_date_objects(monkeypatch):
+    _install_calculate_fake(monkeypatch)
+
+    async def fake_list_active(session, tenant_id, **_kwargs):
+        return set()
+
+    monkeypatch.setattr(
+        "app.modules.employees.repository.list_active_employee_ids", fake_list_active
+    )
+
+    session = _FakeSession()
+    tenant_id = uuid4()
+    result = await recalculate_attendance_range(
+        session, tenant_id, date(2026, 2, 1), date(2026, 2, 1)
+    )
+    assert result["start_date"] == date(2026, 2, 1)
+    assert result["end_date"] == date(2026, 2, 1)
+    assert isinstance(result["start_date"], date)
+
+
+async def test_service_filters_by_branch_ids(monkeypatch):
+    calc_calls = _install_calculate_fake(monkeypatch)
+    b1, b2 = uuid4(), uuid4()
+
+    seen_kwargs = []
+
+    async def fake_list_active(session, tenant_id, **kwargs):
+        seen_kwargs.append(kwargs)
+        return {uuid4()}
+
+    monkeypatch.setattr(
+        "app.modules.employees.repository.list_active_employee_ids", fake_list_active
+    )
+
+    session = _FakeSession()
+    tenant_id = uuid4()
+    await recalculate_attendance_range(
+        session,
+        tenant_id,
+        date(2026, 1, 5),
+        date(2026, 1, 5),
+        branch_ids=[b1, b2],
+    )
+
+    assert seen_kwargs == [{"branch_ids": [b1, b2], "department_ids": None, "designation_ids": None}]
+    assert len(calc_calls) == 1
+
+
+async def test_service_filters_by_department_ids(monkeypatch):
+    _install_calculate_fake(monkeypatch)
+    d1 = uuid4()
+
+    seen_kwargs = []
+
+    async def fake_list_active(session, tenant_id, **kwargs):
+        seen_kwargs.append(kwargs)
+        return set()
+
+    monkeypatch.setattr(
+        "app.modules.employees.repository.list_active_employee_ids", fake_list_active
+    )
+
+    session = _FakeSession()
+    tenant_id = uuid4()
+    await recalculate_attendance_range(
+        session,
+        tenant_id,
+        date(2026, 1, 5),
+        date(2026, 1, 5),
+        department_ids=[d1],
+    )
+
+    assert seen_kwargs == [
+        {"branch_ids": None, "department_ids": [d1], "designation_ids": None}
+    ]
+
+
+async def test_service_filters_by_designation_ids(monkeypatch):
+    _install_calculate_fake(monkeypatch)
+    des1 = uuid4()
+
+    seen_kwargs = []
+
+    async def fake_list_active(session, tenant_id, **kwargs):
+        seen_kwargs.append(kwargs)
+        return set()
+
+    monkeypatch.setattr(
+        "app.modules.employees.repository.list_active_employee_ids", fake_list_active
+    )
+
+    session = _FakeSession()
+    tenant_id = uuid4()
+    await recalculate_attendance_range(
+        session,
+        tenant_id,
+        date(2026, 1, 5),
+        date(2026, 1, 5),
+        designation_ids=[des1],
+    )
+
+    assert seen_kwargs == [
+        {"branch_ids": None, "department_ids": None, "designation_ids": [des1]}
+    ]
+
+
+async def test_service_preserves_order_when_employee_ids_provided(monkeypatch):
+    calc_calls = _install_calculate_fake(monkeypatch)
+    e1, e2, e3 = uuid4(), uuid4(), uuid4()
+    seen_kwargs = []
+
+    async def fake_list_active(session, tenant_id, **kwargs):
+        seen_kwargs.append(kwargs)
+        return {e1, e2, e3}
+
+    monkeypatch.setattr(
+        "app.modules.employees.repository.list_active_employee_ids", fake_list_active
+    )
+
+    session = _FakeSession()
+    tenant_id = uuid4()
+    b1 = uuid4()
+    # explicit order e2, e1, e3 must be preserved (not sorted)
+    await recalculate_attendance_range(
+        session,
+        tenant_id,
+        date(2026, 1, 5),
+        date(2026, 1, 5),
+        employee_ids=[e2, e1, e3],
+        branch_ids=[b1],
+    )
+
+    assert seen_kwargs == [
+        {
+            "employee_ids": [e2, e1, e3],
+            "branch_ids": [b1],
+            "department_ids": None,
+            "designation_ids": None,
+        }
+    ]
+    assert calc_calls == [(e2, date(2026, 1, 5)), (e1, date(2026, 1, 5)), (e3, date(2026, 1, 5))]
+    assert session.begin_nested_calls == 3
