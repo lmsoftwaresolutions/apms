@@ -142,6 +142,7 @@ async def test_shift_template_linkage_and_delete_protection(seeded_tenants: tupl
         # Create employee referencing policy
         from app.models.branch import Branch
         from app.models.department import Department
+        from app.models.employee import Employee
         from app.modules.employees.schemas import EmployeeCreate
         from app.modules.employees.service import create_employee
         branch = await session.scalar(select(Branch).where(Branch.tenant_id == tenant_a.id))
@@ -173,7 +174,7 @@ async def test_shift_template_linkage_and_delete_protection(seeded_tenants: tupl
         await set_tenant(session, tenant_a.id)
         retired = await get_policy(session, tenant_a.id, pol_id)
         assert retired.deleted_at is not None
-        linked = await session.get(type(emp), emp.id)
+        linked = await session.get(Employee, emp.id)
         assert linked is not None
         assert linked.policy_id == pol_id
 
@@ -264,6 +265,8 @@ async def test_employee_out_exposes_policy_id(seeded_tenants: tuple[Tenant, Tena
             name="Employee Out Policy",
             late_arrival_allow_minutes=73,
             early_departure_allow_minutes=41,
+            half_day_work_duration_minutes=240,
+            full_day_work_duration_minutes=480,
             ot_minimum_minutes=999,
             is_active=True,
             created_at=now,
