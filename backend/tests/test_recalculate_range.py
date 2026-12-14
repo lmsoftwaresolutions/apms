@@ -436,3 +436,46 @@ async def test_service_preserves_order_when_employee_ids_provided(monkeypatch):
     ]
     assert calc_calls == [(e2, date(2026, 1, 5)), (e1, date(2026, 1, 5)), (e3, date(2026, 1, 5))]
     assert session.begin_nested_calls == 3
+
+
+async def test_recalculate_range_replay_skips_a_current_day(monkeypatch):
+    employee_id = uuid4()
+    calc_calls = _install_calculate_fake(monkeypatch)
+
+    async def fake_list_active(session, tenant_id, **_kwargs):
+        return {employee_id}
+
+    async def already_current(session, tenant_id, employee_id, calendar_date):
+        return True
+
+    monkeypatch.setattr(
+        "app.modules.employees.repository.list_active_employee_ids", fake_list_active
+    )
+    monkeypatch.setattr("app.modules.attendance.service._day_is_current", already_current)
+
+    result = await recalculate_attendance_range(
+        _FakeSession(),
+        uuid4(),
+        date(2026, 1, 5),
+        date(2026, 1, 5),
+        only_if_stale=True,
+    )
+
+    assert calc_calls == []
+    assert result["days_recalculated"] == 0
+    assert result["skipped"] == 1
+
+
+async def test_recalculate_day_if_stale_skips_a_replay(monkeypatch):
+    from app.modules.attendance.service import recalculate_day_if_stale
+
+    calc_calls = _install_calculate_fake(monkeypatch)
+
+    async def already_current(session, tenant_id, employee_id, calendar_date):
+        return True
+
+    monkeypatch.setattr("app.modules.attendance.service._day_is_current", already_current)
+    changed = await recalculate_day_if_stale(_FakeSession(), uuid4(), uuid4(), date(2026, 1, 5))
+
+    assert changed is False
+    assert calc_calls == []

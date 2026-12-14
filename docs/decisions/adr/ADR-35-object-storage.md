@@ -4,7 +4,7 @@
 PROPOSED
 
 ## Context & Problem Statement
-Coming releases produce files that do not belong in PostgreSQL: payslip PDFs (R4), CCTV evidence frames (R6), HR documents (R8), plus tenant logos and muster exports today. A face punch does not upload the face image (`Q28`). India data residency is CONFIRMED (`ARCH-07`).
+Coming releases produce files that do not belong in PostgreSQL: payslip PDFs (R3), CCTV evidence frames (R6), HR documents (R8), plus tenant logos and muster exports today. A face punch does not upload the face image (`Q28`). India data residency is CONFIRMED (`ARCH-07`).
 
 ## Decision Drivers
 - India residency and encryption at rest.

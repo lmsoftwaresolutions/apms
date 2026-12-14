@@ -1,7 +1,10 @@
-"""Celery entry for the shift-cutoff schedule.
+"""Celery entry for attendance jobs.
 
 Run one beat process. A second beat would enqueue the same cutoff twice.
-The task only calls `run_cutoff_all_tenants`; it does not calculate a day.
+`attendance.run_cutoff` calls `run_cutoff_all_tenants` and does not calculate a day.
+`attendance.recalculate_days` and `attendance.recalculate_range` evaluate days
+after the punch rows are committed. A day that already matches its punches is
+not evaluated again.
 """
 
 import asyncio
@@ -46,6 +49,48 @@ def run_scheduled_cutoff() -> dict[str, int]:
     async def _run() -> dict[str, int]:
         try:
             return await run_cutoff_all_tenants()
+        finally:
+            await close_worker_engines()
+
+    return asyncio.run(_run())
+
+
+@celery_app.task(name="attendance.recalculate_days")
+def recalculate_days_task(tenant_id: str, days: list[list[str]]) -> dict[str, int]:
+    from app.workers.attendance_jobs import run_recalculate_days
+
+    async def _run() -> dict[str, int]:
+        try:
+            return await run_recalculate_days(tenant_id, days)
+        finally:
+            await close_worker_engines()
+
+    return asyncio.run(_run())
+
+
+@celery_app.task(name="attendance.recalculate_range")
+def recalculate_range_task(
+    tenant_id: str,
+    start_date: str,
+    end_date: str,
+    employee_ids: list[str] | None,
+    branch_ids: list[str] | None,
+    department_ids: list[str] | None,
+    designation_ids: list[str] | None,
+) -> dict[str, int]:
+    from app.workers.attendance_jobs import run_recalculate_range
+
+    async def _run() -> dict[str, int]:
+        try:
+            return await run_recalculate_range(
+                tenant_id,
+                start_date,
+                end_date,
+                employee_ids,
+                branch_ids,
+                department_ids,
+                designation_ids,
+            )
         finally:
             await close_worker_engines()
 

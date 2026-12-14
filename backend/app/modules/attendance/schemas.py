@@ -91,3 +91,10 @@ class RecalculateRangeResponse(BaseModel):
     days_recalculated: int
     failed: int
     skipped: int = 0
+
+
+class RecalculateRangeAccepted(BaseModel):
+    job_id: str
+    status: str
+    start_date: date
+    end_date: date

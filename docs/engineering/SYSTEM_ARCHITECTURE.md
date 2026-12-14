@@ -1,6 +1,6 @@
 # System architecture
 
-Engineering view of the system today and the target for Releases 2–3. Product boundaries stay in [`CONTEXT.md`](../../CONTEXT.md) §2 and §3; release plan in §11. Stack: Python 3.12 FastAPI, PostgreSQL 16 RLS, Redis + Celery or ARQ (R2), React 19 TypeScript Vite (web), React Native / Expo (mobile, R3), S3-compatible object storage (R2), Edge agent, Docker Compose locally.
+Engineering view of the system today and the target for Releases 2–4. Product boundaries stay in [`CONTEXT.md`](../../CONTEXT.md) §2 and §3; release plan in §11. Stack: Python 3.12 FastAPI, PostgreSQL 16 RLS, Redis + Celery (R2), React 19 TypeScript Vite (web), React Native / Expo (mobile, R4, after payroll), S3-compatible object storage (R2), Edge agent, Docker Compose locally. The API is built so that later phone client can call it.
 
 ## System context
 
@@ -9,7 +9,7 @@ flowchart TB
   platformAdmin[PlatformAdmin]
   supervisor[ShiftSupervisor]
   owner[Owner]
-  employee[EmployeeMobile_R3]
+  employee[EmployeeMobile_R4]
   devices[DevicesAndFiles]
   apms[APMS_WebAndAPI]
   workers[AttendanceWorkers]
@@ -27,7 +27,7 @@ flowchart TB
   workers --> db
 ```
 
-Platform admins use the platform console (R2). Supervisors and owners use the tenant web app; employees will also use the mobile app (R3). Devices and files enter through adapters. The edge agent buffers site devices. Workers compute attendance (today inline in the ingest request; moved to the job queue in R2). Payroll workers arrive in R4.
+Platform admins use the platform console (R2). Sign-in there does not require MFA. Supervisors and owners use the tenant web app; employees will also use the mobile app (R4, after payroll). Devices and files enter through adapters. The edge agent buffers site devices. After a punch is stored, a Celery job evaluates the day. Payroll workers arrive in R3.
 
 ## Containers
 
@@ -35,10 +35,10 @@ Platform admins use the platform console (R2). Supervisors and owners use the te
 flowchart LR
   web[ReactTenantApp]
   console[PlatformConsole_R2]
-  mobile[ReactNativeApp_R3]
+  mobile[ReactNativeApp_R4]
   api[FastAPI]
   redis[(Redis_R2)]
-  worker[CeleryOrARQ_R2]
+  worker[Celery]
   pg[(PostgreSQL16)]
   store[(ObjectStorage_R2)]
   web --> api
@@ -61,7 +61,7 @@ flowchart LR
   calculate[AttendanceCalculate]
   explain[ExplanationTrace]
   act[SupervisorAct]
-  payroll[Payroll_R4]
+  payroll[Payroll_R3]
   capture --> calculate --> explain --> act
   explain -.-> payroll
 ```
@@ -92,8 +92,8 @@ Login uses `iam_lookup_user` (security definer) so the lookup is not blocked by 
 | IAM, roles, permissions, branches, departments, designations | Implemented |
 | Employees + PII vault, shifts, roster, punch ingest (ZKTeco, eTimeOffice, CSV), attendance engine, employee-linked policy hours, regularization, leave, OT hours, muster, ESS web | Implemented (#87) |
 | Edge agent | Optional site program (`python -m edge_agent`). Reads a TCP 4370 terminal that cannot reach APMS, through the current buffer command, queues punches, and uploads them when that computer has a link. Not part of the cloud stack. A real-terminal trial, the ingest test, and an installer are still open. Device heartbeat is still R2 phase 2.6 |
-| Job queue (Redis + worker) | Cutoff beat only (Celery, every 15 minutes). Ingest and `recalculate-range` still run in the request. Moving them is R2 phase 2.1 (`ADR-11`) |
+| Job queue (Redis + worker) | Celery. Cutoff beat every 15 minutes. Ingest enqueues `attendance.recalculate_days` after the punch commits. `POST /api/v1/attendance/recalculate-range` returns 202 and `attendance.recalculate_range` evaluates the range. A current day is not evaluated again. Exports are still in the request (rest of phase 2.1, `ADR-11`) |
 | Platform console, plans, flags, editions | Not built — R2 (`ADR-32`, `ADR-33`) |
 | Object storage | Not built — R2 (`ADR-35`) |
-| Mobile app | Not built — R3 (`ADR-34`) |
-| Payroll | R4 |
+| Mobile app | Not built — R4, after payroll (`ADR-34`). APIs built before then stay callable from that app |
+| Payroll | R3, on the web. Phone payslips wait for R4 |

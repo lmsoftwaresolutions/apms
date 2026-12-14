@@ -4,7 +4,7 @@
 PROPOSED (React Native itself is CONFIRMED by `Q29`; this ADR proposes the toolchain and structure)
 
 ## Context & Problem Statement
-Release 3 delivers the mobile app: ESS, selfie punch with liveness, geofence, offline queue, push (`MOB-01`–`MOB-07`). Release 5 adds background live tracking for field staff. The team already writes React + TypeScript.
+Release 4 delivers the mobile app, after payroll (R3): ESS, payslips, selfie punch with liveness, geofence, offline queue, push (`MOB-01`–`MOB-07`). R2 and R3 keep tenant and employee APIs usable by that app. Release 5 adds background live tracking for field staff. The team already writes React + TypeScript.
 
 ## Decision Drivers
 - Reuse TypeScript skills and API types from the web app.

@@ -31,6 +31,14 @@ async def get_session() -> AsyncIterator[AsyncSession]:
         except Exception:
             await session.rollback()
             raise
+        else:
+            from app.modules.attendance.recalc_queue import take_pending_recalc
+
+            pending = take_pending_recalc(session)
+            if pending:
+                from app.workers.attendance_jobs import enqueue_recalc_days
+
+                enqueue_recalc_days(pending)
 
 
 async def get_current_user(

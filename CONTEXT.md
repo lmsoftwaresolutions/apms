@@ -1,6 +1,6 @@
 # APMS — Master Context (Single Source of Truth)
 
-> **Status:** Authoritative | **Phase:** Release 1 (Attendance Core) largely built → Release 2 (Platform Foundation) next | **Market:** India-first  
+> **Status:** Authoritative | **Phase:** Release 1 (Attendance Core) largely built → Release 2 phase 2.1 (job queue) in progress | **Market:** India-first  
 > **Last direction review:** 2026-11-29 (PO decisions `Q24`–`Q27` and `Q29`; `Q28` is the Android face terminal)  
 > **Precedence:** `CONTEXT.md` > `docs/product/SRS.md` > `docs/requirements/BUSINESS_RULES.md` > `docs/GLOSSARY.md` > other docs  
 > **Glossary:** [`docs/GLOSSARY.md`](docs/GLOSSARY.md) — Master domain & codebase terminology index  
@@ -127,7 +127,7 @@ Stack (CONFIRMED): Python 3.12+ FastAPI · PostgreSQL 16+ · Redis · Celery/ARQ
 
 Stack additions (RECOMMENDED, ADRs PROPOSED): Expo for the React Native app (`ADR-34`) · S3-compatible object storage for documents and CCTV evidence (`ADR-35`) · PostGIS when live tracking arrives (Release 5). Branch geofence is already in the current release.
 
-As built today: FastAPI, PostgreSQL RLS, React web, Edge buffer, and a Celery beat that runs the shift-cutoff rollup through Redis every 15 minutes. Punch ingest still recalculates attendance inside the request. The rest of the job queue (`ADR-11`: moving recalculation and exports off the request) remains Release 2.
+As built today: FastAPI, PostgreSQL RLS, React web, Edge buffer, and Celery on Redis. The shift-cutoff beat runs every 15 minutes. Punch ingest stores the punch, then a worker evaluates the day. `POST /api/v1/attendance/recalculate-range` returns before that work runs. Exports are still computed in the request (`ADR-11`, remainder of Release 2 phase 2.1).
 
 Style: **Modular monolith** (ADR-01); scale by splitting workers (ingest / attendance / payroll / analytics), not premature microservices.
 
@@ -362,7 +362,7 @@ Packs are the **plans** a platform admin assigns per tenant (M02); editions (§1
 | Q24 | Industry editions = workforce product in the industry's language; no industry ERP (patients, fees, exams) | CONFIRMED |
 | Q25 | Identity: workforce platform first → full HRMS after payroll | CONFIRMED |
 | Q26 | Platform admin console with UI manages tenants, editions, plans, feature flags | CONFIRMED |
-| Q27 | Release order: R2 Platform Foundation → R3 Mobile → R4 Payroll (R5+ order RECOMMENDED) | CONFIRMED |
+| Q27 | Release order: R2 Platform Foundation → R3 Payroll → R4 Mobile App (R5+ order RECOMMENDED). PO revised 2026-12-14: finish payroll before the React Native app. Platform console MFA is not required | CONFIRMED |
 | Q29 | Mobile app built in React Native | CONFIRMED |
 | Q30 | Launch editions for R2 (proposed Factory, Hospital, Education, Office) | OPEN — PO to decide |
 | Q31 | Edition change after go-live: platform admin only, audited, history untouched | CONFIRMED |
@@ -413,29 +413,29 @@ Formulas: `docs/requirements/BUSINESS_RULES.md`. ADR index: `docs/decisions/DECI
 | Supervisor live board: who is in / late / missing on this shift | **Not built** (punch stream exists) |
 
 ### Not in Release 1
-- Platform admin console, plans, flags, editions → Release 2
-- React Native employee app → Release 3. Branch geofence and the Android face terminal stay in the current release (`Q28`)
-- Payroll, PF/ESI/PT/TDS, payslips, bank files → Release 4
+- Platform admin console, plans, flags, editions → Release 2. Platform sign-in does not require MFA
+- Payroll, PF/ESI/PT/TDS, payslips on the web, bank files, employee khata → Release 3. The API stays usable by a later phone client
+- React Native employee app → Release 4, after payroll. Branch geofence and the Android face terminal stay in the current release (`Q28`)
 - Live tracking → Release 5 · CCTV → Release 6 · student attendance, RFID, kiosk, more OEMs → Release 7 · HRMS → Release 8
 - Multi-entity, SSO, WhatsApp, analytics beyond the muster, AI rostering → Later
 
 ## 11. Release plan (roadmap)
 
-Order of R2 → R3 → R4 is **CONFIRMED** (`Q27`). Order from R5 onward is **RECOMMENDED** — revisit after R4.
+Order of R2 → R3 Payroll → R4 Mobile App is **CONFIRMED** (`Q27`, revised by the PO on 2026-12-14). Build the web and its APIs so the phone app can use them; do not start that app until payroll is done. Platform console MFA is not required. Order from R5 onward is **RECOMMENDED** — revisit after R4.
 
 | Release | Name | Scope | Outcome | Status |
 | :--- | :--- | :--- | :--- | :--- |
 | **R1** | Attendance Core | §10 | Explainable paid day on the customer's own devices | Built except live board + device heartbeat |
-| **R2** | Platform Foundation | M01 platform admin console + tenant lifecycle · M02 plans & feature flags · M22 editions (Factory, Hospital, Education, Office) · Redis job queue (`ADR-11`) · object storage (`ADR-35`) · shared TypeScript API client for web + mobile · R1 leftovers (live board, heartbeat) | Onboard a hospital, school, factory or office tenant from the console and each sees its own app | **Next** |
-| **R3** | Mobile App | M19 React Native app (`Q29`): ESS, an on-device match that submits one punch with geo and the match outcome, offline queue, push. The punch does not carry the face image or template. Branch geofence already gates the current mobile punch | Employees self-serve from their phone | Planned |
-| **R4** | Payroll | M12 OT pay, M13 allowances, M14 payroll wizard, EPF/ESI/PT/LWF/TDS, payslips (web + mobile), bank/Tally export, employee khata for advances, loans, and settled amounts (`PAY-08`) | Exact-paisa India payroll | Planned |
+| **R2** | Platform Foundation | M01 platform admin console + tenant lifecycle (MFA not required) · M02 plans & feature flags · M22 editions (Factory, Hospital, Education, Office) · Redis job queue (`ADR-11`) · object storage (`ADR-35`) · shared TypeScript API client for web now and mobile in R4 · R1 leftovers (live board, heartbeat) | Onboard a hospital, school, factory or office tenant from the console and each sees its own app | **In progress** (phase 2.1) |
+| **R3** | Payroll | M12 OT pay, M13 allowances, M14 payroll wizard, EPF/ESI/PT/LWF/TDS, payslips on the web, bank/Tally export, employee khata for advances, loans, and settled amounts (`PAY-08`). Phone payslips wait for R4 | Exact-paisa India payroll | Planned |
+| **R4** | Mobile App | M19 React Native app (`Q29`): ESS, payslips, an on-device match that submits one punch with geo and the match outcome, offline queue, push. The punch does not carry the face image or template. Branch geofence already gates the current mobile punch | Employees self-serve from their phone | Planned, after R3 |
 | **R5** | Field & Live Tracking | M20 L1–L4 tracking for sales/field staff during duty hours, live map, visit logs; PostGIS | Managers see where field staff are, with consent | RECOMMENDED |
 | **R6** | CCTV Attendance | Edge CCTV service (RTSP/ONVIF, local face match) → `adapter.cctv_frame` | Office/plant cameras mark attendance; cloud gets events only | RECOMMENDED |
 | **R7** | Industry Depth | M23 student attendance + timetables, hospital duty packs, retail/security editions, RFID, kiosk, Matrix/Hikvision adapters | Editions feel native, not just relabelled | RECOMMENDED |
 | **R8** | Full HRMS | H01–H10, M18 workflows depth, M21 lifecycle automation | Workforce platform becomes a full HRMS | RECOMMENDED |
 | Later | — | SSO/SCIM, WhatsApp, analytics beyond muster, non-India payroll (`Q20`) | Command / enterprise | DEFERRED |
 
-**Release 1 DoD (was "MVP DoD"):** RLS isolation · no punch drops · deterministic recalc · explanation trace every day · alternate punch path enabled · biometric consent/notice logged. **Release 4 adds:** paisa-exact statutory vectors.
+**Release 1 DoD (was "MVP DoD"):** RLS isolation · no punch drops · deterministic recalc · explanation trace every day · alternate punch path enabled · biometric consent/notice logged. **Release 3 adds:** paisa-exact statutory vectors.
 
 **Every release DoD also requires:** feature behind its M02 flag · edition labels used (no hardcoded industry words) · works for all four launch editions · docs in §13 updated in the same PR.
 

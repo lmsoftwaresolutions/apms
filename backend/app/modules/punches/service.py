@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 import hashlib
 import json
 from typing import Any
@@ -16,8 +16,7 @@ from app.adapters.zkteco import ZKTecoADMSAdapter
 from app.core.errors import ProblemError
 from app.models.iam import Tenant
 from app.models.punch import DeviceUserMap, PunchEvent, RawEnvelope
-from app.modules.attendance.cutoff import record_rollup_failure
-from app.modules.attendance.service import calculate_and_save_daily_attendance
+from app.modules.attendance.recalc_queue import remember_recalc_day
 from app.modules.privacy.repository import latest_consent_action
 from app.modules.punches.face_terminal import FACE_SOURCE, face_punch_block_reason
 from app.modules.punches.repository import (
@@ -238,24 +237,15 @@ async def process_and_ingest_punches(
     if events_to_insert:
         await insert_punch_events(session, events_to_insert)
 
-        # 5. Auto-trigger attendance recalculation for affected dates (ENH-03)
-        affected_dates: set[tuple[UUID, date]] = set()
-        for p in events_to_insert:
-            if p.status == "ACTIVE":
-                cal_date = p.punch_time.astimezone(IST).date()
-                affected_dates.add((p.employee_id, cal_date))
-
-        for emp_id, cal_date in affected_dates:
-            try:
-                async with session.begin_nested():
-                    await calculate_and_save_daily_attendance(
-                        session=session,
-                        tenant_id=tenant_id,
-                        employee_id=emp_id,
-                        calendar_date=cal_date,
-                    )
-            except Exception as exc:
-                await record_rollup_failure(session, tenant_id, emp_id, cal_date, exc)
+        # The worker evaluates these days after this session commits (NFR-06).
+        for event in events_to_insert:
+            if event.status == "ACTIVE" and event.employee_id is not None:
+                remember_recalc_day(
+                    session,
+                    tenant_id,
+                    event.employee_id,
+                    event.punch_time.astimezone(IST).date(),
+                )
 
     return PunchIngestResult(
         raw_envelope_id=envelope.id,

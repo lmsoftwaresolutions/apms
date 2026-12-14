@@ -51,7 +51,7 @@ External line the product owns:
 **Confirmed for product direction**
 
 - Multi-tenant web SaaS; PostgreSQL RLS; React admin/ops UI; FastAPI backend; React Native mobile app (see repo `CONTEXT.md`).
-- Release order (`Q27`): current attendance core, including branch geofence and the Android face terminal (`Q28`) → R2 platform console, plans, flags, editions → R3 React Native app → R4 payroll → later field tracking, CCTV, industry depth, full HRMS (`CONTEXT.md` §11).
+- Release order (`Q27`, revised 2026-12-14): current attendance core, including branch geofence and the Android face terminal (`Q28`) → R2 platform console, plans, flags, editions → R3 payroll on the web → R4 React Native app → later field tracking, CCTV, industry depth, full HRMS (`CONTEXT.md` §11). APIs built before R4 stay usable by that app. Platform console MFA is not required.
 - Industry editions change words, menus, dashboards, and defaults — never the attendance or payroll math.
 - Processor separation: adapters ≠ attendance ≠ payroll ≠ analytics; append-only punches; explanation traces; no cloud raw biometric templates.
 - First UI priority: live shift presence / lateness for supervisors; then owner-level visibility up the hierarchy.

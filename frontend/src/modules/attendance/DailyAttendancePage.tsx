@@ -155,11 +155,10 @@ export function DailyAttendancePage() {
   }
 
   async function handleRecalculated(result: RecalculateRangeResult) {
-    const skippedPart = result.skipped > 0 ? ` (${result.skipped} unscheduled skipped)` : "";
-    const failedPart = result.failed > 0 ? ` (${result.failed} failed)` : "";
-    setRecalcBanner(
-      `Recalculated ${result.days_recalculated} attendance record(s) across ${result.employees_processed} employee(s)${skippedPart}${failedPart}.`
-    );
+    const span = result.start_date === result.end_date
+      ? result.start_date
+      : `${result.start_date} to ${result.end_date}`;
+    setRecalcBanner(`Recalculation queued for ${span}. The register updates after the job finishes.`);
     await loadData();
   }
 

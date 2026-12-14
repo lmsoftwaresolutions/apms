@@ -27,8 +27,8 @@ Release order and status live in `CONTEXT.md` §11. Summary:
 | :--- | :--- |
 | R1 Attendance Core | §4.1 CAP-01–07 and CAP-11, including the Android face terminal and branch geofence, §4.2, §4.3, §4.4, §4.6 ANA-01, §4.7, §4.8 |
 | R2 Platform Foundation | §4.9 PLT-08–14, §4.10 EDN-01–06, NFR-06 |
-| R3 Mobile App | §4.11 MOB-01–07 |
-| R4 Payroll | §4.5 PAY-01–08 |
+| R3 Payroll | §4.5 PAY-01–08 |
+| R4 Mobile App | §4.11 MOB-01–07 |
 | R5–R8 | CAP-08–10, M20 field tracking, M23 student attendance, H01–H10 HRMS (requirements written when the release is planned) |
 
 ### 1.3 Out of scope (all releases unless a later decision changes it)
@@ -48,7 +48,7 @@ Release order and status live in `CONTEXT.md` §11. Summary:
 | Employee | Fair punch, leave, payslip, regularization |
 | Device Admin | Adapter health, clock drift, mapping |
 | Platform Admin | Create/suspend tenants, pick edition, assign plan, override feature flags, audited support access (R2) |
-| Field / Sales Staff | Mobile selfie + geo punch, visit logs, live tracking during duty only (R3, R5) |
+| Field / Sales Staff | Mobile selfie + geo punch, visit logs (R4), live tracking during duty only (R5) |
 | Student / Guardian | Student attendance and guardian notifications — Education edition only (R7) |
 
 ---

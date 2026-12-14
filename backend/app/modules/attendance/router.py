@@ -15,14 +15,12 @@ from app.modules.attendance.schemas import (
     AttendanceTraceRead,
     DailyAttendanceRead,
     RecalculateAttendanceRequest,
+    RecalculateRangeAccepted,
     RecalculateRangeRequest,
-    RecalculateRangeResponse,
 )
 from app.modules.attendance.cutoff import run_cutoff_rollup
-from app.modules.attendance.service import (
-    calculate_and_save_daily_attendance,
-    recalculate_attendance_range,
-)
+from app.modules.attendance.service import calculate_and_save_daily_attendance
+from app.workers.attendance_jobs import enqueue_recalculate_range
 
 router = APIRouter(prefix="/attendance", tags=["attendance"])
 
@@ -167,16 +165,15 @@ async def recalculate_attendance_endpoint(
 
 @router.post(
     "/recalculate-range",
-    response_model=RecalculateRangeResponse,
-    summary="Recalculate attendance for multiple employees across a date range",
+    status_code=202,
+    response_model=RecalculateRangeAccepted,
+    summary="Queue attendance recalculation for a date range",
 )
 async def recalculate_attendance_range_endpoint(
     body: RecalculateRangeRequest,
-    session: SessionDep,
     current: Annotated[CurrentUser, Depends(require_permission("attendance.daily.recalculate"))],
-) -> RecalculateRangeResponse:
-    result = await recalculate_attendance_range(
-        session=session,
+) -> RecalculateRangeAccepted:
+    job_id = enqueue_recalculate_range(
         tenant_id=current.tenant_id,
         start_date=body.start_date,
         end_date=body.end_date,
@@ -185,11 +182,9 @@ async def recalculate_attendance_range_endpoint(
         department_ids=body.department_ids,
         designation_ids=body.designation_ids,
     )
-    return RecalculateRangeResponse(
-        start_date=result["start_date"],
-        end_date=result["end_date"],
-        employees_processed=result["employees_processed"],
-        days_recalculated=result["days_recalculated"],
-        failed=result["failed"],
-        skipped=result["skipped"],
+    return RecalculateRangeAccepted(
+        job_id=job_id,
+        status="queued",
+        start_date=body.start_date,
+        end_date=body.end_date,
     )

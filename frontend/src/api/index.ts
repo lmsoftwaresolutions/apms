@@ -385,12 +385,10 @@ export type RollupFailure = {
 };
 
 export type RecalculateRangeResult = {
+  job_id: string;
+  status: "queued";
   start_date: string;
   end_date: string;
-  employees_processed: number;
-  days_recalculated: number;
-  failed: number;
-  skipped: number;
 };
 
 export type MusterRegisterEmployee = {

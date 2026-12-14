@@ -4,13 +4,13 @@ Planning only. Product truth stays in [`CONTEXT.md`](../../CONTEXT.md) (§1 goal
 
 **Goal (CONTEXT §1):** one workforce core — attendance, leave, payroll, later HRMS — that each tenant sees in its own industry's language, controlled from a platform admin console.
 
-**Release order:** R1 Attendance Core → **R2 Platform Foundation (next)** → R3 Mobile App → R4 Payroll (CONFIRMED, `Q27`) → R5 Field tracking → R6 CCTV → R7 Industry depth → R8 HRMS (RECOMMENDED).
+**Release order:** R1 Attendance Core → **R2 Platform Foundation (phase 2.1 in progress)** → R3 Payroll → R4 Mobile App (CONFIRMED, `Q27`, PO 2026-12-14) → R5 Field tracking → R6 CCTV → R7 Industry depth → R8 HRMS (RECOMMENDED).
 
 ```mermaid
 flowchart LR
   R1[R1_AttendanceCore] --> R2[R2_PlatformFoundation]
-  R2 --> R3[R3_MobileApp]
-  R3 --> R4[R4_Payroll]
+  R2 --> R3[R3_Payroll]
+  R3 --> R4[R4_MobileApp]
   R4 -.-> R5[R5_FieldTracking]
   R5 -.-> R6[R6_CCTV]
   R6 -.-> R7[R7_IndustryDepth]
@@ -22,6 +22,7 @@ flowchart LR
 - RLS fail-closed between tenants; every route checks a permission key (`ADR-31`) **and**, from R2, its feature flag (`ADR-32`).
 - Append-only punches; attendance math never lives in adapters or apps; payroll never mutates punches.
 - No hardcoded industry words in UI from R2 on — use edition terminology (`ADR-33`).
+- The web app is not the only client. Tenant config and employee APIs stay usable by the React Native app in R4. Do not start that app until payroll (R3) is done.
 - Update the docs in `CONTEXT.md` §13 in the same PR as the code they describe.
 
 ## R1 — Attendance Core (built, two items left)
@@ -53,33 +54,33 @@ For a TCP 4370 terminal that cannot reach APMS. Not used by terminals that alrea
 | Left out for now | Upload test through the APMS ingest API. An installer or always-on site service. |
 | Not this feature | Device heartbeat. That stays in phase 2.6. |
 
-Shipped in #87 and still inside R1: the employee keeps `policy_id`; an active linked policy’s half-day and full-day minutes decide the day; a day with no active policy is present at 100% of scheduled minutes and half day at 50%; grace does not lower that bar; a deleted policy stays in the database, on the employee, and in the attendance audit, and does not decide new days until it is activated again. `POST /api/v1/attendance/recalculate-range` exists and still runs inside the HTTP request. Moving that work, and ingest recalculation, onto the queue is phase 2.1.
+Shipped in #87 and still inside R1: the employee keeps `policy_id`; an active linked policy’s half-day and full-day minutes decide the day; a day with no active policy is present at 100% of scheduled minutes and half day at 50%; grace does not lower that bar; a deleted policy stays in the database, on the employee, and in the attendance audit, and does not decide new days until it is activated again.
 
-## R2 — Platform Foundation (next)
+## R2 — Platform Foundation (in progress)
 
 Outcome: a platform admin onboards a hospital, school, factory, or office tenant from the console; each tenant sees its own words, menus, and enabled modules; punch ingest no longer recalculates inside the request.
 
 | Phase | Build | Gate | Refs |
 | :--- | :--- | :--- | :--- |
-| 2.1 Job queue | **Next.** Redis + worker (Celery is already the cutoff broker; confirm or switch in the PR); move ingest recalculation, `recalculate-range`, and exports to jobs. Cutoff beat stays | Ingest and range recalculation return before the day is recomputed; replaying a job is a no-op | `ADR-11`, `NFR-06` |
+| 2.1 Job queue | **In progress.** Celery stays the broker (cutoff already uses it). This slice: ingest stores the punch, then `attendance.recalculate_days` evaluates the day; `POST /api/v1/attendance/recalculate-range` returns `202` with a job id and `attendance.recalculate_range` does the work. A day already as new as its punches is skipped, so a replay writes no second trace. Exports stay in this phase and are not queued yet. Cutoff beat stays | Ingest and range recalculation return before the day is recomputed; replaying a job is a no-op | `ADR-11`, `NFR-06` |
 | 2.2 Tenant model | `edition`, `plan_code`, `status`, plans, plan features, tenant overrides; migration + seed | RLS tests still green; existing tenants default to `FACTORY` + current plan | `ADR-32`, `PLT-10`, `PLT-11` |
 | 2.3 Feature enforcement | `require_feature` on every flag-controlled router; `GET /api/v1/tenant/config` | Disabled module → refused on every route (parametrised test) | `PLT-12`, `PLT-13` |
-| 2.4 Platform console | Platform users (MFA), platform JWT, tenant create / suspend / change plan / override flags, audited support session | Tenant JWT cannot reach platform routes and vice versa; every support read audited | `PLT-08`, `PLT-09`, `PLT-14` |
+| 2.4 Platform console | Platform users and a platform JWT. MFA is not required. Tenant create / suspend / change plan / override flags, audited support session | Tenant JWT cannot reach platform routes and vice versa; every support read audited | `PLT-08`, `PLT-09`, `PLT-14` |
 | 2.5 Editions | Edition definitions for the launch set (PO decides, `Q30`; proposed Factory, Hospital, Education, Office); terminology helper in web; per-edition navigation + dashboard; default templates at tenant creation | No hardcoded industry words in `frontend/src`; same punches → same results under every edition | `ADR-33`, `EDN-01`–`EDN-06` |
 | 2.6 R1 leftovers | Supervisor live board (in / late / missing); device heartbeat | Supervisor task under a minute on seeded data | `P6`, `DEV-02` |
-| 2.7 Mobile groundwork | Object storage interface (MinIO locally); generated TypeScript API client package shared by web | Web builds against the generated client | `ADR-35`, `ADR-34` |
+| 2.7 Shared client and files | Object storage interface (MinIO locally); generated TypeScript API client used by the web now and by the mobile app in R4. Do not build the React Native app in this phase | Web builds against the generated client | `ADR-35`, `ADR-34` |
 
-## R3 — Mobile App
+## R3 — Payroll
 
-Outcome: employees self-serve from the React Native app. A matched face submits one punch with geo and the match outcome, and no face image. Branch geofence and the Android face terminal are already in the current release. Scope `MOB-01`–`MOB-07`. Phases to be detailed when R2 phase 2.5 is green: app shell + sign-in + tenant config → ESS screens → on-device match into the existing punch adapter → offline queue → push → store release.
-
-## R4 — Payroll
-
-Outcome: exact-paisa India payroll. This is the payroll scope that older notes call MVP 2 / V2. Scope M12–M14, `PAY-01`–`PAY-08`; payslips on web and mobile. Detailed plan written before R4 starts; golden statutory vectors first.
+Outcome: exact-paisa India payroll on the web. This is the payroll scope that older notes call MVP 2 / V2. Scope M12–M14, `PAY-01`–`PAY-08`. Payslips ship on the web here; the phone screen for them waits for R4. The payroll API must still be one a mobile client can call. Detailed plan written before R3 starts; golden statutory vectors first. Do not start the React Native app in this release.
 
 | Item | Requirement |
 | :--- | :--- |
 | Employee khata | One khata per employee. It records advances given, loans given, and amounts settled against them. Outstanding balance is the sum of those entries in paisa. Attendance does not write it. Interest, installment size, and automatic recovery in a pay run are not specified (`PAY-08`) |
+
+## R4 — Mobile App
+
+Outcome: employees self-serve from the React Native app, including payroll screens that R3 already serves on the web. A matched face submits one punch with geo and the match outcome, and no face image. Branch geofence and the Android face terminal are already in the current release. Scope `MOB-01`–`MOB-07`. Start only after R3 payroll is green. Phases: app shell + sign-in + tenant config → ESS and payslips → on-device match into the existing punch adapter → offline queue → push → store release.
 
 ## R5–R8 (RECOMMENDED order)
 
@@ -96,15 +97,15 @@ Outcome: exact-paisa India payroll. This is the payroll scope that older notes c
 | :--- | :--- |
 | Feature checks forgotten on a new router | Parametrised test over all routers; review checklist item |
 | Edition logic leaking into engines | `EDN-05`; the "same results under every edition" test |
-| Platform console is a high-value target | Separate realm, MFA, audit (`ADR-32`) |
-| Mobile before payroll delays revenue from payroll-led buyers | PO accepted (`Q27`); keep payroll golden vectors design-ready during R3 |
+| Platform console is a high-value target | Separate realm and audit (`ADR-32`). MFA is not mandatory |
+| A web-only API blocks the later phone app | Tenant config and employee APIs stay callable without a browser. The React Native app is R4, after payroll |
 | Scope creep into industry ERP | `Q24`: no patients, fees, exams |
 
 ## Open (do not mark CONFIRMED here)
 
-- MFA timing for tenant admins (`SEC-04` is Should); platform console MFA is required by `ADR-32`.
+- MFA for tenant admins (`SEC-04` is Should). Platform console MFA is not required (PO, 2026-12-14).
 - Legal product name versus APMS.
-- Celery vs ARQ (decide in R2 phase 2.1 PR).
+- Exports on the job queue (remainder of phase 2.1). Celery is the broker; ARQ is not added.
 
 ## Links
 
