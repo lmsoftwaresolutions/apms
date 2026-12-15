@@ -1,9 +1,9 @@
 """Queue a muster file so the HTTP request returns before the file is built.
 
 The same tenant, month, format, template, and filters share one job. A ready
-file is downloaded again until attendance, leave, or roster rows for that
-month change, or the caller asks to refresh. A refresh also picks up holiday
-edits. A job that is already queued is not sent to the worker a second time.
+file is downloaded again until attendance, leave, roster, or holiday rows
+for that month change, or the caller asks to refresh. A job that is already
+queued is not sent to the worker a second time.
 """
 
 import calendar
@@ -182,7 +182,7 @@ async def muster_inputs_changed_since(session: AsyncSession, job: MusterExportJo
     """True when a stored file is older than the rows the muster reads."""
     from app.models.attendance import AttendanceDailyRecord
     from app.models.employee import Employee
-    from app.models.leave import LeaveRequest, LeaveTransaction
+    from app.models.leave import Holiday, LeaveRequest, LeaveTransaction
     from app.models.roster import DatedShiftInstance
 
     start = date(job.calendar_year, job.calendar_month, 1)
@@ -194,6 +194,13 @@ async def muster_inputs_changed_since(session: AsyncSession, job: MusterExportJo
     if job.branch_id is not None:
         scope = scope.where(Employee.branch_id == job.branch_id)
 
+    holiday_match = [
+        Holiday.tenant_id == job.tenant_id,
+        Holiday.calendar_date >= start,
+        Holiday.calendar_date <= end,
+    ]
+    if job.branch_id is not None:
+        holiday_match.append(Holiday.branch_id == job.branch_id)
     checks = (
         select(func.max(AttendanceDailyRecord.updated_at)).where(
             AttendanceDailyRecord.tenant_id == job.tenant_id,
@@ -219,6 +226,7 @@ async def muster_inputs_changed_since(session: AsyncSession, job: MusterExportJo
             DatedShiftInstance.calendar_date >= start,
             DatedShiftInstance.calendar_date <= end,
         ),
+        select(func.max(Holiday.updated_at)).where(*holiday_match),
     )
     for stmt in checks:
         newest = await session.scalar(stmt)
