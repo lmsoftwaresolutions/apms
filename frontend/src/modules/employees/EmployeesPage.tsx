@@ -22,8 +22,17 @@ import {
   ChevronsLeft,
   ChevronsRight,
   FileText,
+  Upload,
 } from "lucide-react";
-import { api, Branch, Department, Designation, Employee, PolicySummary } from "../../api";
+import {
+  api,
+  Branch,
+  Department,
+  Designation,
+  Employee,
+  EmployeeBulkUploadResult,
+  PolicySummary,
+} from "../../api";
 import { useAuth } from "../../context/AuthContext";
 import { Button } from "../../components/common/Button";
 import { Badge } from "../../components/common/Badge";
@@ -34,6 +43,7 @@ import { Field } from "../../components/common/Field";
 import { Employee360Modal } from "./Employee360Modal";
 import { EmployeeFormModal } from "./EmployeeFormModal";
 import { BulkAssignPolicyModal } from "./BulkAssignPolicyModal";
+import { BulkUploadEmployeesModal } from "./BulkUploadEmployeesModal";
 
 export function EmployeesPage() {
   const { can } = useAuth();
@@ -67,6 +77,9 @@ export function EmployeesPage() {
   
   // Bulk Assign Policy Modal
   const [isBulkAssignOpen, setIsBulkAssignOpen] = useState(false);
+
+  // Bulk Upload Employees Modal
+  const [isBulkUploadOpen, setIsBulkUploadOpen] = useState(false);
 
   async function loadData() {
     setLoading(true);
@@ -211,6 +224,11 @@ export function EmployeesPage() {
     await loadData();
   }
 
+  async function handleBulkImported(result: EmployeeBulkUploadResult) {
+    setIsBulkUploadOpen(false);
+    await loadData();
+  }
+
   const hasActiveFilters = Boolean(
     search || branchFilter || deptFilter || typeFilter !== "ALL" || statusFilter !== "ALL",
   );
@@ -261,6 +279,11 @@ export function EmployeesPage() {
           {can("employee.employee.create") && (
             <Button variant="primary" icon={<Plus size={16} />} onClick={handleOpenCreate}>
               Enroll Employee
+            </Button>
+          )}
+          {can("employee.employee.create") && (
+            <Button variant="secondary" icon={<Upload size={16} />} onClick={() => setIsBulkUploadOpen(true)}>
+              Bulk Upload Employees
             </Button>
           )}
         </div>
@@ -1023,6 +1046,12 @@ export function EmployeesPage() {
         departments={departments}
         designations={designations}
         policies={policies}
+      />
+
+      <BulkUploadEmployeesModal
+        isOpen={isBulkUploadOpen}
+        onClose={() => setIsBulkUploadOpen(false)}
+        onImported={handleBulkImported}
       />
     </div>
   );

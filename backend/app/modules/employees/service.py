@@ -1,6 +1,16 @@
-from datetime import UTC, datetime
+import csv
+import io
+import re
+import secrets
+import string
+from collections.abc import Mapping
+from datetime import UTC, date, datetime
+from typing import Literal, TypedDict
 from uuid import UUID, uuid4
 
+from openpyxl import load_workbook
+from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,17 +26,26 @@ from app.core.crypto import (
 )
 from app.core.errors import ProblemError
 from app.core.security import hash_password
+from app.models.branch import Branch
+from app.models.department import Department
+from app.models.designation import Designation
 from app.models.employee import Employee
 from app.models.iam import Role, User, UserRole
+from app.models.policy import PolicyMaster
 from app.modules.branches import repository as branch_repo
 from app.modules.departments import repository as dept_repo
 from app.modules.designations import repository as desig_repo
 from app.modules.employees import repository as emp_repo
+from app.modules.policies.repository import list_policies
 from app.modules.privacy.repository import insert_consent_event
 from app.modules.privacy.service import consent_action
 from app.modules.employees.schemas import (
     BulkAssignPolicyRequest,
+    BulkUploadErrorOut,
+    BulkUploadResult,
+    BulkUploadRowPreviewOut,
     EmployeeCreate,
+    EmployeeCredentialOut,
     EmployeeOut,
     EmployeeUpdate,
     PortalAccessIn,
@@ -538,3 +557,708 @@ async def bulk_assign_policy(
     await session.flush()
 
     return len(employee_ids)
+
+
+def _generate_temp_password() -> str:
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(12))
+
+
+def _parse_bool(value: object, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in {"true", "1", "yes", "y", "on"}:
+        return True
+    if text in {"false", "0", "no", "n", "off", ""}:
+        return False
+    return default
+
+
+def _parse_date(value: object) -> date | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _digits_only(value: object) -> str | None:
+    if value is None:
+        return None
+    text = "".join(ch for ch in str(value) if ch.isdigit())
+    return text or None
+
+
+UPLOAD_HEADERS = [
+    "employee_code",
+    "full_name",
+    "branch_name",
+    "date_of_joining",
+    "department_name",
+    "designation_name",
+    "policy_code",
+    "employment_type",
+    "date_of_birth",
+    "probation_end_date",
+    "confirmation_date",
+    "pan",
+    "aadhaar",
+    "bank_account",
+    "bank_ifsc",
+    "epf_uan",
+    "esic_number",
+    "biometric_consent",
+    "is_active",
+    "create_login",
+    "email",
+    "password",
+]
+
+
+def _norm_name(value: object) -> str:
+    """Trim an org name read from a upload row."""
+    return str(value or "").strip()
+
+
+def _slugify(value: str) -> str:
+    """Slugify a display name into a code-friendly stem."""
+    text = value.strip().lower()
+    text = re.sub(r"[^a-z0-9]+", "-", text)
+    return text.strip("-") or "org"
+
+
+def _next_code(used: set[str], base: str, max_len: int | None = None) -> str:
+    """Return a unique uppercase code not already in ``used``, adding a suffix if taken."""
+    base = _slugify(base)
+    if max_len is not None:
+        base = base[: max(1, max_len)]
+    code = base.upper()
+    if max_len is not None:
+        code = code[:max_len]
+    if code not in used:
+        used.add(code)
+        return code
+    suffix = 1
+    while True:
+        candidate = f"{code}-{suffix}"
+        if max_len is not None and len(candidate) > max_len:
+            room = max_len - len(str(suffix)) - 1
+            code_part = code[: room] if room > 0 else code[:1]
+            candidate = f"{code_part}-{suffix}"
+        if candidate not in used:
+            used.add(candidate)
+            return candidate
+        suffix += 1
+
+
+def parse_upload_file(file_content: bytes, filename: str) -> list[dict[str, str | None]]:
+    """Parse a .csv or .xlsx upload into a list of header-keyed row dicts."""
+    name = (filename or "upload").lower()
+    if name.endswith(".csv"):
+        text = file_content.decode("utf-8-sig")
+        reader = csv.DictReader(io.StringIO(text))
+        return [dict(row) for row in reader]
+    if name.endswith(".xlsx"):
+        workbook = load_workbook(io.BytesIO(file_content), data_only=True)
+        sheet = workbook.active
+        if sheet is None:
+            raise ProblemError(400, "Invalid workbook", "The xlsx file contains no worksheets.")
+        all_rows = list(sheet.iter_rows(values_only=True))
+        if not all_rows:
+            return []
+        headers = [str(h).strip() if h is not None else "" for h in all_rows[0]]
+        rows: list[dict[str, str | None]] = []
+        for row in all_rows[1:]:
+            if not any(cell is not None and str(cell).strip() for cell in row):
+                continue
+            row_dict: dict[str, str | None] = {}
+            for header, cell in zip(headers, row, strict=False):
+                row_dict[header] = str(cell) if cell is not None else None
+            rows.append(row_dict)
+        return rows
+    raise ProblemError(400, "Unsupported file type", "Only .csv and .xlsx files are supported.")
+
+
+class _RowResult(TypedDict):
+    row: int
+    employee_code: str | None
+    full_name: str
+    errors: list[str]
+    valid: bool
+    create: EmployeeCreate | None
+    create_login: bool
+    email: str | None
+    password: str | None
+    branch_name: str
+    department_name: str
+    designation_name: str
+
+
+def _validate_upload_row(
+    raw: dict[str, str | None],
+    row_no: int,
+    policies_by_code: Mapping[str, PolicyMaster],
+    existing_codes: set[str],
+    existing_emails: set[str],
+    in_file_codes: set[str],
+    in_file_emails: set[str],
+    dry_run: bool,
+) -> _RowResult:
+    errors: list[str] = []
+
+    employee_code = str(raw.get("employee_code") or "").strip()
+    full_name = str(raw.get("full_name") or "").strip()
+    branch_name = _norm_name(raw.get("branch_name"))
+    department_name = _norm_name(raw.get("department_name"))
+    designation_name = _norm_name(raw.get("designation_name"))
+    policy_code = str(raw.get("policy_code") or "").strip().upper()
+    employment_type = str(raw.get("employment_type") or "FULL_TIME").strip()
+    date_of_joining = _parse_date(raw.get("date_of_joining"))
+    date_of_birth = _parse_date(raw.get("date_of_birth"))
+    probation_end_date = _parse_date(raw.get("probation_end_date"))
+    confirmation_date = _parse_date(raw.get("confirmation_date"))
+    pan = str(raw.get("pan") or "").strip().upper() or None
+    aadhaar = _digits_only(raw.get("aadhaar"))
+    bank_account = _digits_only(raw.get("bank_account"))
+    bank_ifsc = str(raw.get("bank_ifsc") or "").strip().upper() or None
+    epf_uan = _digits_only(raw.get("epf_uan"))
+    esic_number = _digits_only(raw.get("esic_number"))
+    biometric_consent = _parse_bool(raw.get("biometric_consent"))
+    is_active = _parse_bool(raw.get("is_active"), default=True)
+    create_login = _parse_bool(raw.get("create_login"), default=False)
+    email = str(raw.get("email") or "").strip().lower() or None
+    password = str(raw.get("password") or "").strip() or None
+
+    if not employee_code:
+        errors.append("employee_code is required")
+    if not full_name:
+        errors.append("full_name is required")
+    if not date_of_joining:
+        errors.append("date_of_joining is required")
+    if not branch_name:
+        errors.append("branch_name is required")
+
+    # Dependency validation (org existence is handled separately: missing orgs
+    # never fail a row; they are either left unresolved in dry-run or auto-created).
+    if department_name and not branch_name:
+        errors.append("department_name requires a valid branch_name")
+    if designation_name and not department_name:
+        errors.append("designation_name requires a valid department_name")
+
+    policy_id: UUID | None = None
+    if policy_code:
+        policy = policies_by_code.get(policy_code)
+        if not policy:
+            errors.append(f"Policy '{policy_code}' not found or inactive in this tenant")
+        else:
+            policy_id = policy.id
+
+    if employee_code:
+        if employee_code in existing_codes:
+            errors.append(f"Employee code '{employee_code}' already exists in this tenant")
+        if employee_code in in_file_codes:
+            errors.append(f"Duplicate employee code '{employee_code}' within the file")
+        in_file_codes.add(employee_code)
+
+    if create_login:
+        if not email:
+            errors.append("email is required when create_login is true")
+        elif email is not None and ("@" not in email or "." not in email.rsplit("@", 1)[-1]):
+            errors.append(f"Invalid email address '{email}'")
+        elif email in existing_emails:
+            errors.append(f"Email '{email}' already exists in this tenant")
+        elif email in in_file_emails:
+            errors.append(f"Duplicate email '{email}' within the file")
+        else:
+            if email is not None:
+                in_file_emails.add(email)
+        if not password:
+            password = _generate_temp_password()
+
+    if errors:
+        return {
+            "row": row_no,
+            "employee_code": employee_code or None,
+            "full_name": full_name,
+            "errors": errors,
+            "valid": False,
+            "create": None,
+            "create_login": create_login,
+            "email": email,
+            "password": password,
+            "branch_name": branch_name,
+            "department_name": department_name,
+            "designation_name": designation_name,
+        }
+
+    assert date_of_joining is not None
+    try:
+        employee_create = EmployeeCreate(
+            employee_code=employee_code,
+            full_name=full_name,
+            branch_id=UUID(int=0),  # placeholder; resolved during creation
+            department_id=None,
+            designation_id=None,
+            policy_id=policy_id,
+            designation=designation_name or None,
+            date_of_joining=date_of_joining,
+            date_of_birth=date_of_birth,
+            employment_type=employment_type,
+            probation_end_date=probation_end_date,
+            confirmation_date=confirmation_date,
+            pan=pan,
+            aadhaar=aadhaar,
+            bank_account=bank_account,
+            bank_ifsc=bank_ifsc,
+            epf_uan=epf_uan,
+            esic_number=esic_number,
+            biometric_consent=biometric_consent,
+            is_active=is_active,
+        )
+    except ValidationError as exc:
+        return {
+            "row": row_no,
+            "employee_code": employee_code or None,
+            "full_name": full_name,
+            "errors": [f"{err['loc'][0]}: {err['msg']}" for err in exc.errors()],
+            "valid": False,
+            "create": None,
+            "create_login": create_login,
+            "email": email,
+            "password": password,
+            "branch_name": branch_name,
+            "department_name": department_name,
+            "designation_name": designation_name,
+        }
+
+    return {
+        "row": row_no,
+        "employee_code": employee_code,
+        "full_name": full_name,
+        "errors": [],
+        "valid": True,
+        "create": employee_create,
+        "create_login": create_login,
+        "email": email,
+        "password": password,
+        "branch_name": branch_name,
+        "department_name": department_name,
+        "designation_name": designation_name,
+    }
+
+
+async def _ensure_branch(
+    session: AsyncSession,
+    tenant_id: UUID,
+    branch_name: str,
+    used_codes: set[str],
+    cache: dict[str, Branch],
+    max_len: int = 20,
+) -> Branch:
+    key = branch_name.lower()
+    if key in cache:
+        return cache[key]
+    code = _next_code(used_codes, branch_name, max_len=max_len)
+    branch = Branch(
+        id=uuid4(),
+        tenant_id=tenant_id,
+        name=branch_name.strip(),
+        code=code,
+        is_active=True,
+        created_at=datetime.now(UTC),
+    )
+    session.add(branch)
+    await session.flush()
+    cache[key] = branch
+    return branch
+
+
+async def _ensure_department(
+    session: AsyncSession,
+    tenant_id: UUID,
+    branch_id: UUID,
+    dept_name: str,
+    used_codes: set[str],
+    cache: dict[tuple[str, UUID], Department],
+    max_len: int = 20,
+) -> Department:
+    key = (dept_name.lower(), branch_id)
+    if key in cache:
+        return cache[key]
+    code = _next_code(used_codes, dept_name, max_len=max_len)
+    department = Department(
+        id=uuid4(),
+        tenant_id=tenant_id,
+        branch_id=branch_id,
+        name=dept_name.strip(),
+        code=code,
+        is_active=True,
+        created_at=datetime.now(UTC),
+    )
+    session.add(department)
+    await session.flush()
+    cache[key] = department
+    return department
+
+
+async def _ensure_designation(
+    session: AsyncSession,
+    tenant_id: UUID,
+    department_id: UUID,
+    desig_name: str,
+    used_codes: set[str],
+    cache: dict[tuple[str, UUID], Designation],
+) -> Designation:
+    key = (desig_name.lower(), department_id)
+    if key in cache:
+        return cache[key]
+    now = datetime.now(UTC)
+    code = _next_code(used_codes, desig_name, max_len=30)
+    designation = Designation(
+        id=uuid4(),
+        tenant_id=tenant_id,
+        department_id=department_id,
+        code=code,
+        name=desig_name.strip(),
+        is_active=True,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(designation)
+    await session.flush()
+    cache[key] = designation
+    return designation
+
+
+async def _create_employee_record(
+    session: AsyncSession,
+    tenant_id: UUID,
+    payload: EmployeeCreate,
+    actor_user_id: UUID | None,
+) -> Employee:
+    context = str(tenant_id)
+    now = datetime.now(UTC)
+    designation_name = payload.designation
+    emp = Employee(
+        id=uuid4(),
+        tenant_id=tenant_id,
+        user_id=None,
+        branch_id=payload.branch_id,
+        department_id=payload.department_id,
+        designation_id=payload.designation_id,
+        policy_id=payload.policy_id,
+        employee_code=payload.employee_code.strip(),
+        full_name=payload.full_name.strip(),
+        designation=designation_name,
+        date_of_joining=payload.date_of_joining,
+        date_of_birth=payload.date_of_birth,
+        employment_type=payload.employment_type,
+        probation_end_date=payload.probation_end_date,
+        confirmation_date=payload.confirmation_date,
+        pan_encrypted=encrypt_pii(payload.pan, context=context),
+        pan_fingerprint=fingerprint_pii(payload.pan, context),
+        aadhaar_encrypted=encrypt_pii(payload.aadhaar, context=context),
+        aadhaar_fingerprint=fingerprint_pii(payload.aadhaar, context),
+        bank_account_encrypted=encrypt_pii(payload.bank_account, context=context),
+        bank_ifsc_encrypted=encrypt_pii(payload.bank_ifsc, context=context),
+        epf_uan_encrypted=encrypt_pii(payload.epf_uan, context=context),
+        epf_uan_fingerprint=fingerprint_pii(payload.epf_uan, context),
+        esic_number_encrypted=encrypt_pii(payload.esic_number, context=context),
+        esic_number_fingerprint=fingerprint_pii(payload.esic_number, context),
+        is_active=payload.is_active,
+        biometric_consent_at=datetime.now(UTC) if payload.biometric_consent else None,
+        created_at=now,
+        updated_at=now,
+    )
+    await emp_repo.insert_employee(session, emp)
+    if payload.biometric_consent:
+        await insert_consent_event(session, tenant_id, emp.id, "GRANTED", actor_user_id)
+    return emp
+
+
+async def _provision_portal_login(
+    session: AsyncSession,
+    tenant_id: UUID,
+    emp: Employee,
+    email: str,
+    password: str,
+) -> None:
+    now = datetime.now(UTC)
+    user = User(
+        id=uuid4(),
+        tenant_id=tenant_id,
+        email=email.strip().lower(),
+        full_name=emp.full_name,
+        hashed_password=hash_password(password),
+        is_active=True,
+        must_change_password=True,
+        created_at=now,
+    )
+    session.add(user)
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        raise ProblemError(409, "Email already exists", f"A user with email '{email}' already exists.") from exc
+
+    emp_role = await _find_employee_role(session, tenant_id)
+    if emp_role is not None:
+        session.add(UserRole(id=uuid4(), tenant_id=tenant_id, user_id=user.id, role_id=emp_role.id))
+        await session.flush()
+
+    emp.user_id = user.id
+    emp.updated_at = now
+    await emp_repo.flush_employee(session)
+
+
+async def bulk_upload_employees(
+    session: AsyncSession,
+    tenant_id: UUID,
+    rows: list[dict[str, str | None]],
+    dry_run: bool,
+    mode: Literal["atomic", "partial"],
+    actor_user_id: UUID | None = None,
+) -> BulkUploadResult:
+    """Validate and (optionally) create employees from parsed bulk-upload rows."""
+    if len(rows) > 1000:
+        raise ProblemError(400, "Too many rows", "Bulk upload supports a maximum of 1000 rows.")
+
+    branches = await branch_repo.list_branches_by_tenant(session, tenant_id)
+    used_branch_codes: set[str] = {b.code.strip().upper() for b in branches}
+
+    departments = await dept_repo.list_departments_by_tenant(session, tenant_id)
+    used_dept_codes: set[str] = set()
+    for dept in departments:
+        if dept.is_active:
+            used_dept_codes.add(dept.code.strip().upper())
+
+    designations = await desig_repo.list_designations_by_tenant(session, tenant_id)
+    used_desig_codes: set[str] = set()
+    for designation in designations:
+        if designation.is_active:
+            used_desig_codes.add(designation.code.strip().upper())
+
+    policies = await list_policies(session, tenant_id, is_active=True)
+    policies_by_code: Mapping[str, PolicyMaster] = {p.code.strip().upper(): p for p in policies}
+
+    existing_codes = set(
+        (await session.scalars(select(Employee.employee_code).where(Employee.tenant_id == tenant_id))).all()
+    )
+    existing_emails = set(
+        (await session.scalars(select(User.email).where(User.tenant_id == tenant_id))).all()
+    )
+    in_file_codes: set[str] = set()
+    in_file_emails: set[str] = set()
+    results: list[_RowResult] = []
+
+    created_branches: dict[str, Branch] = {
+        b.name.strip().lower(): b for b in branches if b.is_active
+    }
+    created_departments: dict[tuple[str, UUID], Department] = {
+        (dept.name.strip().lower(), dept.branch_id): dept for dept in departments if dept.is_active
+    }
+    created_designations: dict[tuple[str, UUID], Designation] = {
+        (designation.name.strip().lower(), designation.department_id): designation
+        for designation in designations
+        if designation.is_active
+    }
+
+    for index, raw in enumerate(rows, start=2):
+        results.append(
+            _validate_upload_row(
+                raw,
+                index,
+                policies_by_code,
+                existing_codes,
+                existing_emails,
+                in_file_codes,
+                in_file_emails,
+                dry_run,
+            )
+        )
+
+    valid_rows = [r for r in results if r["valid"]]
+    invalid_rows = [r for r in results if not r["valid"]]
+
+    preview_rows: list[BulkUploadRowPreviewOut] = [
+        BulkUploadRowPreviewOut(
+            row=r["row"],
+            employee_code=r["employee_code"] or "",
+            full_name=r["full_name"],
+            branch_name=r["branch_name"] or None,
+            department_name=r["department_name"] or None,
+            designation_name=r["designation_name"] or None,
+            create_login=bool(r["create_login"]),
+            status="VALID" if r["valid"] else "ERROR",
+            errors=list(r["errors"]),
+        )
+        for r in results
+    ]
+    valid_count = len(valid_rows)
+
+    created_count = 0
+    credentials: list[EmployeeCredentialOut] = []
+
+    if not dry_run:
+        if mode == "atomic" and invalid_rows:
+            return BulkUploadResult(
+                dry_run=False,
+                mode=mode,
+                total_rows=len(rows),
+                created_count=0,
+                valid_count=valid_count,
+                error_count=len(invalid_rows),
+                preview_rows=preview_rows,
+                errors=[
+                    BulkUploadErrorOut(row=r["row"], employee_code=r["employee_code"], message=msg)
+                    for r in invalid_rows
+                    for msg in r["errors"]
+                ],
+                created_credentials=[],
+            )
+
+        for row in valid_rows:
+            base_create = row["create"]
+            if base_create is None:
+                continue
+
+            # Resolve (auto-creating when not a dry-run) the org hierarchy for this row,
+            # reusing in-memory caches so duplicate org names in the same file share one record.
+            branch_id: UUID | None = None
+            department_id: UUID | None = None
+            designation_id: UUID | None = None
+            designation_name: str | None = base_create.designation
+            if not dry_run:
+                if row["branch_name"]:
+                    branch = await _ensure_branch(
+                        session, tenant_id, row["branch_name"], used_branch_codes, created_branches, max_len=20
+                    )
+                    branch_id = branch.id
+                    if row["department_name"]:
+                        department = await _ensure_department(
+                            session,
+                            tenant_id,
+                            branch_id,
+                            row["department_name"],
+                            used_dept_codes,
+                            created_departments,
+                            max_len=20,
+                        )
+                        department_id = department.id
+                        if row["designation_name"]:
+                            designation = await _ensure_designation(
+                                session,
+                                tenant_id,
+                                department_id,
+                                row["designation_name"],
+                                used_desig_codes,
+                                created_designations,
+                            )
+                            designation_id = designation.id
+                            designation_name = designation.name
+
+            assert branch_id is not None
+            try:
+                employee_create = EmployeeCreate(
+                    employee_code=base_create.employee_code,
+                    full_name=base_create.full_name,
+                    branch_id=branch_id,
+                    department_id=department_id,
+                    designation_id=designation_id,
+                    policy_id=base_create.policy_id,
+                    designation=designation_name,
+                    date_of_joining=base_create.date_of_joining,
+                    date_of_birth=base_create.date_of_birth,
+                    employment_type=base_create.employment_type,
+                    probation_end_date=base_create.probation_end_date,
+                    confirmation_date=base_create.confirmation_date,
+                    pan=base_create.pan,
+                    aadhaar=base_create.aadhaar,
+                    bank_account=base_create.bank_account,
+                    bank_ifsc=base_create.bank_ifsc,
+                    epf_uan=base_create.epf_uan,
+                    esic_number=base_create.esic_number,
+                    biometric_consent=base_create.biometric_consent,
+                    is_active=base_create.is_active,
+                )
+                emp = await _create_employee_record(session, tenant_id, employee_create, actor_user_id)
+            except IntegrityError:
+                invalid_rows.append(
+                    {
+                        "row": row["row"],
+                        "employee_code": row["employee_code"],
+                        "full_name": row["full_name"],
+                        "errors": ["Employee could not be created due to a conflict."],
+                        "valid": False,
+                        "create": None,
+                        "create_login": False,
+                        "email": None,
+                        "password": None,
+                        "branch_name": row["branch_name"],
+                        "department_name": row["department_name"],
+                        "designation_name": row["designation_name"],
+                    }
+                )
+                continue
+            created_count += 1
+
+            if row["create_login"]:
+                email = row["email"]
+                if email is None:
+                    continue
+                password = row["password"] or _generate_temp_password()
+                try:
+                    await _provision_portal_login(session, tenant_id, emp, email, password)
+                except ProblemError:
+                    invalid_rows.append(
+                        {
+                            "row": row["row"],
+                            "employee_code": row["employee_code"],
+                            "full_name": row["full_name"],
+                            "errors": [f"Email '{email}' already exists."],
+                            "valid": False,
+                            "create": None,
+                            "create_login": False,
+                            "email": None,
+                            "password": None,
+                            "branch_name": row["branch_name"],
+                            "department_name": row["department_name"],
+                            "designation_name": row["designation_name"],
+                        }
+                    )
+                    continue
+                credentials.append(
+                    EmployeeCredentialOut(
+                        employee_code=row["employee_code"] or "",
+                        full_name=employee_create.full_name,
+                        email=email,
+                        password=password,
+                    )
+                )
+
+    error_entries: list[BulkUploadErrorOut] = []
+    for row in invalid_rows:
+        for msg in row["errors"]:
+            error_entries.append(
+                BulkUploadErrorOut(row=row["row"], employee_code=row["employee_code"], message=msg)
+            )
+
+    return BulkUploadResult(
+        dry_run=dry_run,
+        mode=mode,
+        total_rows=len(rows),
+        created_count=created_count,
+        valid_count=valid_count,
+        error_count=len(error_entries),
+        preview_rows=preview_rows,
+        errors=error_entries,
+        created_credentials=credentials,
+    )
+
+

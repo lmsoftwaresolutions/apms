@@ -528,6 +528,46 @@ export type BulkAssignPolicyRequest = {
   designation_ids?: string[] | null;
 };
 
+export type EmployeeCredential = {
+  employee_code: string;
+  full_name: string;
+  email: string;
+  password: string;
+  must_change_password: boolean;
+};
+
+export type BulkUploadError = {
+  row: number;
+  employee_code: string | null;
+  message: string;
+};
+
+export type BulkUploadRowPreview = {
+  row: number;
+  employee_code: string;
+  full_name: string;
+  branch_name: string | null;
+  department_name: string | null;
+  designation_name: string | null;
+  create_login: boolean;
+  status: "VALID" | "ERROR";
+  errors: string[];
+};
+
+export type EmployeeBulkUploadResult = {
+  dry_run: boolean;
+  mode: "atomic" | "partial";
+  total_rows: number;
+  created_count: number;
+  valid_count: number;
+  error_count: number;
+  preview_rows: BulkUploadRowPreview[];
+  errors: BulkUploadError[];
+  created_credentials: EmployeeCredential[];
+};
+
+
+
 export type EssCalendarDay = {
   calendar_date: string;
   status: string;
@@ -976,6 +1016,47 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  downloadEmployeeTemplate: async (): Promise<string> => {
+    const token = loadToken();
+    const headers = new Headers();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const response = await fetch("/api/v1/employees/bulk-template", { headers });
+    if (!response.ok) await readError(response);
+    const disposition = response.headers.get("Content-Disposition") || "";
+    const match = disposition.match(/filename="?([^";]+)"?/i);
+    const filename = match?.[1] || "employee_bulk_upload_template.xlsx";
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    return filename;
+  },
+  bulkUploadEmployees: async (
+    file: File,
+    dryRun: boolean,
+    mode: "atomic" | "partial"
+  ): Promise<EmployeeBulkUploadResult> => {
+    const form = new FormData();
+    form.append("file", file);
+    const query = new URLSearchParams({ dry_run: String(dryRun), mode });
+    const token = loadToken();
+    const headers = new Headers();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    // Note: do not set Content-Type for FormData; the browser sets the multipart boundary.
+    const response = await fetch(`/api/v1/employees/bulk-upload?${query.toString()}`, {
+      method: "POST",
+      headers,
+      body: form,
+    });
+    if (!response.ok) await readError(response);
+    const text = await response.text();
+    return JSON.parse(text) as EmployeeBulkUploadResult;
+  },
   roles: () => request<Role[]>("/api/v1/roles"),
   permissions: () => request<Permission[]>("/api/v1/permissions"),
   createRole: (code: string, name: string, permissions: string[]) =>
