@@ -35,13 +35,12 @@ async def insert_holiday(session: AsyncSession, row: Holiday) -> Holiday:
 
 
 async def get_holiday(session: AsyncSession, tenant_id: UUID, holiday_id: UUID) -> Holiday | None:
-    stmt = select(Holiday).where(Holiday.tenant_id == tenant_id, Holiday.id == holiday_id)
+    stmt = select(Holiday).where(
+        Holiday.tenant_id == tenant_id,
+        Holiday.id == holiday_id,
+        Holiday.deleted_at.is_(None),
+    )
     return await session.scalar(stmt)
-
-
-async def delete_holiday_row(session: AsyncSession, row: Holiday) -> None:
-    await session.delete(row)
-    await session.flush()
 
 
 async def list_holidays(
@@ -56,6 +55,7 @@ async def list_holidays(
         .where(
             Holiday.tenant_id == tenant_id,
             Holiday.branch_id == branch_id,
+            Holiday.deleted_at.is_(None),
             Holiday.calendar_date >= start_date,
             Holiday.calendar_date <= end_date,
         )

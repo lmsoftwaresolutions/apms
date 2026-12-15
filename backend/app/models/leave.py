@@ -2,7 +2,18 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import Boolean, ForeignKey, ForeignKeyConstraint, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -28,7 +39,14 @@ class Holiday(Base):
     __tablename__ = "holidays"
     __table_args__ = (
         UniqueConstraint("tenant_id", "id", name="uq_holidays_tenant_id"),
-        UniqueConstraint("tenant_id", "branch_id", "calendar_date", name="uq_holidays_branch_date"),
+        Index(
+            "uq_holidays_branch_date",
+            "tenant_id",
+            "branch_id",
+            "calendar_date",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "branch_id"],
             ["branches.tenant_id", "branches.id"],
@@ -43,6 +61,8 @@ class Holiday(Base):
     calendar_date: Mapped[date]
     name: Mapped[str] = mapped_column(String(160))
     is_paid: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
 
 class LeaveRequest(Base):

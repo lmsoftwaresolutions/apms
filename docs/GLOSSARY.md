@@ -327,7 +327,7 @@ A leave credit for time worked on a weekly off or a holiday. No redemption windo
 ## 5. Statutory & Indian Payroll Terminology
 
 ### Employee Khata (`PAY-08`)
-The payroll account kept for one employee. It records advances given, loans given, and amounts settled against them. The outstanding balance is the sum of those entries in paisa. Interest and the recovery schedule are not specified. Payroll owns the khata; attendance does not write it. In scope for R4 (the payroll release older notes call V2).
+The payroll account kept for one employee. It records advances given, loans given, and amounts settled against them. The outstanding balance is the sum of those entries in paisa. Interest and the recovery schedule are not specified. Payroll owns the khata; attendance does not write it. In scope for R3 (the payroll release older notes call V2). The phone view of it waits for R4.
 
 ### Payroll Wizard (PAY-01)
 Confirmed `Q7` and SRS `PAY-01` require a guided 10-step payroll wizard with a pre-run reconciliation. The decision does not name the ten steps. Payroll is V2 and is not part of the attendance MVP.
@@ -440,7 +440,7 @@ The industry face of a tenant — `FACTORY`, `HOSPITAL`, `EDUCATION`, `OFFICE` a
 Per-edition mapping from stable keys (`term.employee`, `term.branch`, `term.shift`) to the words a tenant sees (e.g. Staff / Teacher, Plant / Ward / Campus, Duty). Web and mobile render labels from it (`EDN-02`).
 
 ### Release (R1–R8)
-The build sequence in `CONTEXT.md` §11: R1 Attendance Core, R2 Platform Foundation, R3 Mobile App, R4 Payroll (order CONFIRMED, `Q27`), then R5 Field & Live Tracking, R6 CCTV, R7 Industry Depth, R8 Full HRMS (RECOMMENDED). Replaces the older "V1 / V2" labels (V2 payroll = R4).
+The build sequence in `CONTEXT.md` §11: R1 Attendance Core, R2 Platform Foundation, R3 Payroll, R4 Mobile App (order CONFIRMED, `Q27`, revised 2026-12-14), then R5 Field & Live Tracking, R6 CCTV, R7 Industry Depth, R8 Full HRMS (RECOMMENDED). Replaces the older "V1 / V2" labels (V2 payroll = R3).
 
 ---
 

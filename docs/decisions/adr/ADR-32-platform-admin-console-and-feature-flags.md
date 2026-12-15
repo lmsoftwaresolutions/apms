@@ -23,7 +23,7 @@ Requirements: `PLT-08`–`PLT-14`, `EDN-01`, `SEC-03`. Modules: M01, M02.
 Chosen option: **Option 1**, because it keeps one deployable (`ADR-01`) while giving platform staff a separate identity that can never be confused with a tenant role (option 2 mixes the two and risks RLS bypass paths), and flags must be tenant-aware data owned by APMS (option 3 adds cost and a second source of truth).
 
 Shape:
-- `platform_users` (no `tenant_id`, MFA required) and a platform JWT that tenant routes reject, and vice versa.
+- `platform_users` (no `tenant_id`) and a platform JWT that tenant routes reject, and vice versa. MFA is not required to sign in (PO, 2026-12-14).
 - `tenants` gains `edition`, `plan_code`, `status` (`TRIAL | ACTIVE | SUSPENDED | CLOSED`), `trial_ends_at`.
 - `plans(code, name)` + `plan_features(plan_code, feature_key)`; `tenant_feature_overrides(tenant_id, feature_key, enabled, reason, expires_at)`.
 - Effective features = plan features ± overrides, cached per tenant (Redis once `ADR-11` lands).
@@ -36,7 +36,7 @@ Shape:
 - Feature keys can mirror permission modules (`leave`, `muster`, `payroll`…), so the vocabulary stays small.
 
 ### Negative Consequences / Trade-offs
-- Platform routes are a new high-value attack surface → MFA, IP allow-list option, separate audit log.
+- Platform routes are a new high-value attack surface → separate JWT, audit log, optional IP allow-list. MFA is not mandatory.
 - Feature checks add a lookup per request → cache with short TTL; invalidate on change.
 
 ## Validation & Verification Plan

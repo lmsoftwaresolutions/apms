@@ -10,7 +10,7 @@
 **Decisions:** [`docs/requirements/OPEN_QUESTIONS.md`](docs/requirements/OPEN_QUESTIONS.md) · [`docs/decisions/DECISION_REGISTER.md`](docs/decisions/DECISION_REGISTER.md)
 
 ## Stack
-Python 3.12+ FastAPI · PostgreSQL 16+ RLS · SQLAlchemy 2 async · Alembic · Redis · Celery/ARQ (R2) · React 19 TS Vite (web) · React Native / Expo (mobile, R3) · S3-compatible storage (R2) · Edge Sync Agent · Docker / K8s
+Python 3.12+ FastAPI · PostgreSQL 16+ RLS · SQLAlchemy 2 async · Alembic · Redis · Celery (R2) · React 19 TS Vite (web) · React Native / Expo (mobile, R4, after payroll) · S3-compatible storage (R2) · Edge Sync Agent · Docker / K8s
 
 ## Invariants (never violate)
 1. RLS + `app.current_tenant_id` on every tenant query  

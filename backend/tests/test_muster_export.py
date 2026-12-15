@@ -18,6 +18,16 @@ from app.modules.muster.export.csv import stream_muster_csv
 from app.modules.muster.export.excel import generate_muster_xlsx
 from app.modules.muster.export.pdf import generate_muster_pdf
 from app.modules.muster.service import classify_muster_cell, export_muster, fetch_muster
+from app.workers.muster_export_jobs import run_muster_export
+
+
+async def _download_queued_export(client: httpx.AsyncClient, path: str, headers: dict[str, str]) -> httpx.Response:
+    """The export request only queues the file. The test runs the worker, then downloads it."""
+    queued = await client.get(path, headers=headers)
+    assert queued.status_code == 202, queued.text
+    body = queued.json()
+    assert await run_muster_export(body["job_id"]) == "ready"
+    return await client.get(f"/api/v1/muster/export/jobs/{body['job_id']}/file", headers=headers)
 
 
 @pytest.fixture
@@ -294,9 +304,10 @@ async def test_export_endpoint_integration_and_permissions():
         headers = {"Authorization": f"Bearer {token}"}
 
         # 3. Export XLSX
-        xlsx_resp = await client.get(
+        xlsx_resp = await _download_queued_export(
+            client,
             "/api/v1/muster/export?year=2026&month=11&format=xlsx&template=standard",
-            headers=headers,
+            headers,
         )
         assert xlsx_resp.status_code == 200
         assert xlsx_resp.headers["content-type"] == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -305,9 +316,10 @@ async def test_export_endpoint_integration_and_permissions():
         assert wb.active is not None
 
         # 4. Export CSV
-        csv_resp = await client.get(
+        csv_resp = await _download_queued_export(
+            client,
             "/api/v1/muster/export?year=2026&month=11&format=csv",
-            headers=headers,
+            headers,
         )
         assert csv_resp.status_code == 200
         assert "text/csv" in csv_resp.headers["content-type"]
@@ -315,9 +327,10 @@ async def test_export_endpoint_integration_and_permissions():
         assert csv_resp.text.startswith("\ufeff")
 
         # 5. Export PDF (Form 25)
-        pdf_resp = await client.get(
+        pdf_resp = await _download_queued_export(
+            client,
             "/api/v1/muster/export?year=2026&month=11&format=pdf&template=form_25",
-            headers=headers,
+            headers,
         )
         assert pdf_resp.status_code == 200
         assert pdf_resp.headers["content-type"] == "application/pdf"
@@ -387,9 +400,10 @@ async def test_tenant_isolation_and_403_forbidden():
         headers_b = {"Authorization": f"Bearer {token_b}"}
 
         # 3. Export Tenant B muster
-        resp_b = await client.get(
+        resp_b = await _download_queued_export(
+            client,
             "/api/v1/muster/export?year=2026&month=11&format=csv",
-            headers=headers_b,
+            headers_b,
         )
         assert resp_b.status_code == 200
         # Tenant B export must NOT contain any Tenant A data

@@ -77,6 +77,7 @@ async def _calendar_pay_flags(
                 Holiday.tenant_id == tenant_id,
                 Holiday.branch_id == employee.branch_id,
                 Holiday.calendar_date == calendar_date,
+                Holiday.deleted_at.is_(None),
             )
         )
         if holiday is not None:
@@ -534,6 +535,40 @@ async def calculate_and_save_daily_attendance(
     return record, trace
 
 
+async def _day_is_current(
+    session: AsyncSession,
+    tenant_id: UUID,
+    employee_id: UUID,
+    calendar_date: date,
+) -> bool:
+    """True when the stored day is already as new as its newest active punch."""
+    from app.modules.attendance.cutoff import evaluation_is_current
+    from app.modules.punches.repository import newest_active_punch_created_at
+
+    existing = await find_attendance_record(session, tenant_id, employee_id, calendar_date)
+    newest = await newest_active_punch_created_at(session, tenant_id, employee_id, calendar_date)
+    updated_at = None if existing is None else existing.updated_at
+    return evaluation_is_current(updated_at, newest)
+
+
+async def recalculate_day_if_stale(
+    session: AsyncSession,
+    tenant_id: UUID,
+    employee_id: UUID,
+    calendar_date: date,
+) -> bool:
+    """Evaluate one day. Return False when a replay would only repeat the stored day."""
+    if await _day_is_current(session, tenant_id, employee_id, calendar_date):
+        return False
+    await calculate_and_save_daily_attendance(
+        session=session,
+        tenant_id=tenant_id,
+        employee_id=employee_id,
+        calendar_date=calendar_date,
+    )
+    return True
+
+
 async def recalculate_attendance_range(
     session: AsyncSession,
     tenant_id: UUID,
@@ -543,6 +578,8 @@ async def recalculate_attendance_range(
     branch_ids: list[UUID] | None = None,
     department_ids: list[UUID] | None = None,
     designation_ids: list[UUID] | None = None,
+    *,
+    only_if_stale: bool = False,
 ) -> RecalculateRangeSummary:
     """Recalculate daily attendance for employees across an inclusive date range.
 
@@ -585,6 +622,10 @@ async def recalculate_attendance_range(
         while current <= end_date:
             before = tracked_object_ids(session)
             try:
+                if only_if_stale and await _day_is_current(session, tenant_id, employee_id, current):
+                    skipped += 1
+                    current += timedelta(days=1)
+                    continue
                 async with session.begin_nested():
                     await calculate_and_save_daily_attendance(
                         session=session,

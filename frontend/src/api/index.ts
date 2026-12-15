@@ -385,12 +385,10 @@ export type RollupFailure = {
 };
 
 export type RecalculateRangeResult = {
+  job_id: string;
+  status: "queued";
   start_date: string;
   end_date: string;
-  employees_processed: number;
-  days_recalculated: number;
-  failed: number;
-  skipped: number;
 };
 
 export type MusterRegisterEmployee = {
@@ -1206,12 +1204,30 @@ export const api = {
     });
     if (params.department_id) query.set("department_id", params.department_id);
     if (params.branch_id) query.set("branch_id", params.branch_id);
+    query.set("refresh", "true");
 
     const token = loadToken();
     const headers = new Headers();
     if (token) headers.set("Authorization", `Bearer ${token}`);
 
-    const response = await fetch(`/api/v1/muster/export?${query.toString()}`, { headers });
+    type ExportJob = { job_id: string; status: string; filename: string; error_detail?: string | null };
+    const queued = await request<ExportJob>(`/api/v1/muster/export?${query.toString()}`);
+    let status = queued.status;
+    let failure = queued.error_detail;
+    for (let attempt = 0; attempt < 180 && status === "queued"; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const current = await request<ExportJob>(`/api/v1/muster/export/jobs/${queued.job_id}`);
+      status = current.status;
+      failure = current.error_detail;
+    }
+    if (status === "failed") {
+      throw new Error(failure || "The muster file could not be built.");
+    }
+    if (status !== "ready") {
+      throw new Error("The muster export is still queued. Try the download again in a moment.");
+    }
+
+    const response = await fetch(`/api/v1/muster/export/jobs/${queued.job_id}/file`, { headers });
     if (!response.ok) {
       await readError(response);
     }

@@ -155,12 +155,12 @@ export function DailyAttendancePage() {
   }
 
   async function handleRecalculated(result: RecalculateRangeResult) {
-    const skippedPart = result.skipped > 0 ? ` (${result.skipped} unscheduled skipped)` : "";
-    const failedPart = result.failed > 0 ? ` (${result.failed} failed)` : "";
+    const span = result.start_date === result.end_date
+      ? result.start_date
+      : `${result.start_date} to ${result.end_date}`;
     setRecalcBanner(
-      `Recalculated ${result.days_recalculated} attendance record(s) across ${result.employees_processed} employee(s)${skippedPart}${failedPart}.`
+      `Recalculation queued for ${span}. Press Refresh after the worker finishes to load the new days.`
     );
-    await loadData();
   }
 
   function statusBadgeVariant(status: string): "success" | "warning" | "danger" | "info" | "neutral" {

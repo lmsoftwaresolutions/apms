@@ -13,7 +13,7 @@
 | [`docs/requirements/BUSINESS_RULES.md`](docs/requirements/BUSINESS_RULES.md) | Attendance & payroll formulas |
 | [`docs/SANITATION_AUDIT.md`](docs/SANITATION_AUDIT.md) | What was removed and why |
 | [`AGENTS.md`](AGENTS.md) | Rules for coding agents |
-| [`docs/engineering/DEVELOPMENT_PLAN.md`](docs/engineering/DEVELOPMENT_PLAN.md) | Roadmap: R1 attendance core (built) → R2 platform foundation (next) → R3 mobile → R4 payroll → R5–R8 |
+| [`docs/engineering/DEVELOPMENT_PLAN.md`](docs/engineering/DEVELOPMENT_PLAN.md) | Roadmap: R1 attendance core (built) → R2 platform foundation (in progress) → R3 payroll → R4 mobile → R5–R8 |
 
 ## Architecture (summary)
 

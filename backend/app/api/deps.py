@@ -31,6 +31,21 @@ async def get_session() -> AsyncIterator[AsyncSession]:
         except Exception:
             await session.rollback()
             raise
+        else:
+            from app.modules.attendance.recalc_queue import take_pending_recalc
+
+            pending = take_pending_recalc(session)
+            if pending:
+                from app.workers.attendance_jobs import enqueue_recalc_days
+
+                enqueue_recalc_days(pending)
+            from app.modules.muster.export.queue import take_muster_export
+
+            export_job_id = take_muster_export(session)
+            if export_job_id is not None:
+                from app.workers.muster_export_jobs import dispatch_muster_export
+
+                await dispatch_muster_export(export_job_id)
 
 
 async def get_current_user(
