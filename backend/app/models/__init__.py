@@ -4,6 +4,7 @@ from app.models.privacy import ConsentEvent, PiiAccessAudit
 from app.models.regularization import AttendanceRegularization
 from app.models.rollup_failure import AttendanceRollupFailure
 from app.models.department import Department
+from app.models.device import DeviceHeartbeat
 from app.models.designation import Designation
 from app.models.employee import Employee
 from app.models.leave import Holiday, LeaveRequest, LeaveTransaction, LeaveType
@@ -35,6 +36,7 @@ __all__ = [
     "Branch",
     "DatedShiftInstance",
     "Department",
+    "DeviceHeartbeat",
     "DeviceUserMap",
     "Designation",
     "Employee",

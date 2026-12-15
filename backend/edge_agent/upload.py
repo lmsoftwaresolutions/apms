@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -19,6 +19,47 @@ def next_delay(previous: float, *, failed: bool, base: float = 1.0, cap: float =
         return base
     grown = max(base, previous) * 2
     return cap if grown > cap else grown
+
+
+def heartbeat_url(ingest_url: str) -> str:
+    """The fleet heartbeat lives next to punch ingest."""
+    marker = "/punches/ingest"
+    if ingest_url.rstrip("/").endswith(marker):
+        return ingest_url.rstrip("/")[: -len(marker)] + "/devices/heartbeat"
+    return ingest_url.rstrip("/") + "/../devices/heartbeat"
+
+
+def post_heartbeat(
+    url: str,
+    token: str,
+    device_identifier: str,
+    timeout: float = 10.0,
+) -> bool:
+    """Tell APMS this computer can still reach the terminal. A refusal does not drop punches."""
+    body = json.dumps(
+        {
+            "device_identifier": device_identifier,
+            "source": "EDGE",
+            "device_time": datetime.now(UTC).isoformat(),
+        }
+    ).encode("utf-8")
+    request = Request(
+        url,
+        data=body,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            return response.status in _SUCCESS or response.status == 204
+    except HTTPError as exc:
+        return exc.code in _SUCCESS or exc.code == 204
+    except URLError:
+        return False
 
 
 def post_ingest(

@@ -2,9 +2,9 @@
 
 Read this file before any other engineering doc when continuing MVP 1. Product truth stays in [`CONTEXT.md`](../../CONTEXT.md). Do not reload the git history to reconstruct status.
 
-`main` is `4a25d72` (#89). Alembic head is `030_policy_soft_delete`. Do not rewrite migrations `001`–`030`.
+Alembic head is `035_device_heartbeats`. Do not rewrite migrations `001`–`035`.
 
-Attendance Core is closed except the live board and device heartbeat, which stay in Release 2 phase 2.6. The TCP 4370 upload program is optional and only for a terminal that cannot reach APMS (`python -m edge_agent`). It is not part of the cloud stack. The build underway is Release 2 phase 2.1 in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): ingest and `recalculate-range` run on the Celery worker. Exports in that same phase are still open. Do not open payroll, the platform console, feature flags, or editions until phase 2.1 is finished.
+The live board and the device fleet are built. A trial on a physical eSSL or ZKTeco terminal is still open. The TCP 4370 program is optional and only for a terminal that cannot reach APMS (`python -m edge_agent install` writes a systemd unit; the token stays in `/etc/apms-edge.env`). Do not open payroll, the platform console, feature flags, or editions. Status of the later platform phases stays in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md).
 
 ## Done
 

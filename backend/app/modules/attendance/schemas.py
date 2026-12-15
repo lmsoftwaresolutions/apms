@@ -98,3 +98,22 @@ class RecalculateRangeAccepted(BaseModel):
     status: str
     start_date: date
     end_date: date
+
+
+class LiveBoardCard(BaseModel):
+    employee_id: UUID
+    employee_code: str
+    full_name: str
+    branch_name: str
+    department_name: str
+    bucket: str
+    detail: str
+
+
+class LiveBoardRead(BaseModel):
+    as_of: datetime
+    in_count: int
+    late_count: int
+    missing_count: int
+    absent_3_day_count: int
+    cards: list[LiveBoardCard]

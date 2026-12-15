@@ -346,6 +346,35 @@ export type PunchIngestResult = {
   is_duplicate: boolean;
 };
 
+export type LiveBoardCard = {
+  employee_id: string;
+  employee_code: string;
+  full_name: string;
+  branch_name: string;
+  department_name: string;
+  bucket: string;
+  detail: string;
+};
+
+export type LiveBoard = {
+  as_of: string;
+  in_count: number;
+  late_count: number;
+  missing_count: number;
+  absent_3_day_count: number;
+  cards: LiveBoardCard[];
+};
+
+export type DeviceFleetRow = {
+  device_identifier: string;
+  source: string;
+  last_seen_at: string;
+  last_punch_at: string | null;
+  clock_drift: boolean;
+  drift_seconds: number | null;
+  status: string;
+};
+
 export type DailyAttendanceRecord = {
   id: string;
   tenant_id: string;
@@ -1210,6 +1239,8 @@ export const api = {
     }),
   deleteDeviceUserMap: (id: string) =>
     request<void>(`/api/v1/punches/device-users/${id}`, { method: "DELETE" }),
+  liveBoard: () => request<LiveBoard>("/api/v1/attendance/live-board"),
+  deviceFleet: () => request<DeviceFleetRow[]>("/api/v1/devices/fleet"),
   dailyAttendance: (params?: { employee_id?: string; start_date?: string; end_date?: string }) => {
     const query = new URLSearchParams();
     if (params?.employee_id) query.set("employee_id", params.employee_id);
