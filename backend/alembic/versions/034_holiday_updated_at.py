@@ -5,15 +5,15 @@ uniqueness applies only to holidays that are still on the calendar, so the
 same date can be added again. Existing rows get an old timestamp; the next
 edit, move, or removal stamps the real time.
 
-Revision ID: 035_holiday_updated_at
-Revises: 034_tenant_plans
+Revision ID: 034_holiday_updated_at
+Revises: 033_muster_export_jobs
 Create Date: 2026-12-15
 """
 
 from alembic import op
 
-revision = "035_holiday_updated_at"
-down_revision = "034_tenant_plans"
+revision = "034_holiday_updated_at"
+down_revision = "033_muster_export_jobs"
 branch_labels = None
 depends_on = None
 
