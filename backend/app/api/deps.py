@@ -43,9 +43,9 @@ async def get_session() -> AsyncIterator[AsyncSession]:
 
             export_job_id = take_muster_export(session)
             if export_job_id is not None:
-                from app.workers.muster_export_jobs import enqueue_muster_export
+                from app.workers.muster_export_jobs import dispatch_muster_export
 
-                enqueue_muster_export(export_job_id)
+                await dispatch_muster_export(export_job_id)
 
 
 async def get_current_user(

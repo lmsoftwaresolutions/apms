@@ -1,7 +1,7 @@
 """Muster file export, off the HTTP request.
 
 A job that already has its file is not built again. If Redis cannot accept
-the job, the row stays queued and a later request can send it again.
+the job, this process builds the file before the client is left waiting.
 """
 
 import logging
@@ -31,7 +31,8 @@ async def run_muster_export(job_id: str) -> str:
         return outcome
 
 
-def enqueue_muster_export(job_id: str) -> None:
+def enqueue_muster_export(job_id: str) -> bool:
+    """Return True when the worker accepted the job."""
     from collections.abc import Callable
     from typing import cast
 
@@ -44,6 +45,15 @@ def enqueue_muster_export(job_id: str) -> None:
         send("muster.export_file", args=[job_id])
     except (OperationalError, OSError, ConnectionError):
         logger.exception("muster export was not queued for job %s", job_id)
+        return False
+    return True
+
+
+async def dispatch_muster_export(job_id: str) -> str:
+    """Queue the file, or build it in this process when the broker refuses."""
+    if enqueue_muster_export(job_id):
+        return "queued"
+    return await run_muster_export(job_id)
 
 
 async def read_ready_export(session: AsyncSession, tenant_id: UUID, job_id: UUID) -> MusterExportJob:

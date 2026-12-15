@@ -1,14 +1,14 @@
 """Store a queued muster file until the worker has built it.
 
-Revision ID: 031_muster_export_jobs
-Revises: 030_policy_soft_delete
-Create Date: 2026-12-14
+Revision ID: 033_muster_export_jobs
+Revises: 032_leave_txn_lop_reversal
+Create Date: 2026-12-15
 """
 
 from alembic import op
 
-revision = "031_muster_export_jobs"
-down_revision = "030_policy_soft_delete"
+revision = "033_muster_export_jobs"
+down_revision = "032_leave_txn_lop_reversal"
 branch_labels = None
 depends_on = None
 

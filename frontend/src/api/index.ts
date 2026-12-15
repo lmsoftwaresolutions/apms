@@ -1209,22 +1209,21 @@ export const api = {
     const headers = new Headers();
     if (token) headers.set("Authorization", `Bearer ${token}`);
 
-    const queued = await request<{ job_id: string; status: string; filename: string }>(
-      `/api/v1/muster/export?${query.toString()}`,
-    );
+    type ExportJob = { job_id: string; status: string; filename: string; error_detail?: string | null };
+    const queued = await request<ExportJob>(`/api/v1/muster/export?${query.toString()}`);
     let status = queued.status;
-    for (let attempt = 0; attempt < 20 && status === "queued"; attempt += 1) {
+    let failure = queued.error_detail;
+    for (let attempt = 0; attempt < 60 && status === "queued"; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 500));
-      const current = await request<{ job_id: string; status: string; filename: string }>(
-        `/api/v1/muster/export/jobs/${queued.job_id}`,
-      );
+      const current = await request<ExportJob>(`/api/v1/muster/export/jobs/${queued.job_id}`);
       status = current.status;
+      failure = current.error_detail;
     }
     if (status === "failed") {
-      throw new Error("The muster file could not be built.");
+      throw new Error(failure || "The muster file could not be built.");
     }
     if (status !== "ready") {
-      throw new Error("The muster export is queued. Try the download again after the worker finishes.");
+      throw new Error("The muster export is still queued. Try the download again in a moment.");
     }
 
     const response = await fetch(`/api/v1/muster/export/jobs/${queued.job_id}/file`, { headers });

@@ -18,6 +18,7 @@ class MusterExportAccepted(BaseModel):
     job_id: UUID
     status: str
     filename: str
+    error_detail: str | None = None
 
 router = APIRouter(prefix="/muster", tags=["muster"])
 
@@ -124,7 +125,9 @@ async def export_muster_endpoint(
         department_id,
         branch_id,
     )
-    return MusterExportAccepted(job_id=job.id, status=job.status, filename=job.filename)
+    return MusterExportAccepted(
+        job_id=job.id, status=job.status, filename=job.filename, error_detail=job.error_detail
+    )
 
 
 @router.get("/export/jobs/{job_id}", response_model=MusterExportAccepted)
@@ -134,7 +137,9 @@ async def muster_export_status(
     current: Annotated[CurrentUser, Depends(require_permission("muster.export.read"))],
 ) -> MusterExportAccepted:
     job = await get_muster_export(session, current.tenant_id, job_id)
-    return MusterExportAccepted(job_id=job.id, status=job.status, filename=job.filename)
+    return MusterExportAccepted(
+        job_id=job.id, status=job.status, filename=job.filename, error_detail=job.error_detail
+    )
 
 
 @router.get("/export/jobs/{job_id}/file")
