@@ -382,6 +382,8 @@ async def test_reverse_sandwich_gap_directly():
         reversed_dates = await reverse_sandwich_gap(session, tenant_id, emp.id, d_fri)
         await session.commit()
         assert d_sat in reversed_dates and d_sun in reversed_dates
+        # commit clears the transaction-local tenant, so the ledger read needs it again.
+        await set_tenant(session, tenant_id)
         remaining = [
             t for t in await _sandwich_txns(session, tenant_id, emp.id) if t.calendar_date in weekend
         ]
@@ -391,6 +393,7 @@ async def test_reverse_sandwich_gap_directly():
         again = await reverse_sandwich_gap(session, tenant_id, emp.id, d_fri)
         await session.commit()
         assert again == []
+        await set_tenant(session, tenant_id)
         after_second = [
             t for t in await _sandwich_txns(session, tenant_id, emp.id) if t.calendar_date in weekend
         ]
