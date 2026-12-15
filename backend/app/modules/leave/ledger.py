@@ -15,7 +15,7 @@ def signed_days(entry_type: str, days: Decimal) -> Decimal:
         return days
     if entry_type in DEBIT_TYPES:
         return -days
-    if entry_type == "LOP":
+    if entry_type in {"LOP", "LOP_REVERSAL"}:
         return Decimal("0")
     raise ValueError(f"Unknown leave entry type {entry_type}.")
 
@@ -35,6 +35,34 @@ def split_shortfall(current: Decimal, requested: Decimal, allow_negative: bool) 
         return requested, Decimal("0")
     debit = current if current > 0 else Decimal("0")
     return debit, requested - debit
+
+
+def sandwich_outstanding(entries: list[tuple[str, Decimal]]) -> tuple[Decimal, Decimal]:
+    """Return the sandwich debit and loss-of-pay days that have not been reversed.
+
+    A CREDIT cancels a DEBIT or LAPSE. A LOP_REVERSAL cancels a LOP. Neither
+    loss-of-pay line changes the leave balance. The result is never negative:
+    extra reversing lines do not create a new charge.
+    """
+    debit = Decimal("0")
+    lop = Decimal("0")
+    for entry_type, days in entries:
+        amount = Decimal(days)
+        if entry_type in DEBIT_TYPES:
+            debit += amount
+        elif entry_type in CREDIT_TYPES:
+            debit -= amount
+        elif entry_type == "LOP":
+            lop += amount
+        elif entry_type == "LOP_REVERSAL":
+            lop -= amount
+        else:
+            raise ValueError(f"Unknown leave entry type {entry_type}.")
+    if debit < 0:
+        debit = Decimal("0")
+    if lop < 0:
+        lop = Decimal("0")
+    return debit, lop
 
 
 def choose_sandwich_leave_type(options: list[tuple[str, Decimal, bool]]) -> str | None:
