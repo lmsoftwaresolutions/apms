@@ -72,14 +72,7 @@ jobs:
           JWT_SECRET: ci-dev-jwt-secret-minimum-32-bytes-long!
         run: |
           cd backend
-          set +e
-          pytest --tb=line -rfE > /tmp/pytest-out.txt
-          code=$?
-          set -e
-          grep -E 'FAILED|ERROR|AssertionError|Error|Exception' /tmp/pytest-out.txt | head -n 8 | while IFS= read -r line; do
-            echo "::error::${line}"
-          done
-          exit "$code"
+          pytest -v
 
       - name: Ruff
         run: |
