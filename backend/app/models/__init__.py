@@ -14,6 +14,7 @@ from app.models.roster import DatedShiftInstance, RosterPattern
 from app.models.shift import ShiftSession, ShiftTemplate
 from app.models.work_mode import WorkModeRequest
 from app.models.overtime import OvertimeRecord, StatutoryOTCap
+from app.models.plan import Plan, PlanFeature, TenantFeatureOverride
 from app.models.pending_action import PendingAction
 from app.models.iam import (
     IdempotencyKey,
@@ -45,6 +46,9 @@ __all__ = [
     "MusterExportJob",
     "OvertimeRecord",
     "PendingAction",
+    "Plan",
+    "PlanFeature",
+    "TenantFeatureOverride",
     "PolicyMaster",
     "PolicyScopeOverride",
     "PunchEvent",

@@ -30,6 +30,9 @@ class TenantOut(BaseModel):
     display_name: str
     logo_url: str | None
     android_face_terminal_enabled: bool = False
+    edition: str = "FACTORY"
+    plan_code: str = "WORKFORCE"
+    status: str = "ACTIVE"
 
 
 class TenantUpdate(BaseModel):

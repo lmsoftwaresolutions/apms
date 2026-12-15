@@ -3,6 +3,9 @@ export type Tenant = {
   display_name: string;
   logo_url: string | null;
   android_face_terminal_enabled: boolean;
+  edition: string;
+  plan_code: string;
+  status: string;
 };
 
 export type Me = {

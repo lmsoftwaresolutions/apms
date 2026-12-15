@@ -18,6 +18,10 @@ class Tenant(Base):
     logo_url: Mapped[str | None]
     is_active: Mapped[bool]
     android_face_terminal_enabled: Mapped[bool] = mapped_column(default=False, server_default="false")
+    edition: Mapped[str] = mapped_column(default="FACTORY", server_default="FACTORY")
+    plan_code: Mapped[str] = mapped_column(ForeignKey("plans.code"), default="WORKFORCE", server_default="WORKFORCE")
+    status: Mapped[str] = mapped_column(default="ACTIVE", server_default="ACTIVE")
+    trial_ends_at: Mapped[datetime | None]
     created_at: Mapped[datetime]
 
 

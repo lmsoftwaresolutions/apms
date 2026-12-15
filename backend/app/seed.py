@@ -10,6 +10,7 @@ from app.core.security import hash_password
 from app.models.branch import Branch
 from app.models.employee import Employee
 from app.models.iam import Permission, Role, RolePermission, Tenant, User, UserRole
+from app.modules.tenancy.features import DEFAULT_EDITION, DEFAULT_PLAN
 from app.models.policy import PolicyMaster
 from app.modules.departments.repository import get_department_by_code
 from app.modules.departments.schemas import DepartmentCreate
@@ -129,6 +130,10 @@ async def seed() -> None:
                     display_name=spec["display_name"],
                     logo_url=None,
                     is_active=True,
+                    edition=DEFAULT_EDITION,
+                    plan_code=DEFAULT_PLAN,
+                    status="ACTIVE",
+                    trial_ends_at=None,
                     created_at=datetime.now(UTC),
                 )
                 session.add(tenant)

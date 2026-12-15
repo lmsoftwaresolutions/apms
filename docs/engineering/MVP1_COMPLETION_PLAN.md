@@ -4,7 +4,7 @@ Read this file before any other engineering doc when continuing MVP 1. Product t
 
 `main` is `4a25d72` (#89). Alembic head is `030_policy_soft_delete`. Do not rewrite migrations `001`–`030`.
 
-Attendance Core is closed except the live board and device heartbeat, which stay in Release 2 phase 2.6. The TCP 4370 upload program is optional and only for a terminal that cannot reach APMS (`python -m edge_agent`). It is not part of the cloud stack. The build underway is Release 2 phase 2.1 in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): ingest and `recalculate-range` run on the Celery worker. Exports in that same phase are still open. Do not open payroll, the platform console, feature flags, or editions until phase 2.1 is finished.
+Attendance Core is closed except the live board and device heartbeat, which stay in Release 2 phase 2.6. The TCP 4370 upload program is optional and only for a terminal that cannot reach APMS (`python -m edge_agent`). It is not part of the cloud stack. Release 2 phase 2.1 (ingest, range recalculation, and muster export on the Celery worker) and phase 2.2 (tenant edition, plan, and lifecycle) are on this branch. Phase 2.3 enforces feature flags on routes. Do not open payroll or the platform console until those phases are the ones being built.
 
 ## Done
 
@@ -24,7 +24,7 @@ Step 6 checks that already exist in pytest, and that CI still runs: tenant isola
 
 ## Now
 
-Release 2 phase 2.1, this slice: `GET /api/v1/muster/export` returns 202 and `muster.export_file` builds the file. A ready file for the same month and filters is not built again. Ingest and range recalculation already return before the day is recomputed. Platform admin, feature flags, and editions are phases 2.2–2.5, after this phase. Platform sign-in does not require MFA. After R2, R3 is payroll on the web. The React Native app is R4. APIs built before that stay usable by the phone.
+Phase 2.1 stores the muster file after `GET /api/v1/muster/export` returns 202. Phase 2.2 stores edition, plan, and lifecycle on the tenant. Feature checks on each route are phase 2.3. Platform sign-in does not require MFA. After R2, R3 is payroll on the web. The React Native app is R4. APIs built before that stay usable by the phone.
 
 ## Leave alone unless asked
 

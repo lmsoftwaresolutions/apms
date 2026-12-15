@@ -4,7 +4,7 @@ Planning only. Product truth stays in [`CONTEXT.md`](../../CONTEXT.md) (§1 goal
 
 **Goal (CONTEXT §1):** one workforce core — attendance, leave, payroll, later HRMS — that each tenant sees in its own industry's language, controlled from a platform admin console.
 
-**Release order:** R1 Attendance Core → **R2 Platform Foundation (phase 2.1 in progress)** → R3 Payroll → R4 Mobile App (CONFIRMED, `Q27`, PO 2026-12-14) → R5 Field tracking → R6 CCTV → R7 Industry depth → R8 HRMS (RECOMMENDED).
+**Release order:** R1 Attendance Core → **R2 Platform Foundation (phase 2.2 done on this branch; 2.3 next)** → R3 Payroll → R4 Mobile App (CONFIRMED, `Q27`, PO 2026-12-14) → R5 Field tracking → R6 CCTV → R7 Industry depth → R8 HRMS (RECOMMENDED).
 
 ```mermaid
 flowchart LR
@@ -62,8 +62,8 @@ Outcome: a platform admin onboards a hospital, school, factory, or office tenant
 
 | Phase | Build | Gate | Refs |
 | :--- | :--- | :--- | :--- |
-| 2.1 Job queue | **In progress.** Celery stays the broker. Ingest and range recalculation already return before the day is recomputed. This slice: `GET /api/v1/muster/export` returns `202` and `muster.export_file` builds the file. The same month, format, and filters reuse one job, and a ready file is not built again. Cutoff beat stays | Ingest, range recalculation, and muster export return before the work finishes; replaying a job is a no-op | `ADR-11`, `NFR-06` |
-| 2.2 Tenant model | `edition`, `plan_code`, `status`, plans, plan features, tenant overrides; migration + seed | RLS tests still green; existing tenants default to `FACTORY` + current plan | `ADR-32`, `PLT-10`, `PLT-11` |
+| 2.1 Job queue | **Done** on `feat/muster-export-queue`. Celery stays the broker. Ingest, range recalculation, and muster export return before the work finishes. A ready muster file is not built again. Cutoff beat stays | Ingest, range recalculation, and muster export return before the work finishes; replaying a job is a no-op | `ADR-11`, `NFR-06` |
+| 2.2 Tenant model | **Done.** `edition`, `plan_code`, `status`, `trial_ends_at`, plans, plan features, tenant overrides. Existing tenants are `FACTORY` on `WORKFORCE` and `ACTIVE`. `SUSPENDED` and `CLOSED` cannot sign in. Punches are unchanged. Router enforcement is phase 2.3 | Existing tenants default to `FACTORY` + Workforce; sign-in follows lifecycle | `ADR-32`, `PLT-10`, `PLT-11` |
 | 2.3 Feature enforcement | `require_feature` on every flag-controlled router; `GET /api/v1/tenant/config` | Disabled module → refused on every route (parametrised test) | `PLT-12`, `PLT-13` |
 | 2.4 Platform console | Platform users and a platform JWT. MFA is not required. Tenant create / suspend / change plan / override flags, audited support session | Tenant JWT cannot reach platform routes and vice versa; every support read audited | `PLT-08`, `PLT-09`, `PLT-14` |
 | 2.5 Editions | Edition definitions for the launch set (PO decides, `Q30`; proposed Factory, Hospital, Education, Office); terminology helper in web; per-edition navigation + dashboard; default templates at tenant creation | No hardcoded industry words in `frontend/src`; same punches → same results under every edition | `ADR-33`, `EDN-01`–`EDN-06` |

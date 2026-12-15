@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ProblemError
 from app.core.security import create_access_token, hash_password, verify_password
+from app.models.iam import Tenant
 from app.modules.auth import repository as auth_repo
 from app.modules.auth.schemas import (
     ChangePasswordIn,
@@ -16,6 +17,7 @@ from app.modules.auth.schemas import (
 )
 from app.modules.employees import repository as emp_repo
 from app.modules.iam import repository as iam_repo
+from app.modules.tenancy.features import sign_in_allowed
 
 
 async def _issue_token_for_lookup(
@@ -31,6 +33,8 @@ async def _issue_token_for_lookup(
     tenant = await iam_repo.get_tenant(session, lookup.tenant_id)
     if user is None or tenant is None or not tenant.is_active or not user.is_active:
         raise ProblemError(401, "Sign-in failed", error_detail)
+    if not sign_in_allowed(tenant.status):
+        raise ProblemError(401, "Sign-in failed", "This workspace is not open for sign-in.")
     if not verify_password(password, lookup.hashed_password):
         raise ProblemError(401, "Sign-in failed", error_detail)
 
@@ -95,12 +99,7 @@ async def get_current_user_profile(
         id=user_id,
         email=email,
         full_name=full_name,
-        tenant=TenantOut(
-            id=tenant.id,
-            display_name=tenant.display_name,
-            logo_url=tenant.logo_url,
-            android_face_terminal_enabled=bool(tenant.android_face_terminal_enabled),
-        ),
+        tenant=_tenant_out(tenant),
         permissions=permissions,
         roles=roles,
         employee_id=emp.id if emp is not None else None,
@@ -141,9 +140,16 @@ async def update_tenant_profile(session: AsyncSession, tenant_id: UUID, payload:
         update_logo=update_logo,
         android_face_terminal_enabled=payload.android_face_terminal_enabled,
     )
+    return _tenant_out(updated)
+
+
+def _tenant_out(tenant: Tenant) -> TenantOut:
     return TenantOut(
-        id=updated.id,
-        display_name=updated.display_name,
-        logo_url=updated.logo_url,
-        android_face_terminal_enabled=bool(updated.android_face_terminal_enabled),
+        id=tenant.id,
+        display_name=tenant.display_name,
+        logo_url=tenant.logo_url,
+        android_face_terminal_enabled=bool(tenant.android_face_terminal_enabled),
+        edition=tenant.edition,
+        plan_code=tenant.plan_code,
+        status=tenant.status,
     )
