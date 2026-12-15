@@ -15,6 +15,10 @@ class DailyRollupDecision:
     is_single_punch: bool
     anomaly_code: str | None
     explanation: str
+    # Minutes that qualified as overtime before the daily cap. Auto-approval
+    # checks this figure so a day over the cap stays unreviewed. The payable
+    # overtime_minutes field stays capped.
+    raw_overtime_minutes: int = 0
 
 
 def day_length_thresholds(
@@ -215,25 +219,25 @@ def evaluate_daily_rollup(
     if ot_minimum is None:
         ot_minimum = 0
 
-    if extra_minutes >= ot_minimum:
-        ot_minutes = extra_minutes
-    else:
-        ot_minutes = 0
+    qualified = extra_minutes if extra_minutes >= ot_minimum else 0
+    payable = qualified
 
     max_ot = getattr(policy, "max_ot_minutes_per_day", None) if policy else None
     if max_ot is not None:
-        ot_minutes = min(ot_minutes, max_ot)
+        payable = min(qualified, max_ot)
 
     allow_ot = getattr(policy, "allow_overtime", True) if policy else True
     if allow_ot is None:
         allow_ot = True
-    if not allow_ot and ot_minutes > 0:
-        ot_minutes = 0
+    if not allow_ot and (payable > 0 or qualified > 0):
+        qualified = 0
+        payable = 0
         explanation += " Overtime disabled by policy."
 
     allow_wfh_ot = getattr(policy, "allow_wfh_overtime", False) if policy else False
-    if work_mode == "WFH" and not allow_wfh_ot and ot_minutes > 0:
-        ot_minutes = 0
+    if work_mode == "WFH" and not allow_wfh_ot and (payable > 0 or qualified > 0):
+        qualified = 0
+        payable = 0
         explanation += " Extra minutes stay unpayable until a supervisor authorizes overtime (N20)."
 
     return DailyRollupDecision(
@@ -243,7 +247,8 @@ def evaluate_daily_rollup(
         scheduled_minutes=pairing.total_scheduled_minutes,
         late_minutes=pairing.total_late_minutes,
         early_exit_minutes=pairing.total_early_exit_minutes,
-        overtime_minutes=ot_minutes,
+        overtime_minutes=payable,
+        raw_overtime_minutes=qualified,
         is_single_punch=False,
         anomaly_code=None,
         explanation=explanation,

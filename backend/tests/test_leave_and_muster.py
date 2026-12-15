@@ -11,6 +11,7 @@ from app.modules.leave.ledger import (
     choose_sandwich_leave_type,
     leave_session_target,
     request_span,
+    sandwich_outstanding,
     sandwiched_dates,
     split_shortfall,
 )
@@ -98,6 +99,39 @@ def test_sandwich_uses_the_leave_type_that_can_cover_the_day() -> None:
     assert choose_sandwich_leave_type([(casual, Decimal("2"), False), (privilege, Decimal("12"), False)]) == privilege
     assert choose_sandwich_leave_type([(casual, Decimal("0"), True), (privilege, Decimal("0"), False)]) == casual
     assert choose_sandwich_leave_type([]) is None
+
+
+def test_sandwich_outstanding_keeps_the_debit_and_nets_the_credit() -> None:
+    assert sandwich_outstanding([("DEBIT", Decimal("1"))]) == (Decimal("1"), Decimal("0"))
+    assert sandwich_outstanding(
+        [("DEBIT", Decimal("1")), ("CREDIT", Decimal("1"))]
+    ) == (Decimal("0"), Decimal("0"))
+    assert sandwich_outstanding(
+        [("LOP", Decimal("1")), ("LOP_REVERSAL", Decimal("1"))]
+    ) == (Decimal("0"), Decimal("0"))
+    assert balance([("DEBIT", Decimal("1")), ("CREDIT", Decimal("1")), ("LOP_REVERSAL", Decimal("1"))]) == Decimal("0")
+
+
+class _CapPolicy:
+    full_day_work_duration_minutes = 480
+    half_day_work_duration_minutes = 240
+    max_ot_minutes_per_day = 120
+    ot_minimum_minutes = 0
+    allow_overtime = True
+
+
+def test_daily_cap_leaves_the_qualifying_minutes_for_approval() -> None:
+    pairing = DailyPairingResult(
+        calendar_date="2026-11-06",
+        is_rest_day=False,
+        is_cancelled_paid=False,
+        total_scheduled_minutes=480,
+        total_worked_minutes=660,
+        total_punches_matched=2,
+    )
+    decision = evaluate_daily_rollup(pairing, policy=_CapPolicy())
+    assert decision.overtime_minutes == 120
+    assert decision.raw_overtime_minutes == 180
 
 
 def test_sandwich_converts_the_gap_only_when_both_workdays_are_absent() -> None:

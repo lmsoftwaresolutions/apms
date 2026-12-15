@@ -20,9 +20,11 @@ from app.modules.attendance.engine.rollup import evaluate_daily_rollup
 from app.modules.attendance.engine.trace import build_explanation_trace
 from app.modules.attendance.repository import (
     find_attendance_record,
+    lock_employee_attendance_day,
     save_attendance_record,
     save_explanation_trace,
 )
+from app.modules.attendance.session_cleanup import discard_objects_added_since, tracked_object_ids
 from app.modules.punches.repository import list_punches_for_employee
 
 
@@ -306,8 +308,9 @@ async def calculate_and_save_daily_attendance(
             )
 
     # 3.2 WFH extra minutes stay off the daily payable field until a supervisor acts (N20).
-    # The candidate is kept for the overtime ledger below.
-    candidate_ot_mins = decision.overtime_minutes or 0
+    # The ledger uses the minutes before the daily cap. The attendance row keeps
+    # the capped overtime_minutes, and auto-approval can refuse the larger figure.
+    candidate_ot_mins = decision.raw_overtime_minutes or decision.overtime_minutes or 0
     wfh_needs_supervisor = work_mode_code == "WFH" and getattr(
         effective_policy, "wfh_ot_requires_approval", True
     ) is not False
@@ -364,7 +367,11 @@ async def calculate_and_save_daily_attendance(
     )
 
     # 5. Persist AttendanceDailyRecord
-    existing = await find_attendance_record(session, tenant_id, employee_id, calendar_date)
+    await lock_employee_attendance_day(session, tenant_id, employee_id, calendar_date)
+    existing = await find_attendance_record(
+        session, tenant_id, employee_id, calendar_date, for_update=True
+    )
+    previous_status = existing.status if existing is not None else None
     now = datetime.now(UTC)
 
     worked_ratio_decimal = Decimal(str(decision.worked_ratio))
@@ -435,6 +442,25 @@ async def calculate_and_save_daily_attendance(
             has_pay_rate=pay.basis != "NONE",
         )
 
+        if ot_status == "APPROVED_FOR_PAY":
+            # Auto-approval must respect the daily and quarterly caps, exactly like
+            # manual approval. If a cap would be breached, leave the record UNREVIEWED
+            # for a supervisor to decide instead of silently over-approving.
+            from app.modules.overtime.service import validate_ot_caps
+
+            try:
+                await validate_ot_caps(
+                    session,
+                    tenant_id,
+                    employee_id,
+                    calendar_date,
+                    approved_mins,
+                    exclude_record_id=existing_ot.id if existing_ot is not None else None,
+                )
+            except ProblemError:
+                ot_status = "UNREVIEWED"
+                approved_mins = 0
+
         if pay.basis == "NONE":
             if existing_ot is not None and existing_ot.status == "UNREVIEWED":
                 existing_ot.raw_overtime_minutes = raw_ot_mins
@@ -500,6 +526,11 @@ async def calculate_and_save_daily_attendance(
                 apply_sandwich=False,
             )
 
+    if previous_status == "ABSENT" and decision.status != "ABSENT":
+        from app.modules.leave.service import reverse_sandwich_gap
+
+        await reverse_sandwich_gap(session, tenant_id, employee_id, calendar_date)
+
     return record, trace
 
 
@@ -552,6 +583,7 @@ async def recalculate_attendance_range(
         employees_processed += 1
         current = start_date
         while current <= end_date:
+            before = tracked_object_ids(session)
             try:
                 async with session.begin_nested():
                     await calculate_and_save_daily_attendance(
@@ -562,11 +594,15 @@ async def recalculate_attendance_range(
                     )
                 days_recalculated += 1
             except ProblemError as exc:
+                # The savepoint rolled back. Drop only objects created for this
+                # day. Punches and earlier days stay on the outer session.
+                discard_objects_added_since(session, before)
                 if exc.status_code == 404 or exc.title == "Unscheduled shift evaluation":
                     skipped += 1
                 else:
                     failed += 1
             except Exception:
+                discard_objects_added_since(session, before)
                 failed += 1
             current += timedelta(days=1)
 
@@ -670,7 +706,10 @@ async def _write_post_duty_rest_days(
     if shift_contract.shift_type != "CONTINUOUS" or not hours or len(shift_contract.sessions) != 1:
         return
     for rest_date in post_duty_rest_dates(calendar_date, shift_contract.sessions[0].start_time, hours):
-        existing = await find_attendance_record(session, tenant_id, employee_id, rest_date)
+        await lock_employee_attendance_day(session, tenant_id, employee_id, rest_date)
+        existing = await find_attendance_record(
+            session, tenant_id, employee_id, rest_date, for_update=True
+        )
         if existing is not None and existing.status != "ABSENT":
             continue
         explanation = (

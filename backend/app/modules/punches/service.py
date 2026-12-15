@@ -18,6 +18,7 @@ from app.models.iam import Tenant
 from app.models.punch import DeviceUserMap, PunchEvent, RawEnvelope
 from app.modules.attendance.cutoff import record_rollup_failure
 from app.modules.attendance.service import calculate_and_save_daily_attendance
+from app.modules.attendance.session_cleanup import discard_objects_added_since, tracked_object_ids
 from app.modules.privacy.repository import latest_consent_action
 from app.modules.punches.face_terminal import FACE_SOURCE, face_punch_block_reason
 from app.modules.punches.repository import (
@@ -246,6 +247,7 @@ async def process_and_ingest_punches(
                 affected_dates.add((p.employee_id, cal_date))
 
         for emp_id, cal_date in affected_dates:
+            before = tracked_object_ids(session)
             try:
                 async with session.begin_nested():
                     await calculate_and_save_daily_attendance(
@@ -255,6 +257,9 @@ async def process_and_ingest_punches(
                         calendar_date=cal_date,
                     )
             except Exception as exc:
+                # The savepoint rolled back. Drop only this day's new objects.
+                # The punches just inserted stay on the outer session.
+                discard_objects_added_since(session, before)
                 await record_rollup_failure(session, tenant_id, emp_id, cal_date, exc)
 
     return PunchIngestResult(

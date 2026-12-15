@@ -2,11 +2,31 @@ from collections.abc import Sequence
 from datetime import date
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.attendance import AttendanceDailyRecord, AttendanceExplanationTrace
 from app.models.rollup_failure import AttendanceRollupFailure
+
+
+async def lock_employee_attendance_day(
+    session: AsyncSession,
+    tenant_id: UUID,
+    employee_id: UUID,
+    calendar_date: date,
+) -> None:
+    """Wait until this transaction is the only writer of one employee-day.
+
+    ``SELECT ... FOR UPDATE`` locks a row only after that row exists. Two
+    calculations that both see no row can both insert. The advisory lock is
+    taken first, so the second calculation waits, then reads the row the
+    first one stored. PostgreSQL releases it when the transaction ends.
+    """
+    key = f"{tenant_id}:{employee_id}:{calendar_date.isoformat()}"
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(CAST(:key AS text), 0))"),
+        {"key": key},
+    )
 
 
 async def find_attendance_record(
@@ -14,12 +34,18 @@ async def find_attendance_record(
     tenant_id: UUID,
     employee_id: UUID,
     calendar_date: date,
+    *,
+    for_update: bool = False,
 ) -> AttendanceDailyRecord | None:
     stmt = select(AttendanceDailyRecord).where(
         AttendanceDailyRecord.tenant_id == tenant_id,
         AttendanceDailyRecord.employee_id == employee_id,
         AttendanceDailyRecord.calendar_date == calendar_date,
     )
+    if for_update:
+        # Held together with lock_employee_attendance_day. This waits on a row
+        # that is already stored. The advisory lock covers the first insert.
+        stmt = stmt.with_for_update()
     result = await session.execute(stmt)
     return result.scalar_one_or_none()
 

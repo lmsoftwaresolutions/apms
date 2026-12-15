@@ -181,12 +181,23 @@ async def fetch_muster(
             )
         )
     ).all()
+    from app.modules.leave.ledger import sandwich_outstanding
+
+    grouped_sandwich: dict[tuple[UUID, date], list[tuple[str, Decimal]]] = {}
+    sandwich_codes: dict[tuple[UUID, date], str] = {}
     for transaction, leave_type in sandwich_rows:
         if transaction.employee_id not in employee_ids or transaction.calendar_date is None:
             continue
         key = (transaction.employee_id, transaction.calendar_date)
-        if key not in leave_by_emp_date:
-            leave_by_emp_date[key] = (leave_type.code, Decimal(transaction.days), "FULL")
+        grouped_sandwich.setdefault(key, []).append((transaction.entry_type, Decimal(transaction.days)))
+        sandwich_codes[key] = leave_type.code
+    for key, entries in grouped_sandwich.items():
+        if key in leave_by_emp_date:
+            continue
+        debit_days, lop_days = sandwich_outstanding(entries)
+        shown_days = debit_days if debit_days > 0 else lop_days
+        if shown_days > 0:
+            leave_by_emp_date[key] = (sandwich_codes[key], shown_days, "FULL")
 
     # 5. Branch holidays
     h_stmt = select(Holiday).where(

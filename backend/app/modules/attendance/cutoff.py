@@ -8,6 +8,7 @@ from app.core.errors import ProblemError
 from app.models.rollup_failure import AttendanceRollupFailure
 from app.modules.attendance.repository import find_attendance_record, find_rollup_failure
 from app.modules.attendance.service import calculate_and_save_daily_attendance
+from app.modules.attendance.session_cleanup import discard_objects_added_since, tracked_object_ids
 from app.modules.employees.repository import list_active_employee_ids
 from app.modules.punches.repository import newest_active_punch_created_at
 from app.modules.roster.repository import list_dated_shift_instances
@@ -118,6 +119,7 @@ async def run_cutoff_rollup(session: AsyncSession, tenant_id: UUID, now: datetim
         )
         if evaluation_is_current(None if existing is None else existing.updated_at, newest_punch):
             continue
+        before = tracked_object_ids(session)
         try:
             async with session.begin_nested():
                 await calculate_and_save_daily_attendance(
@@ -128,5 +130,8 @@ async def run_cutoff_rollup(session: AsyncSession, tenant_id: UUID, now: datetim
                 )
             evaluated += 1
         except Exception as exc:
+            # The savepoint rolled back. Drop only objects created for this day
+            # so the failure row and later dates still see the outer session.
+            discard_objects_added_since(session, before)
             await record_rollup_failure(session, tenant_id, instance.employee_id, instance.calendar_date, exc)
     return evaluated
