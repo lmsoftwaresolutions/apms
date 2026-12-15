@@ -15,6 +15,10 @@ __all__ = [
     "PortalAccessOut",
     "DeletedOut",
     "BulkAssignPolicyRequest",
+    "BulkUploadErrorOut",
+    "EmployeeCredentialOut",
+    "BulkUploadResult",
+    "BulkUploadRowPreviewOut",
 ]
 
 PAN_PATTERN = r"^[A-Z]{5}[0-9]{4}[A-Z]$"
@@ -167,3 +171,44 @@ class BulkAssignPolicyRequest(BaseModel):
     branch_ids: list[UUID] | None = None
     department_ids: list[UUID] | None = None
     designation_ids: list[UUID] | None = None
+
+
+class BulkUploadErrorOut(BaseModel):
+    row: int
+    employee_code: str | None = None
+    message: str
+
+
+class EmployeeCredentialOut(BaseModel):
+    employee_code: str
+    full_name: str
+    email: str
+    password: str
+    must_change_password: bool = True
+
+
+class BulkUploadRowPreviewOut(BaseModel):
+    row: int
+    employee_code: str
+    full_name: str
+    branch_name: str | None = None
+    department_name: str | None = None
+    designation_name: str | None = None
+    create_login: bool = False
+    status: Literal["VALID", "ERROR"]
+    errors: list[str] = Field(default_factory=list)
+
+
+class BulkUploadResult(BaseModel):
+    dry_run: bool
+    mode: Literal["atomic", "partial"]
+    total_rows: int
+    created_count: int
+    valid_count: int = 0
+    error_count: int
+    preview_rows: list[BulkUploadRowPreviewOut] = Field(default_factory=list)
+    errors: list[BulkUploadErrorOut] = Field(default_factory=list)
+    created_credentials: list[EmployeeCredentialOut] = Field(default_factory=list)
+
+
+
