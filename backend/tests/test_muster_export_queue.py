@@ -4,10 +4,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
-import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.core.errors import ProblemError
 from app.modules.muster.export.queue import (
     PENDING_KEY,
     _reuse_or_requeue,
@@ -50,21 +48,20 @@ def test_enqueue_muster_export_swallows_a_broker_outage(monkeypatch):
     assert enqueue_muster_export(str(uuid4())) is False
 
 
-async def test_dispatch_reports_a_broker_outage(monkeypatch):
-    marked: list[str] = []
+async def test_dispatch_builds_the_file_when_the_broker_refuses(monkeypatch):
+    seen: list[str] = []
 
     def refuse(_job_id: str) -> bool:
         return False
 
-    async def mark(job_id: str) -> None:
-        marked.append(job_id)
+    async def build(job_id: str) -> str:
+        seen.append(job_id)
+        return "ready"
 
     monkeypatch.setattr("app.workers.muster_export_jobs.enqueue_muster_export", refuse)
-    monkeypatch.setattr("app.workers.muster_export_jobs.mark_export_queue_failed", mark)
-    with pytest.raises(ProblemError) as caught:
-        await dispatch_muster_export("job-1")
-    assert caught.value.status == 503
-    assert marked == ["job-1"]
+    monkeypatch.setattr("app.workers.muster_export_jobs.run_muster_export", build)
+    assert await dispatch_muster_export("job-1") == "ready"
+    assert seen == ["job-1"]
 
 
 def test_a_queued_export_is_not_rebuilt_while_it_is_in_flight():

@@ -1,11 +1,11 @@
 """Muster file export, off the HTTP request.
 
 A job that already has its file is not built again. If Redis cannot accept
-the job, the request fails immediately so the caller is not left polling.
+the job, this process builds the file before the request finishes. Raising
+from session cleanup is too late: the 202 response has already started.
 """
 
 import logging
-from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select
@@ -50,35 +50,15 @@ def enqueue_muster_export(job_id: str) -> bool:
     return True
 
 
-async def mark_export_queue_failed(job_id: str) -> None:
-    """Leave a committed queued row retryable when the broker refused it."""
-    parsed = UUID(job_id)
-    async with MigrateSession() as migrate:
-        tenant_id = await migrate.scalar(select(MusterExportJob.tenant_id).where(MusterExportJob.id == parsed))
-    if tenant_id is None:
-        return
-    async with SessionLocal() as session:
-        await set_tenant(session, tenant_id)
-        job = await session.get(MusterExportJob, parsed)
-        if job is not None and job.status == "queued":
-            job.status = "failed"
-            job.error_detail = (
-                "The muster file could not be queued. Try again when the worker broker is reachable."
-            )
-            job.updated_at = datetime.now(UTC)
-        await session.commit()
-
-
 async def dispatch_muster_export(job_id: str) -> str:
-    """Queue the file. A broker refusal is a 503, the same as range recalculation."""
+    """Queue the file, or build it here when the broker refuses.
+
+    This runs after the endpoint has returned. An exception here cannot
+    become a 503 because the response has already started.
+    """
     if enqueue_muster_export(job_id):
         return "queued"
-    await mark_export_queue_failed(job_id)
-    raise ProblemError(
-        503,
-        "Export queue unavailable",
-        "The muster file could not be queued. Try again when the worker broker is reachable.",
-    )
+    return await run_muster_export(job_id)
 
 
 async def read_ready_export(session: AsyncSession, tenant_id: UUID, job_id: UUID) -> MusterExportJob:
