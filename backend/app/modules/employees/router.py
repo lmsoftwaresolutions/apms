@@ -91,9 +91,9 @@ async def bulk_template(
             "1234567890",
             "TRUE",
             "TRUE",
-            "TRUE",
+            "FALSE",
             "sample.worker@example.com",
-            "TempPass12",
+            "",
         ]
     )
     stream = io.BytesIO()
@@ -124,7 +124,13 @@ async def bulk_upload(
     if any(emp_service._parse_bool(row.get("create_login"), default=False) for row in rows) and "iam.assignment.create" not in current.permissions:
         raise ProblemError(403, "Forbidden", "Missing permission iam.assignment.create required for rows that create a login.")
     return await emp_service.bulk_upload_employees(
-        session, current.tenant_id, rows, dry_run, mode, actor_user_id=current.user.id
+        session,
+        current.tenant_id,
+        rows,
+        dry_run,
+        mode,
+        actor_user_id=current.user.id,
+        permissions=current.permissions,
     )
 
 

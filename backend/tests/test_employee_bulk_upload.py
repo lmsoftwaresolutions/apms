@@ -96,6 +96,10 @@ async def test_download_employee_template() -> None:
         example_row = all_rows[1]
         assert example_row[0] == "EMP1001"
         assert example_row[2] == "Main Gate"  # branch_name
+        login_index = header_row.index("create_login")
+        password_index = header_row.index("password")
+        assert str(example_row[login_index]).strip().upper() == "FALSE"
+        assert example_row[password_index] in (None, "")
 
 
 @pytest.mark.asyncio
