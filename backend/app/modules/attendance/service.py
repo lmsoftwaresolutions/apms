@@ -77,6 +77,7 @@ async def _calendar_pay_flags(
                 Holiday.tenant_id == tenant_id,
                 Holiday.branch_id == employee.branch_id,
                 Holiday.calendar_date == calendar_date,
+                Holiday.deleted_at.is_(None),
             )
         )
         if holiday is not None:

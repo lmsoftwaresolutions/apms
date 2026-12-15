@@ -18,7 +18,6 @@ from app.modules.leave.ledger import (
     split_shortfall,
 )
 from app.modules.leave.repository import (
-    delete_holiday_row,
     delete_leave_type_row,
     get_holiday,
     get_leave_type,
@@ -117,6 +116,8 @@ async def create_holiday(
         calendar_date=calendar_date,
         name=name.strip(),
         is_paid=is_paid,
+        updated_at=datetime.now(UTC),
+        deleted_at=None,
     )
     try:
         return await insert_holiday(session, row)
@@ -137,6 +138,10 @@ async def update_holiday(
     row = await get_holiday(session, tenant_id, holiday_id)
     if row is None:
         raise ProblemError(404, "Holiday not found", "The holiday is not in this tenant.")
+    previous_branch = row.branch_id
+    previous_date = row.calendar_date
+    previous_name = row.name
+    previous_paid = row.is_paid
     if branch_id is not None:
         branch = await branch_repo.get_branch_by_id(session, tenant_id, branch_id)
         if branch is None:
@@ -150,6 +155,22 @@ async def update_holiday(
         row.name = name.strip()
     if is_paid is not None:
         row.is_paid = is_paid
+    now = datetime.now(UTC)
+    moved = row.branch_id != previous_branch or row.calendar_date != previous_date
+    if moved:
+        session.add(
+            Holiday(
+                id=uuid4(),
+                tenant_id=tenant_id,
+                branch_id=previous_branch,
+                calendar_date=previous_date,
+                name=previous_name,
+                is_paid=previous_paid,
+                updated_at=now,
+                deleted_at=now,
+            )
+        )
+    row.updated_at = now
     try:
         await session.flush()
     except IntegrityError as exc:
@@ -161,7 +182,10 @@ async def delete_holiday(session: AsyncSession, tenant_id: UUID, holiday_id: UUI
     row = await get_holiday(session, tenant_id, holiday_id)
     if row is None:
         raise ProblemError(404, "Holiday not found", "The holiday is not in this tenant.")
-    await delete_holiday_row(session, row)
+    now = datetime.now(UTC)
+    row.deleted_at = now
+    row.updated_at = now
+    await session.flush()
 
 
 async def create_leave_request(

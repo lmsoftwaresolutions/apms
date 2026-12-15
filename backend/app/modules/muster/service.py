@@ -202,6 +202,7 @@ async def fetch_muster(
     # 5. Branch holidays
     h_stmt = select(Holiday).where(
         Holiday.tenant_id == tenant_id,
+        Holiday.deleted_at.is_(None),
         Holiday.calendar_date >= start_date,
         Holiday.calendar_date <= end_date,
     )

@@ -1,15 +1,18 @@
 """Muster export leaves the HTTP request before the file is built. No database."""
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from app.core.errors import ProblemError
 from app.modules.muster.export.queue import (
     PENDING_KEY,
     _reuse_or_requeue,
     build_muster_export,
+    muster_inputs_changed_since,
     muster_request_key,
     should_rebuild_export,
 )
@@ -101,6 +104,31 @@ async def test_refresh_clears_a_ready_export_and_queues_one_build():
     assert job.status == "queued"
     assert job.content is None
     assert session.info[PENDING_KEY] == str(job_id)
+
+
+async def test_muster_freshness_reads_holiday_updates():
+    job = SimpleNamespace(
+        tenant_id=uuid4(),
+        calendar_year=2026,
+        calendar_month=11,
+        updated_at=datetime.now(UTC),
+        department_id=None,
+        branch_id=uuid4(),
+    )
+
+    class _Session:
+        def __init__(self) -> None:
+            self.statements: list[object] = []
+
+        async def scalar(self, stmt: object) -> None:
+            self.statements.append(stmt)
+            return None
+
+    session = _Session()
+    assert await muster_inputs_changed_since(session, job) is False  # type: ignore[arg-type]
+    compiled = " ".join(str(stmt.compile(dialect=postgresql.dialect())) for stmt in session.statements)  # type: ignore[attr-defined]
+    assert "holidays.updated_at" in compiled
+    assert "holidays.deleted_at" not in compiled
 
 
 async def test_export_endpoint_returns_the_queued_job(monkeypatch):
