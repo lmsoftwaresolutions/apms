@@ -611,7 +611,7 @@ async def test_lock_employee_day_uses_a_transaction_advisory_lock():
     assert len(session.calls) == 1
     sql, params = session.calls[0]
     assert "pg_advisory_xact_lock" in sql
-    assert "hashtextextended" in sql
+    assert "hashtextextended(CAST(:key AS text), 0)" in sql
     assert params == {"key": f"{tenant_id}:{employee_id}:{calendar_date.isoformat()}"}
 
 

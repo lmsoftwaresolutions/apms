@@ -24,7 +24,7 @@ async def lock_employee_attendance_day(
     """
     key = f"{tenant_id}:{employee_id}:{calendar_date.isoformat()}"
     await session.execute(
-        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        text("SELECT pg_advisory_xact_lock(hashtextextended(CAST(:key AS text), 0))"),
         {"key": key},
     )
 
