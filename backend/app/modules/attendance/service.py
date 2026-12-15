@@ -20,9 +20,11 @@ from app.modules.attendance.engine.rollup import evaluate_daily_rollup
 from app.modules.attendance.engine.trace import build_explanation_trace
 from app.modules.attendance.repository import (
     find_attendance_record,
+    lock_employee_attendance_day,
     save_attendance_record,
     save_explanation_trace,
 )
+from app.modules.attendance.session_cleanup import discard_objects_added_since, tracked_object_ids
 from app.modules.punches.repository import list_punches_for_employee
 
 
@@ -306,8 +308,9 @@ async def calculate_and_save_daily_attendance(
             )
 
     # 3.2 WFH extra minutes stay off the daily payable field until a supervisor acts (N20).
-    # The candidate is kept for the overtime ledger below.
-    candidate_ot_mins = decision.overtime_minutes or 0
+    # The ledger uses the minutes before the daily cap. The attendance row keeps
+    # the capped overtime_minutes, and auto-approval can refuse the larger figure.
+    candidate_ot_mins = decision.raw_overtime_minutes or decision.overtime_minutes or 0
     wfh_needs_supervisor = work_mode_code == "WFH" and getattr(
         effective_policy, "wfh_ot_requires_approval", True
     ) is not False
@@ -364,6 +367,7 @@ async def calculate_and_save_daily_attendance(
     )
 
     # 5. Persist AttendanceDailyRecord
+    await lock_employee_attendance_day(session, tenant_id, employee_id, calendar_date)
     existing = await find_attendance_record(
         session, tenant_id, employee_id, calendar_date, for_update=True
     )
@@ -579,6 +583,7 @@ async def recalculate_attendance_range(
         employees_processed += 1
         current = start_date
         while current <= end_date:
+            before = tracked_object_ids(session)
             try:
                 async with session.begin_nested():
                     await calculate_and_save_daily_attendance(
@@ -589,17 +594,15 @@ async def recalculate_attendance_range(
                     )
                 days_recalculated += 1
             except ProblemError as exc:
-                # Roll back the per-day savepoint and clear any stale objects
-                # flushed during the failed evaluation so they can't leak into
-                # the next (employee, date) iteration (orphaned rows / poisoned
-                # outer session).
-                session.expunge_all()
+                # The savepoint rolled back. Drop only objects created for this
+                # day. Punches and earlier days stay on the outer session.
+                discard_objects_added_since(session, before)
                 if exc.status_code == 404 or exc.title == "Unscheduled shift evaluation":
                     skipped += 1
                 else:
                     failed += 1
             except Exception:
-                session.expunge_all()
+                discard_objects_added_since(session, before)
                 failed += 1
             current += timedelta(days=1)
 
@@ -703,7 +706,10 @@ async def _write_post_duty_rest_days(
     if shift_contract.shift_type != "CONTINUOUS" or not hours or len(shift_contract.sessions) != 1:
         return
     for rest_date in post_duty_rest_dates(calendar_date, shift_contract.sessions[0].start_time, hours):
-        existing = await find_attendance_record(session, tenant_id, employee_id, rest_date)
+        await lock_employee_attendance_day(session, tenant_id, employee_id, rest_date)
+        existing = await find_attendance_record(
+            session, tenant_id, employee_id, rest_date, for_update=True
+        )
         if existing is not None and existing.status != "ABSENT":
             continue
         explanation = (

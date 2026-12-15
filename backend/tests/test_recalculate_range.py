@@ -11,7 +11,8 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.errors import ProblemError
-from app.modules.attendance.repository import find_attendance_record
+from app.modules.attendance.repository import find_attendance_record, lock_employee_attendance_day
+from app.modules.overtime.service import validate_ot_caps
 from app.modules.attendance.schemas import (
     RecalculateRangeRequest,
     RecalculateRangeResponse,
@@ -31,6 +32,9 @@ class _FakeSession:
     def __init__(self) -> None:
         self.begin_nested_calls = 0
         self.expunge_all_calls = 0
+        self.new: list[object] = []
+        self.identity_map: dict[object, object] = {}
+        self.expunged: list[object] = []
 
     def begin_nested(self):
         self.begin_nested_calls += 1
@@ -38,6 +42,14 @@ class _FakeSession:
 
     def expunge_all(self) -> None:
         self.expunge_all_calls += 1
+
+    def expunge(self, obj: object) -> None:
+        self.expunged.append(obj)
+        if obj in self.new:
+            self.new.remove(obj)
+        for key, value in list(self.identity_map.items()):
+            if value is obj:
+                del self.identity_map[key]
 
 
 def _mk_request(**kwargs):
@@ -448,18 +460,18 @@ async def test_service_preserves_order_when_employee_ids_provided(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-async def test_recalculate_expunge_all_on_failure(monkeypatch):
-    """A failed per-(employee, date) recalculation cleans the session.
+async def test_recalculate_discards_only_objects_from_the_failed_day(monkeypatch):
+    """A failed day drops objects created for that day and keeps the rest.
 
-    The nested savepoint rolls back the DB changes and expunge_all() clears any
-    stale objects flushed during the failed evaluation so they can't leak into
-    the next iteration (orphaned rows or a poisoned outer session).
+    The nested savepoint rolls back the database changes. Objects that were
+    already on the session, such as punches from earlier in the request, stay.
     """
     e1 = uuid4()
     calc_calls = []
 
     async def fake_calculate(session, tenant_id, employee_id, calendar_date, **kwargs):
         calc_calls.append((employee_id, calendar_date))
+        session.new.append(session.stale)
         raise RuntimeError("evaluation failed")
 
     monkeypatch.setattr(
@@ -475,6 +487,10 @@ async def test_recalculate_expunge_all_on_failure(monkeypatch):
     )
 
     session = _FakeSession()
+    kept = object()
+    stale = object()
+    session.identity_map["kept"] = kept
+    session.stale = stale
     tenant_id = uuid4()
     result = await recalculate_attendance_range(
         session, tenant_id, date(2026, 1, 5), date(2026, 1, 5)
@@ -489,17 +505,21 @@ async def test_recalculate_expunge_all_on_failure(monkeypatch):
         "skipped": 0,
     }
     assert session.begin_nested_calls == 1
-    assert session.expunge_all_calls == 1
+    assert session.expunge_all_calls == 0
+    assert stale in session.expunged
+    assert stale not in session.new
+    assert session.identity_map["kept"] is kept
     assert calc_calls == [(e1, date(2026, 1, 5))]
 
 
-async def test_recalculate_expunge_all_on_problem_error(monkeypatch):
-    """A ProblemError per-(employee, date) also cleans the session."""
+async def test_recalculate_discards_failed_day_on_problem_error(monkeypatch):
+    """A ProblemError per-(employee, date) also drops only that day's objects."""
     e1 = uuid4()
     calc_calls = []
 
     async def fake_calculate(session, tenant_id, employee_id, calendar_date, **kwargs):
         calc_calls.append((employee_id, calendar_date))
+        session.new.append(session.stale)
         raise ProblemError(
             status=422,
             title="Unscheduled shift evaluation",
@@ -519,6 +539,10 @@ async def test_recalculate_expunge_all_on_problem_error(monkeypatch):
     )
 
     session = _FakeSession()
+    kept = object()
+    stale = object()
+    session.identity_map["kept"] = kept
+    session.stale = stale
     tenant_id = uuid4()
     result = await recalculate_attendance_range(
         session, tenant_id, date(2026, 1, 5), date(2026, 1, 5)
@@ -526,7 +550,9 @@ async def test_recalculate_expunge_all_on_problem_error(monkeypatch):
 
     assert result["skipped"] == 1
     assert result["failed"] == 0
-    assert session.expunge_all_calls == 1
+    assert session.expunge_all_calls == 0
+    assert stale in session.expunged
+    assert session.identity_map["kept"] is kept
 
 
 # ---------------------------------------------------------------------------
@@ -564,3 +590,49 @@ async def test_find_attendance_record_for_update_adds_row_lock():
     await find_attendance_record(unlocked, tenant_id, employee_id, calendar_date)
     assert unlocked.stmt is not None
     assert unlocked.stmt._for_update_arg is None
+
+
+class _SqlSession:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, object]] = []
+
+    async def execute(self, stmt, params=None, **_kwargs):
+        self.calls.append((str(stmt), params))
+        return _CapturedStmt()
+
+
+async def test_lock_employee_day_uses_a_transaction_advisory_lock():
+    """The first insert has no row to lock, so the day is reserved up front."""
+    session = _SqlSession()
+    tenant_id = uuid4()
+    employee_id = uuid4()
+    calendar_date = date(2026, 1, 5)
+    await lock_employee_attendance_day(session, tenant_id, employee_id, calendar_date)
+    assert len(session.calls) == 1
+    sql, params = session.calls[0]
+    assert "pg_advisory_xact_lock" in sql
+    assert "hashtextextended" in sql
+    assert params == {"key": f"{tenant_id}:{employee_id}:{calendar_date.isoformat()}"}
+
+
+async def test_validate_ot_caps_rejects_minutes_over_the_daily_cap(monkeypatch):
+    """The daily cap check sees the minutes it is given, before any earlier trim."""
+
+    class _Policy:
+        max_ot_minutes_per_day = 120
+        quarterly_ot_cap_minutes = None
+
+    async def _policy(*_args, **_kwargs):
+        return _Policy()
+
+    async def _used(*_args, **_kwargs):
+        return 0
+
+    monkeypatch.setattr("app.modules.overtime.service._policy_for_day", _policy)
+    monkeypatch.setattr(
+        "app.modules.overtime.service.get_quarterly_approved_ot_minutes",
+        _used,
+    )
+    with pytest.raises(ProblemError) as caught:
+        await validate_ot_caps(object(), uuid4(), uuid4(), date(2026, 11, 6), 180)
+    assert caught.value.title == "Daily overtime cap exceeded"

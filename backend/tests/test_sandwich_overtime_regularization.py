@@ -225,7 +225,7 @@ def test_sandwich_unknown_workday_never_bounds_a_gap() -> None:
 @pytest.mark.asyncio
 async def test_sandwich_reverse_when_absent_becomes_present():
     """Posting a sandwich debit on a weekly off, then flipping the bounding day
-    ABSENT -> PRESENT, must reverse the debit (balance restored)."""
+    ABSENT -> PRESENT, posts a CREDIT. The debit stays and the balance returns to zero."""
     async with SessionLocal() as session:
         await set_tenant(session, tenant_id := (await _tenant()).id)
         emp = await _make_employee(session, tenant_id, f"SW_{uuid4().hex[:6].upper()}")
@@ -296,18 +296,21 @@ async def test_sandwich_reverse_when_absent_becomes_present():
         await session.commit()
 
         await set_tenant(session, tenant_id)
-        debit_after = [
+        weekend_after = [
             t
             for t in await _sandwich_txns(session, tenant_id, emp.id)
             if t.calendar_date in (d_sat, d_sun)
         ]
-        assert debit_after == [], "sandwich debits on the weekend must be reversed"
+        debits = [t for t in weekend_after if t.entry_type == "DEBIT"]
+        credits = [t for t in weekend_after if t.entry_type == "CREDIT"]
+        assert len(debits) == 2, "the original sandwich debits stay in the ledger"
+        assert {t.calendar_date for t in credits} == {d_sat, d_sun}
         assert await _sandwich_balance(session, tenant_id, emp.id, str(lt.id)) == Decimal("0")
 
 
 @pytest.mark.asyncio
 async def test_reverse_sandwich_gap_directly():
-    """reverse_sandwich_gap removes sandwich debits that are no longer sandwiched."""
+    """reverse_sandwich_gap posts a CREDIT for each sandwich debit that is no longer sandwiched."""
     async with SessionLocal() as session:
         await set_tenant(session, tenant_id := (await _tenant()).id)
         emp = await _make_employee(session, tenant_id, f"SW2_{uuid4().hex[:6].upper()}")
@@ -382,7 +385,16 @@ async def test_reverse_sandwich_gap_directly():
         remaining = [
             t for t in await _sandwich_txns(session, tenant_id, emp.id) if t.calendar_date in weekend
         ]
-        assert remaining == []
+        assert len([t for t in remaining if t.entry_type == "DEBIT"]) == 2
+        assert {t.calendar_date for t in remaining if t.entry_type == "CREDIT"} == set(weekend)
+        await set_tenant(session, tenant_id)
+        again = await reverse_sandwich_gap(session, tenant_id, emp.id, d_fri)
+        await session.commit()
+        assert again == []
+        after_second = [
+            t for t in await _sandwich_txns(session, tenant_id, emp.id) if t.calendar_date in weekend
+        ]
+        assert len([t for t in after_second if t.entry_type == "CREDIT"]) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -424,16 +436,17 @@ async def test_auto_approval_respects_daily_cap():
             session=session, tenant_id=tenant_id, employee_id=emp.id, calendar_date=d
         )
         await session.commit()
-        # Rollup caps worked OT at the daily cap (180m worked OT -> 120m after the 120m cap).
+        # The attendance row stores the capped payable minutes. The ledger still
+        # sees the 180 minutes that qualified, which is over the 120 minute cap.
         assert rec.overtime_minutes == 120
         await set_tenant(session, tenant_id)
         ot = await session.scalar(
             select(OvertimeRecord).where(OvertimeRecord.attendance_record_id == rec.id)
         )
         assert ot is not None
-        # Auto-approval approves the daily-capped amount and never exceeds the cap.
-        assert ot.status == "APPROVED_FOR_PAY"
-        assert ot.approved_overtime_minutes == 120
+        assert ot.raw_overtime_minutes == 180
+        assert ot.status == "UNREVIEWED"
+        assert ot.approved_overtime_minutes == 0
 
 
 @pytest.mark.asyncio
