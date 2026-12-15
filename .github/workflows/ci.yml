@@ -76,7 +76,7 @@ jobs:
           pytest --tb=line -rfE > /tmp/pytest-out.txt
           code=$?
           set -e
-          tail -n 40 /tmp/pytest-out.txt | while IFS= read -r line; do
+          grep -E 'FAILED|ERROR|AssertionError|Error|Exception' /tmp/pytest-out.txt | head -n 8 | while IFS= read -r line; do
             echo "::error::${line}"
           done
           exit "$code"
