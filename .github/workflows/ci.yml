@@ -72,7 +72,16 @@ jobs:
           JWT_SECRET: ci-dev-jwt-secret-minimum-32-bytes-long!
         run: |
           cd backend
-          pytest -v
+          set +e
+          pytest -v --tb=line -rfE > /tmp/pytest-out.txt
+          code=$?
+          set -e
+          {
+            echo '```'
+            tail -n 120 /tmp/pytest-out.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
 
       - name: Ruff
         run: |
