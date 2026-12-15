@@ -73,14 +73,12 @@ jobs:
         run: |
           cd backend
           set +e
-          pytest -v --tb=line -rfE > /tmp/pytest-out.txt
+          pytest --tb=line -rfE > /tmp/pytest-out.txt
           code=$?
           set -e
-          {
-            echo '```'
-            tail -n 120 /tmp/pytest-out.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          tail -n 40 /tmp/pytest-out.txt | while IFS= read -r line; do
+            echo "::error::${line}"
+          done
           exit "$code"
 
       - name: Ruff
