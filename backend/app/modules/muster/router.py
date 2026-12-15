@@ -114,6 +114,7 @@ async def export_muster_endpoint(
     department_id: Annotated[UUID | None, Query()] = None,
     branch_id: Annotated[UUID | None, Query()] = None,
     template: Annotated[Literal["standard", "form_25", "form_ii", "form_t"], Query()] = "standard",
+    refresh: Annotated[bool, Query()] = False,
 ) -> MusterExportAccepted:
     job = await queue_muster_export(
         session,
@@ -124,6 +125,7 @@ async def export_muster_endpoint(
         template,
         department_id,
         branch_id,
+        refresh=refresh,
     )
     return MusterExportAccepted(
         job_id=job.id, status=job.status, filename=job.filename, error_detail=job.error_detail

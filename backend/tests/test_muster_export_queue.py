@@ -3,7 +3,16 @@
 from types import SimpleNamespace
 from uuid import uuid4
 
-from app.modules.muster.export.queue import build_muster_export, muster_request_key
+import pytest
+
+from app.core.errors import ProblemError
+from app.modules.muster.export.queue import (
+    PENDING_KEY,
+    _reuse_or_requeue,
+    build_muster_export,
+    muster_request_key,
+    should_rebuild_export,
+)
 from app.modules.muster.router import export_muster_endpoint
 from app.workers.muster_export_jobs import dispatch_muster_export, enqueue_muster_export
 
@@ -38,20 +47,60 @@ def test_enqueue_muster_export_swallows_a_broker_outage(monkeypatch):
     assert enqueue_muster_export(str(uuid4())) is False
 
 
-async def test_dispatch_builds_the_file_when_the_broker_refuses(monkeypatch):
-    seen: list[str] = []
+async def test_dispatch_reports_a_broker_outage(monkeypatch):
+    marked: list[str] = []
 
     def refuse(_job_id: str) -> bool:
         return False
 
-    async def build(job_id: str) -> str:
-        seen.append(job_id)
-        return "ready"
+    async def mark(job_id: str) -> None:
+        marked.append(job_id)
 
     monkeypatch.setattr("app.workers.muster_export_jobs.enqueue_muster_export", refuse)
-    monkeypatch.setattr("app.workers.muster_export_jobs.run_muster_export", build)
-    assert await dispatch_muster_export("job-1") == "ready"
-    assert seen == ["job-1"]
+    monkeypatch.setattr("app.workers.muster_export_jobs.mark_export_queue_failed", mark)
+    with pytest.raises(ProblemError) as caught:
+        await dispatch_muster_export("job-1")
+    assert caught.value.status == 503
+    assert marked == ["job-1"]
+
+
+def test_a_queued_export_is_not_rebuilt_while_it_is_in_flight():
+    assert should_rebuild_export("queued", False, refresh=True, inputs_changed=True) is False
+
+
+def test_a_ready_export_rebuilds_when_refresh_is_set_or_inputs_changed():
+    assert should_rebuild_export("ready", True, refresh=False, inputs_changed=False) is False
+    assert should_rebuild_export("ready", True, refresh=True, inputs_changed=False) is True
+    assert should_rebuild_export("ready", True, refresh=False, inputs_changed=True) is True
+    assert should_rebuild_export("failed", False, refresh=False, inputs_changed=False) is True
+
+
+async def test_queued_export_is_not_enqueued_again():
+    job = SimpleNamespace(status="queued", content=b"partial", error_detail=None, updated_at=None)
+
+    class _Session:
+        info: dict[str, object] = {}
+
+    session = _Session()
+    result = await _reuse_or_requeue(session, job, refresh=True)  # type: ignore[arg-type]
+    assert result is job
+    assert job.status == "queued"
+    assert job.content == b"partial"
+    assert PENDING_KEY not in session.info
+
+
+async def test_refresh_clears_a_ready_export_and_queues_one_build():
+    job_id = uuid4()
+    job = SimpleNamespace(id=job_id, status="ready", content=b"old", error_detail=None, updated_at=None)
+
+    class _Session:
+        info: dict[str, object] = {}
+
+    session = _Session()
+    await _reuse_or_requeue(session, job, refresh=True)  # type: ignore[arg-type]
+    assert job.status == "queued"
+    assert job.content is None
+    assert session.info[PENDING_KEY] == str(job_id)
 
 
 async def test_export_endpoint_returns_the_queued_job(monkeypatch):

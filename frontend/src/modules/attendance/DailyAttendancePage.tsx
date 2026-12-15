@@ -161,7 +161,6 @@ export function DailyAttendancePage() {
     setRecalcBanner(
       `Recalculation queued for ${span}. Press Refresh after the worker finishes to load the new days.`
     );
-    await loadData();
   }
 
   function statusBadgeVariant(status: string): "success" | "warning" | "danger" | "info" | "neutral" {
