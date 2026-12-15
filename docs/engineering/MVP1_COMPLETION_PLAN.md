@@ -24,7 +24,7 @@ Step 6 checks that already exist in pytest, and that CI still runs: tenant isola
 
 ## Now
 
-Release 2 phase 2.1, this slice: after ingest commits, `attendance.recalculate_days` evaluates the affected days. `POST /api/v1/attendance/recalculate-range` returns 202 and `attendance.recalculate_range` does the work. A day already as new as its punches is skipped. Exports are still inside the request. Platform admin, feature flags, and editions are phases 2.2–2.5, after this phase. Platform sign-in does not require MFA. After R2, R3 is payroll on the web. The React Native app is R4. APIs built before that stay usable by the phone.
+Release 2 phase 2.1, this slice: `GET /api/v1/muster/export` returns 202 and `muster.export_file` builds the file. A ready file for the same month and filters is not built again. Ingest and range recalculation already return before the day is recomputed. Platform admin, feature flags, and editions are phases 2.2–2.5, after this phase. Platform sign-in does not require MFA. After R2, R3 is payroll on the web. The React Native app is R4. APIs built before that stay usable by the phone.
 
 ## Leave alone unless asked
 

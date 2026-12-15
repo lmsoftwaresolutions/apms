@@ -6,10 +6,18 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from app.api.deps import CurrentUser, SessionDep, require_permission
-from app.modules.muster.export.service import export_muster_file
+from app.modules.muster.export.queue import get_muster_export, queue_muster_export
 from app.modules.muster.service import export_muster, fetch_muster
+from app.workers.muster_export_jobs import read_ready_export
+
+
+class MusterExportAccepted(BaseModel):
+    job_id: UUID
+    status: str
+    filename: str
 
 router = APIRouter(prefix="/muster", tags=["muster"])
 
@@ -95,7 +103,7 @@ async def muster_register(
     return data
 
 
-@router.get("/export")
+@router.get("/export", status_code=202, response_model=MusterExportAccepted)
 async def export_muster_endpoint(
     session: SessionDep,
     current: Annotated[CurrentUser, Depends(require_permission("muster.export.read"))],
@@ -105,24 +113,37 @@ async def export_muster_endpoint(
     department_id: Annotated[UUID | None, Query()] = None,
     branch_id: Annotated[UUID | None, Query()] = None,
     template: Annotated[Literal["standard", "form_25", "form_ii", "form_t"], Query()] = "standard",
-) -> StreamingResponse:
-    content, media_type, filename = await export_muster_file(
-        session=session,
-        tenant_id=current.tenant_id,
-        year=year,
-        month=month,
-        export_format=format,
-        department_id=department_id,
-        template=template,
-        branch_id=branch_id,
+) -> MusterExportAccepted:
+    job = await queue_muster_export(
+        session,
+        current.tenant_id,
+        year,
+        month,
+        format,
+        template,
+        department_id,
+        branch_id,
     )
+    return MusterExportAccepted(job_id=job.id, status=job.status, filename=job.filename)
 
-    headers = {
-        "Content-Disposition": f'attachment; filename="{filename}"',
-    }
 
-    if isinstance(content, io.BytesIO):
-        content.seek(0)
-        return StreamingResponse(content, media_type=media_type, headers=headers)
+@router.get("/export/jobs/{job_id}", response_model=MusterExportAccepted)
+async def muster_export_status(
+    job_id: UUID,
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("muster.export.read"))],
+) -> MusterExportAccepted:
+    job = await get_muster_export(session, current.tenant_id, job_id)
+    return MusterExportAccepted(job_id=job.id, status=job.status, filename=job.filename)
 
-    return StreamingResponse(content, media_type=media_type, headers=headers)
+
+@router.get("/export/jobs/{job_id}/file")
+async def muster_export_file(
+    job_id: UUID,
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("muster.export.read"))],
+) -> StreamingResponse:
+    job = await read_ready_export(session, current.tenant_id, job_id)
+    payload = bytes(job.content or b"")
+    headers = {"Content-Disposition": f'attachment; filename="{job.filename}"'}
+    return StreamingResponse(io.BytesIO(payload), media_type=job.media_type, headers=headers)

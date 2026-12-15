@@ -92,7 +92,7 @@ Login uses `iam_lookup_user` (security definer) so the lookup is not blocked by 
 | IAM, roles, permissions, branches, departments, designations | Implemented |
 | Employees + PII vault, shifts, roster, punch ingest (ZKTeco, eTimeOffice, CSV), attendance engine, employee-linked policy hours, regularization, leave, OT hours, muster, ESS web | Implemented (#87) |
 | Edge agent | Optional site program (`python -m edge_agent`). Reads a TCP 4370 terminal that cannot reach APMS, through the current buffer command, queues punches, and uploads them when that computer has a link. Not part of the cloud stack. A real-terminal trial, the ingest test, and an installer are still open. Device heartbeat is still R2 phase 2.6 |
-| Job queue (Redis + worker) | Celery. Cutoff beat every 15 minutes. Ingest enqueues `attendance.recalculate_days` after the punch commits. `POST /api/v1/attendance/recalculate-range` returns 202 and `attendance.recalculate_range` evaluates the range. A current day is not evaluated again. Exports are still in the request (rest of phase 2.1, `ADR-11`) |
+| Job queue (Redis + worker) | Celery. Cutoff beat every 15 minutes. Ingest enqueues `attendance.recalculate_days` after the punch commits. `POST /api/v1/attendance/recalculate-range` returns 202. `GET /api/v1/muster/export` returns 202 and `muster.export_file` builds the file. A current day, and a ready export, are not done again (`ADR-11`) |
 | Platform console, plans, flags, editions | Not built — R2 (`ADR-32`, `ADR-33`) |
 | Object storage | Not built — R2 (`ADR-35`) |
 | Mobile app | Not built — R4, after payroll (`ADR-34`). APIs built before then stay callable from that app |

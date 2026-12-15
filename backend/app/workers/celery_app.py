@@ -95,3 +95,16 @@ def recalculate_range_task(
             await close_worker_engines()
 
     return asyncio.run(_run())
+
+
+@celery_app.task(name="muster.export_file")
+def export_muster_file_task(job_id: str) -> str:
+    from app.workers.muster_export_jobs import run_muster_export
+
+    async def _run() -> str:
+        try:
+            return await run_muster_export(job_id)
+        finally:
+            await close_worker_engines()
+
+    return asyncio.run(_run())

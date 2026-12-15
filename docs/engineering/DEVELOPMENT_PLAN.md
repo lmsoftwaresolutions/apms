@@ -62,7 +62,7 @@ Outcome: a platform admin onboards a hospital, school, factory, or office tenant
 
 | Phase | Build | Gate | Refs |
 | :--- | :--- | :--- | :--- |
-| 2.1 Job queue | **In progress.** Celery stays the broker (cutoff already uses it). This slice: ingest stores the punch, then `attendance.recalculate_days` evaluates the day; `POST /api/v1/attendance/recalculate-range` returns `202` with a job id and `attendance.recalculate_range` does the work. A day already as new as its punches is skipped, so a replay writes no second trace. Exports stay in this phase and are not queued yet. Cutoff beat stays | Ingest and range recalculation return before the day is recomputed; replaying a job is a no-op | `ADR-11`, `NFR-06` |
+| 2.1 Job queue | **In progress.** Celery stays the broker. Ingest and range recalculation already return before the day is recomputed. This slice: `GET /api/v1/muster/export` returns `202` and `muster.export_file` builds the file. The same month, format, and filters reuse one job, and a ready file is not built again. Cutoff beat stays | Ingest, range recalculation, and muster export return before the work finishes; replaying a job is a no-op | `ADR-11`, `NFR-06` |
 | 2.2 Tenant model | `edition`, `plan_code`, `status`, plans, plan features, tenant overrides; migration + seed | RLS tests still green; existing tenants default to `FACTORY` + current plan | `ADR-32`, `PLT-10`, `PLT-11` |
 | 2.3 Feature enforcement | `require_feature` on every flag-controlled router; `GET /api/v1/tenant/config` | Disabled module → refused on every route (parametrised test) | `PLT-12`, `PLT-13` |
 | 2.4 Platform console | Platform users and a platform JWT. MFA is not required. Tenant create / suspend / change plan / override flags, audited support session | Tenant JWT cannot reach platform routes and vice versa; every support read audited | `PLT-08`, `PLT-09`, `PLT-14` |
@@ -105,7 +105,7 @@ Outcome: employees self-serve from the React Native app, including payroll scree
 
 - MFA for tenant admins (`SEC-04` is Should). Platform console MFA is not required (PO, 2026-12-14).
 - Legal product name versus APMS.
-- Exports on the job queue (remainder of phase 2.1). Celery is the broker; ARQ is not added.
+- Celery is the broker; ARQ is not added.
 
 ## Links
 

@@ -1209,7 +1209,25 @@ export const api = {
     const headers = new Headers();
     if (token) headers.set("Authorization", `Bearer ${token}`);
 
-    const response = await fetch(`/api/v1/muster/export?${query.toString()}`, { headers });
+    const queued = await request<{ job_id: string; status: string; filename: string }>(
+      `/api/v1/muster/export?${query.toString()}`,
+    );
+    let status = queued.status;
+    for (let attempt = 0; attempt < 20 && status === "queued"; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const current = await request<{ job_id: string; status: string; filename: string }>(
+        `/api/v1/muster/export/jobs/${queued.job_id}`,
+      );
+      status = current.status;
+    }
+    if (status === "failed") {
+      throw new Error("The muster file could not be built.");
+    }
+    if (status !== "ready") {
+      throw new Error("The muster export is queued. Try the download again after the worker finishes.");
+    }
+
+    const response = await fetch(`/api/v1/muster/export/jobs/${queued.job_id}/file`, { headers });
     if (!response.ok) {
       await readError(response);
     }
