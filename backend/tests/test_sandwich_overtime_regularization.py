@@ -412,7 +412,7 @@ async def test_auto_approval_respects_daily_cap():
             session,
             tenant_id,
             code=f"OTC_{uuid4().hex[:6].upper()}",
-            max_ot_minutes_per_day=120,
+            max_ot_minutes_per_day=60,
             quarterly_ot_cap_minutes=None,
         )
         from app.modules.employees.repository import get_employee_by_id
@@ -423,7 +423,8 @@ async def test_auto_approval_respects_daily_cap():
         tpl = await _create_shift_template(session, tenant_id, f"OTCSH_{uuid4().hex[:4].upper()}")
         d = date(2026, 11, 6)
         await _create_shift_instance(session, tenant_id, emp.id, tpl, d, is_rest=False)
-        # 09:00 -> 20:00 = 660m worked vs 480m scheduled => 180m OT, over the 120m daily cap.
+        # 09:00 -> 20:00 on a 09:00-18:00 shift is 660m worked vs 540m scheduled.
+        # That is 120m of overtime, over the 60m daily cap.
         await _create_punches(
             session,
             tenant_id,
@@ -437,14 +438,14 @@ async def test_auto_approval_respects_daily_cap():
         )
         await session.commit()
         # The attendance row stores the capped payable minutes. The ledger still
-        # sees the 180 minutes that qualified, which is over the 120 minute cap.
-        assert rec.overtime_minutes == 120
+        # sees the 120 minutes that qualified, which is over the 60 minute cap.
+        assert rec.overtime_minutes == 60
         await set_tenant(session, tenant_id)
         ot = await session.scalar(
             select(OvertimeRecord).where(OvertimeRecord.attendance_record_id == rec.id)
         )
         assert ot is not None
-        assert ot.raw_overtime_minutes == 180
+        assert ot.raw_overtime_minutes == 120
         assert ot.status == "UNREVIEWED"
         assert ot.approved_overtime_minutes == 0
 
