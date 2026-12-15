@@ -1,16 +1,19 @@
 """Queue a muster file so the HTTP request returns before the file is built.
 
-The same tenant, month, format, template, and filters share one job. A job
-that is already ready is not built again.
+The same tenant, month, format, template, and filters share one job. A ready
+file is downloaded again until attendance, leave, or roster rows for that
+month change, or the caller asks to refresh. A refresh also picks up holiday
+edits. A job that is already queued is not sent to the worker a second time.
 """
 
+import calendar
 import io
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -47,6 +50,15 @@ def take_muster_export(session: Any) -> str | None:
     return None
 
 
+def should_rebuild_export(status: str, has_content: bool, *, refresh: bool, inputs_changed: bool) -> bool:
+    """A queued build is left running. A ready file is rebuilt when inputs moved or refresh is set."""
+    if status == "queued":
+        return False
+    if status == "ready" and has_content and not refresh and not inputs_changed:
+        return False
+    return True
+
+
 async def queue_muster_export(
     session: AsyncSession,
     tenant_id: UUID,
@@ -56,6 +68,8 @@ async def queue_muster_export(
     template: str,
     department_id: UUID | None,
     branch_id: UUID | None,
+    *,
+    refresh: bool = False,
 ) -> MusterExportJob:
     fmt = export_format.lower()
     tpl = template.lower()
@@ -69,15 +83,8 @@ async def queue_muster_export(
         )
     key = muster_request_key(year, month, fmt, tpl, department_id, branch_id)
     existing = await _find(session, tenant_id, key)
-    if existing is not None and existing.status == "ready" and existing.content:
-        return existing
     if existing is not None:
-        existing.status = "queued"
-        existing.content = None
-        existing.error_detail = None
-        existing.updated_at = datetime.now(UTC)
-        remember_muster_export(session, existing.id)
-        return existing
+        return await _reuse_or_requeue(session, existing, refresh=refresh)
 
     now = datetime.now(UTC)
     job = MusterExportJob(
@@ -106,8 +113,7 @@ async def queue_muster_export(
         raced = await _find(session, tenant_id, key)
         if raced is None:
             raise
-        remember_muster_export(session, raced.id)
-        return raced
+        return await _reuse_or_requeue(session, raced, refresh=refresh)
     remember_muster_export(session, job.id)
     return job
 
@@ -151,6 +157,74 @@ async def build_muster_export(session: AsyncSession, job_id: UUID) -> str:
         job.error_detail = detail[:2000]
         job.updated_at = datetime.now(UTC)
         return "failed"
+
+
+async def _reuse_or_requeue(session: AsyncSession, existing: MusterExportJob, *, refresh: bool) -> MusterExportJob:
+    changed = False
+    if existing.status == "ready" and existing.content and not refresh:
+        changed = await muster_inputs_changed_since(session, existing)
+    if not should_rebuild_export(
+        existing.status,
+        bool(existing.content),
+        refresh=refresh,
+        inputs_changed=changed,
+    ):
+        return existing
+    existing.status = "queued"
+    existing.content = None
+    existing.error_detail = None
+    existing.updated_at = datetime.now(UTC)
+    remember_muster_export(session, existing.id)
+    return existing
+
+
+async def muster_inputs_changed_since(session: AsyncSession, job: MusterExportJob) -> bool:
+    """True when a stored file is older than the rows the muster reads."""
+    from app.models.attendance import AttendanceDailyRecord
+    from app.models.employee import Employee
+    from app.models.leave import LeaveRequest, LeaveTransaction
+    from app.models.roster import DatedShiftInstance
+
+    start = date(job.calendar_year, job.calendar_month, 1)
+    end = date(job.calendar_year, job.calendar_month, calendar.monthrange(job.calendar_year, job.calendar_month)[1])
+    ready_at = job.updated_at
+    scope = select(Employee.id).where(Employee.tenant_id == job.tenant_id, Employee.is_active.is_(True))
+    if job.department_id is not None:
+        scope = scope.where(Employee.department_id == job.department_id)
+    if job.branch_id is not None:
+        scope = scope.where(Employee.branch_id == job.branch_id)
+
+    checks = (
+        select(func.max(AttendanceDailyRecord.updated_at)).where(
+            AttendanceDailyRecord.tenant_id == job.tenant_id,
+            AttendanceDailyRecord.employee_id.in_(scope),
+            AttendanceDailyRecord.calendar_date >= start,
+            AttendanceDailyRecord.calendar_date <= end,
+        ),
+        select(func.max(LeaveRequest.updated_at)).where(
+            LeaveRequest.tenant_id == job.tenant_id,
+            LeaveRequest.employee_id.in_(scope),
+            LeaveRequest.end_date >= start,
+            LeaveRequest.start_date <= end,
+        ),
+        select(func.max(LeaveTransaction.created_at)).where(
+            LeaveTransaction.tenant_id == job.tenant_id,
+            LeaveTransaction.employee_id.in_(scope),
+            LeaveTransaction.calendar_date >= start,
+            LeaveTransaction.calendar_date <= end,
+        ),
+        select(func.max(DatedShiftInstance.updated_at)).where(
+            DatedShiftInstance.tenant_id == job.tenant_id,
+            DatedShiftInstance.employee_id.in_(scope),
+            DatedShiftInstance.calendar_date >= start,
+            DatedShiftInstance.calendar_date <= end,
+        ),
+    )
+    for stmt in checks:
+        newest = await session.scalar(stmt)
+        if newest is not None and newest > ready_at:
+            return True
+    return False
 
 
 async def _find(session: AsyncSession, tenant_id: UUID, request_key: str) -> MusterExportJob | None:

@@ -1207,6 +1207,7 @@ export const api = {
     });
     if (params.department_id) query.set("department_id", params.department_id);
     if (params.branch_id) query.set("branch_id", params.branch_id);
+    query.set("refresh", "true");
 
     const token = loadToken();
     const headers = new Headers();
@@ -1216,7 +1217,7 @@ export const api = {
     const queued = await request<ExportJob>(`/api/v1/muster/export?${query.toString()}`);
     let status = queued.status;
     let failure = queued.error_detail;
-    for (let attempt = 0; attempt < 60 && status === "queued"; attempt += 1) {
+    for (let attempt = 0; attempt < 180 && status === "queued"; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 500));
       const current = await request<ExportJob>(`/api/v1/muster/export/jobs/${queued.job_id}`);
       status = current.status;

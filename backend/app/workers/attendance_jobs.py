@@ -1,9 +1,11 @@
 """Punch-ingest and range recalculation, off the HTTP request.
 
-A day whose stored attendance is already as new as its newest active punch is
-left alone. Replaying the job does not write a second explanation trace.
-If Redis cannot accept the ingest job, the shift-cutoff beat evaluates the
-day later. A range request reports that the queue is unavailable.
+A punch job leaves a day alone when its stored attendance is already as new
+as its newest active punch, so a replay does not write a second explanation
+trace. An explicit range recalculates every day in the span, including days
+whose punches did not change, so a new policy, shift, leave, or holiday is
+applied. If Redis cannot accept the ingest job, the shift-cutoff beat
+evaluates the day later. A range request reports that the queue is unavailable.
 """
 
 import logging
@@ -88,7 +90,7 @@ async def run_recalculate_range(
             branch_ids=None if branch_ids is None else [UUID(item) for item in branch_ids],
             department_ids=None if department_ids is None else [UUID(item) for item in department_ids],
             designation_ids=None if designation_ids is None else [UUID(item) for item in designation_ids],
-            only_if_stale=True,
+            only_if_stale=False,
         )
         await session.commit()
     return {

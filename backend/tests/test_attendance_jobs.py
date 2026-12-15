@@ -7,7 +7,7 @@ import pytest
 
 from app.core.errors import ProblemError
 from app.modules.attendance.recalc_queue import remember_recalc_day, take_pending_recalc
-from app.workers.attendance_jobs import enqueue_recalc_days, enqueue_recalculate_range
+from app.workers.attendance_jobs import enqueue_recalc_days, enqueue_recalculate_range, run_recalculate_range
 
 
 class _Session:
@@ -94,3 +94,32 @@ def test_enqueue_recalculate_range_reports_a_broker_outage(monkeypatch):
     with pytest.raises(ProblemError) as caught:
         enqueue_recalculate_range(uuid4(), date(2026, 1, 5), date(2026, 1, 5), None, None, None, None)
     assert caught.value.status == 503
+
+
+async def test_explicit_range_recalculates_days_without_a_newer_punch(monkeypatch):
+    seen: dict[str, object] = {}
+
+    class _Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args: object) -> bool:
+            return False
+
+        async def commit(self) -> None:
+            return None
+
+    async def set_tenant(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    async def recalc(**kwargs: object) -> dict[str, int]:
+        seen.update(kwargs)
+        return {"employees_processed": 2, "days_recalculated": 4, "failed": 0, "skipped": 0}
+
+    monkeypatch.setattr("app.workers.attendance_jobs.SessionLocal", lambda: _Session())
+    monkeypatch.setattr("app.workers.attendance_jobs.set_tenant", set_tenant)
+    monkeypatch.setattr("app.workers.attendance_jobs.recalculate_attendance_range", recalc)
+
+    summary = await run_recalculate_range(str(uuid4()), "2026-01-01", "2026-01-31", None, None, None, None)
+    assert seen["only_if_stale"] is False
+    assert summary["days_recalculated"] == 4
