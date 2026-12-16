@@ -1,17 +1,21 @@
-import { FormEvent, useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Plus } from "lucide-react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { AlertTriangle, CheckCircle2, List, Plus, UserCheck } from "lucide-react";
 import {
   api,
+  Branch,
   DatedShiftInstance,
   Department,
+  Designation,
   Employee,
   RosterDayMapping,
   RosterPattern,
   ShiftTemplate,
 } from "../../api";
+import { Badge } from "../../components/common/Badge";
 import { Button } from "../../components/common/Button";
 import { Field } from "../../components/common/Field";
 import { Modal } from "../../components/common/Modal";
+import { FilterMultiDropdown } from "../attendance/FilterMultiDropdown";
 import { shiftDateStr } from "./rosterUtils";
 
 export type ScheduleMode = "fixed" | "pattern" | "bulk";
@@ -23,7 +27,9 @@ export interface ScheduleShiftsModalProps {
   defaultStartDate: string;
   defaultDays: number;
   employees: Employee[];
+  branches: Branch[];
   departments: Department[];
+  designations: Designation[];
   templates: ShiftTemplate[];
   patterns: RosterPattern[];
   existingInstances: DatedShiftInstance[];
@@ -39,16 +45,21 @@ export function ScheduleShiftsModal({
   defaultStartDate,
   defaultDays,
   employees,
+  branches,
   departments,
+  designations,
   templates,
   patterns,
   existingInstances,
   onSaved,
 }: ScheduleShiftsModalProps) {
   const [step, setStep] = useState<1 | 2>(1);
-  const [targetType, setTargetType] = useState<"department" | "employees">("department");
-  const [selectedDeptId, setSelectedDeptId] = useState("");
-  const [selectedEmpIds, setSelectedEmpIds] = useState<string[]>([]);
+  const [scope, setScope] = useState<"all" | "select">("select");
+  const [search, setSearch] = useState("");
+  const [selectedBranchIds, setSelectedBranchIds] = useState<Set<string>>(new Set());
+  const [selectedDepartmentIds, setSelectedDepartmentIds] = useState<Set<string>>(new Set());
+  const [selectedDesignationIds, setSelectedDesignationIds] = useState<Set<string>>(new Set());
+  const [selectedEmpIds, setSelectedEmpIds] = useState<Set<string>>(new Set());
 
   const [startDate, setStartDate] = useState(defaultStartDate);
   const [endDate, setEndDate] = useState(() =>
@@ -68,7 +79,69 @@ export function ScheduleShiftsModal({
   const [error, setError] = useState("");
 
   const activeTemplates = templates.filter((t) => t.is_active);
+  const activeBranches = branches.filter((b) => b.is_active);
+  const activeDepartments = departments.filter((d) => d.is_active);
+  const activeDesignations = designations.filter((d) => d.is_active);
   const activeEmployees = employees.filter((e) => e.is_active);
+
+  const branchMap = new Map(branches.map((b) => [b.id, b]));
+  const deptMap = new Map(departments.map((d) => [d.id, d]));
+  const designationMap = new Map(designations.map((d) => [d.id, d]));
+
+  // Cascading: departments narrowed by selected branches; designations narrowed by selected departments
+  const filteredDepartments = useMemo(
+    () =>
+      selectedBranchIds.size > 0
+        ? activeDepartments.filter((d) => selectedBranchIds.has(d.branch_id))
+        : activeDepartments,
+    [activeDepartments, selectedBranchIds],
+  );
+  const filteredDesignations = useMemo(
+    () =>
+      selectedDepartmentIds.size > 0
+        ? activeDesignations.filter((d) => selectedDepartmentIds.has(d.department_id))
+        : activeDesignations,
+    [activeDesignations, selectedDepartmentIds],
+  );
+
+  // Target employees matching branch/department/designation filters + search
+  const targetEmployees = useMemo(() => {
+    return employees.filter((emp) => {
+      if (!emp.is_active) return false;
+      if (selectedBranchIds.size > 0 && !selectedBranchIds.has(emp.branch_id)) return false;
+      if (
+        selectedDepartmentIds.size > 0 &&
+        !selectedDepartmentIds.has(emp.department_id || "")
+      )
+        return false;
+      if (
+        selectedDesignationIds.size > 0 &&
+        !selectedDesignationIds.has(emp.designation_id || "")
+      )
+        return false;
+      const q = search.trim().toLowerCase();
+      if (q) {
+        const name = emp.full_name.toLowerCase();
+        const code = emp.employee_code.toLowerCase();
+        if (!name.includes(q) && !code.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [employees, selectedBranchIds, selectedDepartmentIds, selectedDesignationIds, search]);
+
+  const allMatchSelected =
+    targetEmployees.length > 0 && targetEmployees.every((e) => selectedEmpIds.has(e.id));
+  const targetCount =
+    scope === "select"
+      ? targetEmployees.filter((e) => selectedEmpIds.has(e.id)).length
+      : targetEmployees.length;
+
+  function getTargetEmployeeIds(): string[] {
+    if (scope === "select") return Array.from(selectedEmpIds);
+    return targetEmployees.map((e) => e.id);
+  }
+
+  const targetEmpIds = getTargetEmployeeIds();
 
   const computedDays = (() => {
     if (!startDate || !endDate) return 0;
@@ -89,9 +162,12 @@ export function ScheduleShiftsModal({
     setEndDate(
       shiftDateStr(defaultStartDate, Math.min(90, Math.max(1, defaultDays)) - 1),
     );
-    setTargetType(departments.length > 0 ? "department" : "employees");
-    setSelectedDeptId(departments[0]?.id || "");
-    setSelectedEmpIds([]);
+    setSelectedBranchIds(new Set());
+    setSelectedDepartmentIds(new Set());
+    setSelectedDesignationIds(new Set());
+    setSelectedEmpIds(new Set());
+    setScope("select");
+    setSearch("");
     setSelectedTemplateId(activeTemplates[0]?.id || "");
     setSelectedPatternId(patterns[0]?.id || "");
     setCreatingPattern(patterns.length === 0 && mode === "pattern");
@@ -107,16 +183,62 @@ export function ScheduleShiftsModal({
     );
   }, [isOpen, mode, defaultStartDate, defaultDays]);
 
-  function getTargetEmployeeIds(): string[] {
-    if (targetType === "department") {
-      return activeEmployees
-        .filter((e) => e.department_id === selectedDeptId)
-        .map((e) => e.id);
-    }
-    return selectedEmpIds;
+  function toggleBranch(id: string) {
+    setSelectedBranchIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    setSelectedDepartmentIds(new Set());
+    setSelectedDesignationIds(new Set());
   }
 
-  const targetEmpIds = getTargetEmployeeIds();
+  function toggleDepartment(id: string) {
+    setSelectedDepartmentIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    setSelectedDesignationIds(new Set());
+  }
+
+  function toggleDesignation(id: string) {
+    setSelectedDesignationIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleEmployee(id: string) {
+    setSelectedEmpIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function handleSelectAll(list: Employee[], set: (v: Set<string>) => void, current: Set<string>) {
+    const allSelected = list.length > 0 && list.every((e) => current.has(e.id));
+    const next = new Set(current);
+    if (allSelected) {
+      list.forEach((e) => next.delete(e.id));
+    } else {
+      list.forEach((e) => next.add(e.id));
+    }
+    set(next);
+  }
+
+  function handleRowClickInAllMode(emp: Employee) {
+    setScope("select");
+    setSelectedEmpIds(
+      new Set(targetEmployees.filter((e) => e.id !== emp.id).map((e) => e.id)),
+    );
+  }
 
   // Compute 2-step impact preview for Fixed Default mode
   function computeImpactPreview() {
@@ -151,12 +273,6 @@ export function ScheduleShiftsModal({
           is_rest_day: false,
         };
       }),
-    );
-  }
-
-  function toggleEmployeeSelection(empId: string) {
-    setSelectedEmpIds((prev) =>
-      prev.includes(empId) ? prev.filter((id) => id !== empId) : [...prev, empId],
     );
   }
 
@@ -244,6 +360,19 @@ export function ScheduleShiftsModal({
     }
   }
 
+  const segmented = (buttons: React.ReactNode[]) => (
+    <div
+      style={{
+        display: "flex",
+        border: "1px solid var(--border-default)",
+        borderRadius: "0.5rem",
+        background: "var(--bg-surface)",
+      }}
+    >
+      {buttons}
+    </div>
+  );
+
   const titleMap: Record<ScheduleMode, string> = {
     fixed:
       step === 1
@@ -271,6 +400,9 @@ export function ScheduleShiftsModal({
       }
       footer={
         <>
+          <span style={{ fontSize: "0.875rem", color: "var(--text-muted)" }}>
+            Target: {targetCount} employee(s)
+          </span>
           {mode === "fixed" && step === 2 ? (
             <Button variant="secondary" onClick={() => setStep(1)} disabled={submitting}>
               &lt; Back to Edit
@@ -289,7 +421,7 @@ export function ScheduleShiftsModal({
           >
             {mode === "fixed" && step === 1
               ? "Preview Impact >"
-              : `Confirm & Apply to ${targetEmpIds.length}`}
+              : `Confirm & Apply to ${targetCount}`}
           </Button>
         </>
       }
@@ -341,88 +473,185 @@ export function ScheduleShiftsModal({
           </div>
         ) : (
           <>
-            {/* Target Selection */}
+            {/* Target Employees */}
             <div
               style={{
-                padding: "0.875rem",
-                borderRadius: "var(--radius)",
-                background: "var(--bg-subtle)",
-                border: "1px solid var(--border-subtle)",
+                border: "1px solid var(--border-default)",
+                borderRadius: "0.5rem",
+                background: "var(--bg-surface)",
+                padding: "0.75rem 1rem",
                 marginBottom: "1rem",
+                display: "flex",
+                flexDirection: "column",
+                gap: "0.75rem",
               }}
             >
-              <div style={{ fontSize: "0.8rem", fontWeight: 600, marginBottom: "0.5rem" }}>
-                TARGET EMPLOYEES
-              </div>
-              <div style={{ display: "flex", gap: "0.75rem 1.25rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
-                <label style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.875rem", cursor: "pointer" }}>
-                  <input
-                    type="radio"
-                    checked={targetType === "department"}
-                    onChange={() => setTargetType("department")}
-                  />
-                  By Department
-                </label>
-                <label style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.875rem", cursor: "pointer" }}>
-                  <input
-                    type="radio"
-                    checked={targetType === "employees"}
-                    onChange={() => setTargetType("employees")}
-                  />
-                  Select Individual Employees
-                </label>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "0.75rem",
+                }}
+              >
+                <div style={{ fontWeight: "600", fontSize: "0.95rem", color: "var(--text-primary)" }}>
+                  Target Employees
+                </div>
+                {segmented([
+                  <Button
+                    key="all"
+                    variant={scope === "all" ? "primary" : "secondary"}
+                    size="sm"
+                    onClick={() => setScope("all")}
+                  >
+                    <UserCheck size={14} style={{ marginRight: "0.4rem" }} />
+                    All Matching ({targetEmployees.length})
+                  </Button>,
+                  <Button
+                    key="select"
+                    variant={scope === "select" ? "primary" : "secondary"}
+                    size="sm"
+                    onClick={() => setScope("select")}
+                  >
+                    <List size={14} style={{ marginRight: "0.4rem" }} />
+                    Select Specific
+                  </Button>,
+                ])}
               </div>
 
-              {targetType === "department" ? (
-                <select
-                  className="select"
-                  value={selectedDeptId}
-                  onChange={(e) => setSelectedDeptId(e.target.value)}
-                >
-                  {departments.map((d) => {
-                    const count = activeEmployees.filter((e) => e.department_id === d.id).length;
-                    return (
-                      <option key={d.id} value={d.id}>
-                        {d.name} ({d.code}) — {count} active employees
-                      </option>
-                    );
-                  })}
-                </select>
-              ) : (
-                <div
-                  style={{
-                    maxHeight: "150px",
-                    overflowY: "auto",
-                    border: "1px solid var(--border-default)",
-                    borderRadius: "var(--radius)",
-                    background: "var(--bg-card)",
-                    padding: "0.5rem",
-                  }}
-                >
-                  {activeEmployees.map((emp) => (
-                    <label
-                      key={emp.id}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "0.5rem",
-                        padding: "0.25rem 0.35rem",
-                        fontSize: "0.85rem",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedEmpIds.includes(emp.id)}
-                        onChange={() => toggleEmployeeSelection(emp.id)}
-                      />
-                      <span>
-                        <strong>{emp.employee_code}</strong> — {emp.full_name}
-                      </span>
-                    </label>
-                  ))}
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: "0.75rem",
+                }}
+              >
+                <FilterMultiDropdown
+                  style={{ flex: "1 1 220px", minWidth: 220 }}
+                  label="Branch"
+                  items={activeBranches.map((b) => ({ id: b.id, label: b.name }))}
+                  selectedIds={selectedBranchIds}
+                  onChange={setSelectedBranchIds}
+                />
+                <FilterMultiDropdown
+                  style={{ flex: "1 1 200px", minWidth: 200 }}
+                  label="Department"
+                  items={filteredDepartments.map((d) => ({ id: d.id, label: d.name }))}
+                  selectedIds={selectedDepartmentIds}
+                  onChange={setSelectedDepartmentIds}
+                />
+                <FilterMultiDropdown
+                  style={{ flex: "1 1 200px", minWidth: 200 }}
+                  label="Designation"
+                  items={filteredDesignations.map((d) => ({ id: d.id, label: d.name }))}
+                  selectedIds={selectedDesignationIds}
+                  onChange={setSelectedDesignationIds}
+                />
+              </div>
+
+              <Field label="Search" htmlFor="schedule-shifts-employee-search">
+                <input
+                  id="schedule-shifts-employee-search"
+                  className="input"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search employees by name or code..."
+                />
+              </Field>
+
+              {scope === "all" ? (
+                <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                  All {targetEmployees.length} matching employees will be updated.
                 </div>
-              )}
+              ) : null}
+
+              {scope === "select" ? (
+                <>
+                  <div
+                    style={{
+                      display: "flex",
+                      gap: "0.4rem",
+                      alignItems: "center",
+                      marginBottom: "0.5rem",
+                    }}
+                  >
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleSelectAll(targetEmployees, setSelectedEmpIds, selectedEmpIds)}
+                    >
+                      {allMatchSelected && targetEmployees.length > 0 ? "Clear" : "Select All"}
+                    </Button>
+                    <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                      {selectedEmpIds.size > 0 ? `${selectedEmpIds.size} of ${targetEmployees.length} selected` : ""}
+                    </span>
+                  </div>
+                </>
+              ) : null}
+
+              <div
+                style={{
+                  maxHeight: "260px",
+                  overflowY: "auto",
+                  border: "1px solid var(--border-default)",
+                  borderRadius: "0.5rem",
+                  padding: "0.5rem",
+                  display: "grid",
+                  gap: "0.3rem",
+                }}
+              >
+                {targetEmployees.length === 0 ? (
+                  <div style={{ fontSize: "0.875rem", color: "var(--text-muted)" }}>
+                    No active employees match.
+                  </div>
+                ) : (
+                  <>
+                    {targetEmployees.map((emp) => {
+                      const branch = branchMap.get(emp.branch_id);
+                      const dept = emp.department_id ? deptMap.get(emp.department_id) : null;
+                      const desig = emp.designation_id ? designationMap.get(emp.designation_id) : null;
+                      const checked = scope === "all" || selectedEmpIds.has(emp.id);
+                      return (
+                        <label
+                          key={emp.id}
+                          onClick={
+                            scope === "all" ? () => handleRowClickInAllMode(emp) : undefined
+                          }
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "0.5rem",
+                            padding: "0.35rem 0.5rem",
+                            borderRadius: "0.4rem",
+                            cursor: scope === "all" ? "pointer" : "default",
+                            background: checked ? "var(--bg-active)" : "transparent",
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={scope === "all"}
+                            onChange={(e) => {
+                              e.stopPropagation();
+                              toggleEmployee(emp.id);
+                            }}
+                            style={{ width: "16px", height: "16px", flexShrink: 0 }}
+                          />
+                          <div style={{ flex: 1, fontSize: "0.875rem" }}>
+                            <div>{emp.full_name}</div>
+                            <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                              {emp.employee_code} · {dept?.name ?? "—"} / {branch?.name ?? "—"}
+                            </div>
+                          </div>
+                          <Badge variant="neutral" size="sm" style={{ fontSize: "0.7rem" }}>
+                            {desig?.name ?? "No designation"}
+                          </Badge>
+                        </label>
+                      );
+                    })}
+                  </>
+                )}
+              </div>
             </div>
 
             {/* Date Range */}

@@ -13,6 +13,7 @@ import {
 import {
   api,
   Branch,
+  Designation,
   DatedShiftInstance,
   Department,
   Employee,
@@ -92,6 +93,7 @@ export function RosterMatrixPage() {
   // Master & Roster Data
   const [branches, setBranches] = useState<Branch[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [designations, setDesignations] = useState<Designation[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [templates, setTemplates] = useState<ShiftTemplate[]>([]);
   const [patterns, setPatterns] = useState<RosterPattern[]>([]);
@@ -129,7 +131,7 @@ export function RosterMatrixPage() {
   async function loadData(silent = false) {
     if (!silent) setLoading(true);
     try {
-      const [branchList, deptList, empList, tplList, patternList, instanceList] =
+      const [branchList, deptList, empList, tplList, patternList, instanceList, designationList] =
         await Promise.all([
           api.branches(),
           api.departments(),
@@ -137,6 +139,7 @@ export function RosterMatrixPage() {
           api.shiftTemplates(false),
           api.rosterPatterns().catch(() => [] as RosterPattern[]),
           api.rosterInstances({ start_date: prevDayBeforeMonth, end_date: monthEnd }),
+          api.designations().catch(() => [] as Designation[]),
         ]);
       const activeBranchList = branchList.filter((b) => b.is_active);
       const holidayLists = await Promise.all(
@@ -146,6 +149,7 @@ export function RosterMatrixPage() {
       );
       setBranches(branchList);
       setDepartments(deptList);
+      setDesignations(designationList);
       setEmployees(empList);
       setTemplates(tplList);
       setPatterns(patternList);
@@ -1061,7 +1065,9 @@ export function RosterMatrixPage() {
         defaultStartDate={monthStart}
         defaultDays={days.length}
         employees={employees}
+        branches={branches}
         departments={departments}
+        designations={designations}
         templates={templates}
         patterns={patterns}
         existingInstances={instances}
