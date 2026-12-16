@@ -18,7 +18,8 @@ import { MusterRollPage } from "./modules/muster/MusterRollPage";
 import { EssPortalPage } from "./modules/ess/EssPortalPage";
 import { MobileGeoPunchPage } from "./modules/ess/MobileGeoPunchPage";
 import { BranchGeofencePage } from "./modules/org/BranchGeofencePage";
-import { PlaceholderPage } from "./modules/common/PlaceholderPage";
+import { DeviceFleetPage } from "./modules/devices/DeviceFleetPage";
+import { LiveBoardPage } from "./modules/attendance/LiveBoardPage";
 import { PoliciesPage } from "./modules/policies/PoliciesPage";
 import { LeaveConfigPage } from "./modules/leave/LeaveConfigPage";
 import { RequestsPage } from "./modules/requests/RequestsPage";
@@ -101,23 +102,15 @@ export function App() {
             path="/anomalies"
             element={
               <RequirePermission permissions={["attendance.daily.read", "attendance.rollup.read"]}>
-                <PlaceholderPage
-                  title="Punch Anomalies & Continuous Absentees"
-                  moduleName="Operations"
-                  description="Unpaired punches, missing in/out timestamps, and continuous 3-day absence exception queues."
-                />
+                <LiveBoardPage />
               </RequirePermission>
             }
           />
           <Route
             path="/devices"
             element={
-              <RequirePermission permissions={["capture.device.read", "iam.role.read"]}>
-                <PlaceholderPage
-                  title="Biometric Device Fleet"
-                  moduleName="Operations"
-                  description="Terminal connectivity heartbeats, push/pull communication telemetry, and template sync queues."
-                />
+              <RequirePermission permissions={["capture.punch.read", "iam.role.read"]}>
+                <DeviceFleetPage />
               </RequirePermission>
             }
           />

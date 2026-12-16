@@ -64,7 +64,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Live Punches", to: "/punches", icon: Zap, badge: "Live", badgeType: "live", permission: ["capture.punch.read", "attendance.rollup.read"] },
       { label: "Muster Roll", to: "/muster", icon: FileSpreadsheet, permission: "muster.export.read" },
       { label: "Anomalies", to: "/anomalies", icon: AlertTriangle, permission: ["attendance.daily.read", "attendance.rollup.read"] },
-      { label: "Devices", to: "/devices", icon: Cpu, permission: ["capture.device.read", "iam.role.read"] },
+      { label: "Devices", to: "/devices", icon: Cpu, permission: ["capture.punch.read", "iam.role.read"] },
     ],
   },
   {

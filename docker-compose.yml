@@ -28,12 +28,15 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://apms_app:apms_app@postgres:5432/apms
       DATABASE_URL_MIGRATE: postgresql+asyncpg://apms:apms@postgres:5432/apms
+      REDIS_URL: redis://redis:6379/0
       JWT_SECRET: dev-only-change-me
       CORS_ORIGINS: http://localhost:5173
     ports:
       - "8000:8000"
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     command: >
       sh -c "alembic upgrade head && python -m app.seed &&

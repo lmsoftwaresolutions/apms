@@ -11,14 +11,16 @@ from app.modules.attendance.repository import (
     list_attendance_records,
     list_rollup_failures,
 )
+from app.modules.attendance.board_service import live_board
+from app.modules.attendance.cutoff import run_cutoff_rollup
 from app.modules.attendance.schemas import (
     AttendanceTraceRead,
     DailyAttendanceRead,
+    LiveBoardRead,
     RecalculateAttendanceRequest,
     RecalculateRangeAccepted,
     RecalculateRangeRequest,
 )
-from app.modules.attendance.cutoff import run_cutoff_rollup
 from app.modules.attendance.service import calculate_and_save_daily_attendance
 from app.workers.attendance_jobs import enqueue_recalculate_range
 
@@ -65,6 +67,24 @@ async def list_daily_attendance_endpoint(
         )
         for r in records
     ]
+
+
+@router.get("/live-board", response_model=LiveBoardRead, summary="Who is in, late, missing, or absent three days")
+async def live_board_endpoint(
+    session: SessionDep,
+    current: Annotated[
+        CurrentUser,
+        Depends(require_permission("attendance.daily.read", "attendance.rollup.read")),
+    ],
+    branch_id: Annotated[UUID | None, Query()] = None,
+    department_id: Annotated[UUID | None, Query()] = None,
+) -> LiveBoardRead:
+    return await live_board(
+        session,
+        current.tenant_id,
+        branch_id=branch_id,
+        department_id=department_id,
+    )
 
 
 @router.get(

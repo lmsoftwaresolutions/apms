@@ -17,6 +17,7 @@ from app.core.errors import ProblemError
 from app.models.iam import Tenant
 from app.models.punch import DeviceUserMap, PunchEvent, RawEnvelope
 from app.modules.attendance.recalc_queue import remember_recalc_day
+from app.modules.devices.service import note_device
 from app.modules.privacy.repository import latest_consent_action
 from app.modules.punches.face_terminal import FACE_SOURCE, face_punch_block_reason
 from app.modules.punches.repository import (
@@ -169,6 +170,7 @@ async def process_and_ingest_punches(
     duplicate_count = 0
     unmatched_codes: list[str] = []
     events_to_insert: list[PunchEvent] = []
+    widest_drift: int | None = None
 
     # Cache code to employee_id lookups. An explicit device PIN wins over a
     # coincidental employee code so terminal numbers stay stable.
@@ -199,8 +201,10 @@ async def process_and_ingest_punches(
 
         # Clock drift warning (ENH-02): flag if punch_time deviates > 300s from ingest received_at
         loc_meta = dict(punch.location_meta) if punch.location_meta else {}
-        if abs((punch.punch_time - envelope.received_at).total_seconds()) > 300:
+        drift = int(abs((punch.punch_time - envelope.received_at).total_seconds()))
+        if drift > 300:
             loc_meta["clock_drift_warning"] = True
+            widest_drift = drift if widest_drift is None else max(widest_drift, drift)
 
         # 4. Debounce Engine: BR-PCH-01 (60-second window deduplication)
         recent = await find_recent_punch_within_window(
@@ -246,6 +250,17 @@ async def process_and_ingest_punches(
                     event.employee_id,
                     event.punch_time.astimezone(IST).date(),
                 )
+
+    if (device_identifier or "").strip():
+        await note_device(
+            session,
+            tenant_id,
+            device_identifier,
+            source,
+            envelope.received_at,
+            punch_at=envelope.received_at if events_to_insert else None,
+            drift_seconds=widest_drift,
+        )
 
     return PunchIngestResult(
         raw_envelope_id=envelope.id,

@@ -401,7 +401,7 @@ Formulas: `docs/requirements/BUSINESS_RULES.md`. ADR index: `docs/decisions/DECI
 | Dated shifts: fixed, overnight, split session (unpaid gap), continuous 24/36-hour duties (`Q5` start-date credit) | Built |
 | Roster patterns, dated instances, N67 same-day changes | Built |
 | Capture: ZKTeco ADMS, eTimeOffice, CSV through the adapter SPI | Built |
-| Optional site program for a TCP 4370 terminal that cannot reach the internet: local queue, upload when the link returns (`Q19`, `CAP-02`) | Built. Not used by terminals that already push. Device heartbeat not built |
+| Optional site program for a TCP 4370 terminal that cannot reach the internet: local queue, upload when the link returns (`Q19`, `CAP-02`) | Built, including a systemd unit that reads the token from an env file. A trial on a physical terminal is still open |
 | Paid-day result with stored explanation; single punch stays in review; cutoff rollup | Built |
 | Missed-punch correction / regularization that recalculates the day and keeps the raw punch | Built |
 | Leave ledger, sandwich rule, comp-off bank; weekly off and holiday as calendar flags | Built |
@@ -410,7 +410,7 @@ Formulas: `docs/requirements/BUSINESS_RULES.md`. ADR index: `docs/decisions/DECI
 | Site muster export (status, hours, overtime hours, reason). No salary math | Built |
 | Biometric consent ledger + alternate punch path | Built |
 | ESS web portal | Built |
-| Supervisor live board: who is in / late / missing on this shift | **Not built** (punch stream exists) |
+| Supervisor live board: who is in, late, or missing, plus a queue of three consecutive scheduled absences. Device fleet: last seen, online within 15 minutes, clock drift over five minutes | Built |
 
 ### Not in Release 1
 - Platform admin console, plans, flags, editions → Release 2. Platform sign-in does not require MFA
@@ -425,7 +425,7 @@ Order of R2 → R3 Payroll → R4 Mobile App is **CONFIRMED** (`Q27`, revised by
 
 | Release | Name | Scope | Outcome | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **R1** | Attendance Core | §10 | Explainable paid day on the customer's own devices | Built except live board + device heartbeat |
+| **R1** | Attendance Core | §10 | Explainable paid day on the customer's own devices | Built. A physical terminal trial is still open |
 | **R2** | Platform Foundation | M01 platform admin console + tenant lifecycle (MFA not required) · M02 plans & feature flags · M22 editions (Factory, Hospital, Education, Office) · Redis job queue (`ADR-11`) · object storage (`ADR-35`) · shared TypeScript API client for web now and mobile in R4 · R1 leftovers (live board, heartbeat) | Onboard a hospital, school, factory or office tenant from the console and each sees its own app | **In progress** (phase 2.1) |
 | **R3** | Payroll | M12 OT pay, M13 allowances, M14 payroll wizard, EPF/ESI/PT/LWF/TDS, payslips on the web, bank/Tally export, employee khata for advances, loans, and settled amounts (`PAY-08`). Phone payslips wait for R4 | Exact-paisa India payroll | Planned |
 | **R4** | Mobile App | M19 React Native app (`Q29`): ESS, payslips, an on-device match that submits one punch with geo and the match outcome, offline queue, push. The punch does not carry the face image or template. Branch geofence already gates the current mobile punch | Employees self-serve from their phone | Planned, after R3 |

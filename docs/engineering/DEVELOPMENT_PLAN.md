@@ -35,7 +35,7 @@ flowchart LR
 | P3 Capture | Adapter SPI, append-only envelopes, CSV + ZKTeco + eTimeOffice | Done. Optional site program for a TCP 4370 terminal with no internet path (`backend/edge_agent`). Device heartbeat remains open |
 | P4 Attendance | Pairing, N65/N66, traces, single-punch review, cutoff, employee-linked policy hours (#87) | Done |
 | P5 Leave and muster | Ledger, sandwich, comp-off, OT approval, muster export | Done |
-| P6 Live shift UI | Supervisor board: in, late, missing | **Open — moved into R2 phase 2.6** |
+| P6 Live shift UI | Supervisor board: in, late, missing, and three consecutive absences | Built on `/anomalies` |
 
 R1 DoD: RLS, no punch drops, deterministic recalc, trace per day, alternate punch path, consent/notice logged.
 
@@ -51,8 +51,8 @@ For a TCP 4370 terminal that cannot reach APMS. Not used by terminals that alrea
 | Done | Templates are not read. The terminal log is not cleared. A repeated line is not queued again. |
 | Done | Tests against a simulated terminal. |
 | Open | A trial on a real eSSL or ZKTeco terminal. |
-| Left out for now | Upload test through the APMS ingest API. An installer or always-on site service. |
-| Not this feature | Device heartbeat. That stays in phase 2.6. |
+| Done | Upload test posts an ATTLOG line to `/api/v1/punches/ingest`. `python -m edge_agent install` prints a systemd unit. The token stays in `/etc/apms-edge.env`. |
+| Done | Device heartbeat and the fleet screen. Online means seen within 15 minutes. Clock drift means a punch more than five minutes from the server. |
 
 Shipped in #87 and still inside R1: the employee keeps `policy_id`; an active linked policy’s half-day and full-day minutes decide the day; a day with no active policy is present at 100% of scheduled minutes and half day at 50%; grace does not lower that bar; a deleted policy stays in the database, on the employee, and in the attendance audit, and does not decide new days until it is activated again.
 
@@ -67,7 +67,7 @@ Outcome: a platform admin onboards a hospital, school, factory, or office tenant
 | 2.3 Feature enforcement | `require_feature` on every flag-controlled router; `GET /api/v1/tenant/config` | Disabled module → refused on every route (parametrised test) | `PLT-12`, `PLT-13` |
 | 2.4 Platform console | Platform users and a platform JWT. MFA is not required. Tenant create / suspend / change plan / override flags, audited support session | Tenant JWT cannot reach platform routes and vice versa; every support read audited | `PLT-08`, `PLT-09`, `PLT-14` |
 | 2.5 Editions | Edition definitions for the launch set (PO decides, `Q30`; proposed Factory, Hospital, Education, Office); terminology helper in web; per-edition navigation + dashboard; default templates at tenant creation | No hardcoded industry words in `frontend/src`; same punches → same results under every edition | `ADR-33`, `EDN-01`–`EDN-06` |
-| 2.6 R1 leftovers | Supervisor live board (in / late / missing); device heartbeat | Supervisor task under a minute on seeded data | `P6`, `DEV-02` |
+| 2.6 R1 leftovers | **Built.** Live board (`GET /api/v1/attendance/live-board`) and device fleet (`GET /api/v1/devices/fleet`, `POST /api/v1/devices/heartbeat`) | A supervisor sees who is in, late, missing, or absent for three scheduled days, and which terminals were last seen | `P6`, `DEV-02` |
 | 2.7 Shared client and files | Object storage interface (MinIO locally); generated TypeScript API client used by the web now and by the mobile app in R4. Do not build the React Native app in this phase | Web builds against the generated client | `ADR-35`, `ADR-34` |
 
 ## R3 — Payroll
