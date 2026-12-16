@@ -227,8 +227,6 @@ async def seed() -> None:
                     code="DEFAULT",
                     name="Default Attendance Policy",
                     description="Default policy for attendance calculations",
-                    half_day_work_duration_minutes=240,
-                    full_day_work_duration_minutes=480,
                     is_active=True,
                     created_at=datetime.now(UTC),
                     updated_at=datetime.now(UTC),

@@ -72,8 +72,6 @@ async def _create_policy_row(session, tenant_id, **kwargs) -> PolicyMaster:
     defaults = dict(
         code=f"POL_{uuid4().hex[:8].upper()}",
         name="Test Policy",
-        half_day_work_duration_minutes=240,
-        full_day_work_duration_minutes=480,
         is_active=True,
         allow_overtime=True,
         ot_multiplier=Decimal("1.50"),
