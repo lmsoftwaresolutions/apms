@@ -60,8 +60,6 @@ export type AttendancePolicy = PolicySummary & {
   description: string | null;
   early_arrival_ignore_minutes: number;
   late_departure_ignore_minutes: number;
-  half_day_work_duration_minutes: number;
-  full_day_work_duration_minutes: number;
   half_day_late_cutoff_minutes: number | null;
   absent_late_cutoff_minutes: number | null;
   ot_minimum_minutes: number;
@@ -98,8 +96,6 @@ export type PolicyWriteInput = {
   early_departure_allow_minutes: number;
   early_arrival_ignore_minutes: number;
   late_departure_ignore_minutes: number;
-  half_day_work_duration_minutes: number;
-  full_day_work_duration_minutes: number;
   half_day_late_cutoff_minutes?: number | null;
   absent_late_cutoff_minutes?: number | null;
   ot_minimum_minutes: number;
@@ -274,6 +270,23 @@ export type MaterializeRosterResponse = {
   end_date: string;
 };
 
+export type PublishRosterRequest = {
+  start_date: string;
+  end_date: string;
+  employee_ids?: string[] | null;
+  department_id?: string | null;
+};
+
+export type PublishRosterResponse = {
+  updated_count: number;
+  start_date: string;
+  end_date: string;
+  is_published: boolean;
+  published_at: string | null;
+  published_by_user_id: string | null;
+  published_by_name: string | null;
+};
+
 export type DatedShiftInstance = {
   id: string;
   tenant_id: string;
@@ -293,9 +306,14 @@ export type DatedShiftInstance = {
   }>;
   is_rest_day: boolean;
   is_adhoc_modified: boolean;
+  is_published: boolean;
+  published_at: string | null;
+  published_by_user_id: string | null;
+  published_by_name: string | null;
   modified_by_user_id: string | null;
   modification_reason: string | null;
   modified_at: string | null;
+  modified_by_name: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -1202,6 +1220,16 @@ export const api = {
   cancelShiftInstance: (id: string, payload: CancelShiftInput) =>
     request<DatedShiftInstance>(`/api/v1/roster/instances/${id}/cancel`, {
       method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  publishRoster: (payload: PublishRosterRequest) =>
+    request<PublishRosterResponse>("/api/v1/roster/publish", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  unpublishRoster: (payload: PublishRosterRequest) =>
+    request<PublishRosterResponse>("/api/v1/roster/unpublish", {
+      method: "POST",
       body: JSON.stringify(payload),
     }),
   punches: (params?: {

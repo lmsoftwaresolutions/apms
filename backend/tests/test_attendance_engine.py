@@ -15,6 +15,7 @@ from app.models.punch import PunchEvent, RawEnvelope
 from app.models.roster import DatedShiftInstance
 from app.modules.attendance.engine.contracts import SessionWindow, ShiftInstanceContract
 from app.modules.attendance.engine.pairing import pair_punches_for_shift
+from app.modules.attendance.engine.rollup import evaluate_daily_rollup
 from app.modules.attendance.service import calculate_and_save_daily_attendance
 
 
@@ -260,7 +261,8 @@ async def test_n65_split_shift_gap_exclusion_and_n66b_cap(seeded_tenants: tuple[
         assert rec_full.status == "PRESENT"
         assert trace_full.trace_payload["summary"]["mid_gap_minutes_excluded"] == 240
 
-        # 2. Evaluate emp_missed (with theta_present=0.50 to verify N66b cap downgrades tentative PRESENT)
+        # 2. Evaluate emp_missed: Worked Session 1 (240m), missed Session 2 (0m).
+        # theta_present 0.50 makes 240 of 480 a full day, then N66b caps it at HALF_DAY.
         rec_missed, trace_missed = await calculate_and_save_daily_attendance(
             session=session,
             tenant_id=tenant.id,
@@ -270,10 +272,11 @@ async def test_n65_split_shift_gap_exclusion_and_n66b_cap(seeded_tenants: tuple[
             theta_present=0.50,
         )
 
-        # N66b Assertion: Worked Session 1 (240m), missed Session 2 (0m) -> capped at HALF_DAY
         assert rec_missed.worked_duration_minutes == 240
         assert rec_missed.status == "HALF_DAY"
-        assert "Capped at HALF_DAY" in trace_missed.trace_payload["summary"]["explanation"]
+        missed_explanation = trace_missed.trace_payload["summary"]["explanation"]
+        assert "PRESENT >= 240m" in missed_explanation
+        assert "Capped at HALF_DAY because one or more split sessions were BELOW_MIN per N66b." in missed_explanation
 
 
 @pytest.mark.asyncio
@@ -723,7 +726,7 @@ class _GracePolicy:
 
 
 def test_policy_grace_suppresses_late_and_early_exit_within_allowance():
-    """Grace suppresses late and early-exit minutes. It does not lower the present bar."""
+    """Grace that was used suppresses those minutes and lowers the present bar by the same amount."""
     cal_date = date(2026, 11, 20)
     # 09:00-18:00 IST == 03:30-12:30 UTC, 540 scheduled minutes, one session
     sched_start = datetime(2026, 11, 20, 3, 30, 0, tzinfo=UTC)
@@ -760,7 +763,15 @@ def test_policy_grace_suppresses_late_and_early_exit_within_allowance():
     assert result.total_early_exit_minutes == 0
     assert result.sessions[0].late_minutes == 0
     assert result.sessions[0].early_exit_minutes == 0
+    assert result.sessions[0].grace_late_minutes == 10
+    assert result.sessions[0].grace_early_minutes == 10
     assert result.total_worked_minutes == 520
+
+    # 520 worked minutes clear the bar lowered only by grace that was used (540 - 10 - 10).
+    decision = evaluate_daily_rollup(result, policy=_GracePolicy())
+    assert decision.status == "PRESENT"
+    assert "SHIFT_POLICY_GRACE" in decision.explanation
+    assert "PRESENT >= 520m" in decision.explanation
 
 
 def test_policy_grace_multi_session_and_beyond_grace_counts():
@@ -815,3 +826,182 @@ def test_policy_grace_multi_session_and_beyond_grace_counts():
     assert result.sessions[0].early_exit_minutes == 20
     assert result.sessions[1].late_minutes == 0
     assert result.sessions[1].early_exit_minutes == 0
+    assert result.sessions[0].grace_late_minutes == 0
+    assert result.sessions[0].grace_early_minutes == 0
+    assert result.sessions[1].grace_late_minutes == 10
+    assert result.sessions[1].grace_early_minutes == 10
+
+
+def test_rollup_late_within_grace_is_present_half_day_without_grace():
+    """Arriving 10 minutes late (within 15m grace) on a 540m shift: 530 worked minutes
+    clears the bar lowered by those 10 minutes -> PRESENT. With 0 grace the bar stays
+    at 100% (540m) -> HALF_DAY.
+    """
+    cal_date = date(2026, 11, 20)
+    shift = ShiftInstanceContract(
+        calendar_date=cal_date,
+        shift_type="FIXED",
+        sessions=[
+            SessionWindow(
+                session_order=1,
+                start_time=time(9, 0),
+                end_time=time(18, 0),
+                pre_window_minutes=60,
+                post_window_minutes=120,
+                min_presence_ratio=0.50,
+                break_duration_minutes=0,
+            )
+        ],
+    )
+    sched_start = datetime(2026, 11, 20, 3, 30, 0, tzinfo=UTC)
+    sched_end = datetime(2026, 11, 20, 12, 30, 0, tzinfo=UTC)
+    punches = [
+        _engine_punch(sched_start + timedelta(minutes=10)),
+        _engine_punch(sched_end),
+    ]
+
+    with_grace = pair_punches_for_shift(shift, punches, policy=_GracePolicy())
+    assert with_grace.total_worked_minutes == 530
+    assert with_grace.total_late_minutes == 0
+    decision = evaluate_daily_rollup(with_grace, policy=_GracePolicy())
+    assert decision.status == "PRESENT"
+    assert "SHIFT_POLICY_GRACE" in decision.explanation
+    assert "PRESENT >= 530m" in decision.explanation
+
+    without_grace = pair_punches_for_shift(shift, punches, policy=None)
+    assert without_grace.total_worked_minutes == 530
+    assert without_grace.total_late_minutes == 10
+    plain_decision = evaluate_daily_rollup(without_grace, policy=None)
+    assert plain_decision.status == "HALF_DAY"
+    assert "DURATION_RATIO" in plain_decision.explanation
+    assert "PRESENT >= 540m" in plain_decision.explanation
+
+
+def test_rollup_early_departure_within_grace_is_present_half_day_without_grace():
+    """Leaving 10 minutes early (within 15m grace) on a 540m shift: 530 worked minutes
+    clears the bar lowered by those 10 minutes -> PRESENT. With 0 grace -> HALF_DAY.
+    """
+    cal_date = date(2026, 11, 20)
+    shift = ShiftInstanceContract(
+        calendar_date=cal_date,
+        shift_type="FIXED",
+        sessions=[
+            SessionWindow(
+                session_order=1,
+                start_time=time(9, 0),
+                end_time=time(18, 0),
+                pre_window_minutes=60,
+                post_window_minutes=120,
+                min_presence_ratio=0.50,
+                break_duration_minutes=0,
+            )
+        ],
+    )
+    sched_start = datetime(2026, 11, 20, 3, 30, 0, tzinfo=UTC)
+    sched_end = datetime(2026, 11, 20, 12, 30, 0, tzinfo=UTC)
+    punches = [
+        _engine_punch(sched_start),
+        _engine_punch(sched_end - timedelta(minutes=10)),
+    ]
+
+    with_grace = pair_punches_for_shift(shift, punches, policy=_GracePolicy())
+    assert with_grace.total_worked_minutes == 530
+    assert with_grace.total_early_exit_minutes == 0
+    decision = evaluate_daily_rollup(with_grace, policy=_GracePolicy())
+    assert decision.status == "PRESENT"
+    assert "SHIFT_POLICY_GRACE" in decision.explanation
+    assert "PRESENT >= 530m" in decision.explanation
+
+    without_grace = pair_punches_for_shift(shift, punches, policy=None)
+    assert without_grace.total_worked_minutes == 530
+    assert without_grace.total_early_exit_minutes == 10
+    plain_decision = evaluate_daily_rollup(without_grace, policy=None)
+    assert plain_decision.status == "HALF_DAY"
+    assert "DURATION_RATIO" in plain_decision.explanation
+    assert "PRESENT >= 540m" in plain_decision.explanation
+
+
+class _NoGracePolicy:
+    """Policy with zero grace on both arrival and departure."""
+
+    late_arrival_allow_minutes = 0
+    early_departure_allow_minutes = 0
+
+
+def test_rollup_early_past_grace_does_not_spend_the_other_allowance():
+    """29 minutes early with 15 and 15 grace is past the allowance, so the present bar stays at 540."""
+    cal_date = date(2026, 11, 20)
+    shift = ShiftInstanceContract(
+        calendar_date=cal_date,
+        shift_type="FIXED",
+        sessions=[
+            SessionWindow(
+                session_order=1,
+                start_time=time(9, 0),
+                end_time=time(18, 0),
+                pre_window_minutes=60,
+                post_window_minutes=120,
+                min_presence_ratio=0.50,
+                break_duration_minutes=0,
+            )
+        ],
+    )
+    sched_start = datetime(2026, 11, 20, 3, 30, 0, tzinfo=UTC)
+    sched_end = datetime(2026, 11, 20, 12, 30, 0, tzinfo=UTC)
+    punches = [
+        _engine_punch(sched_start),
+        _engine_punch(sched_end - timedelta(minutes=29)),
+    ]
+    result = pair_punches_for_shift(shift, punches, policy=_GracePolicy())
+    assert result.total_worked_minutes == 511
+    assert result.total_early_exit_minutes == 29
+    assert result.sessions[0].grace_early_minutes == 0
+    assert result.sessions[0].grace_late_minutes == 0
+    decision = evaluate_daily_rollup(result, policy=_GracePolicy())
+    assert decision.status == "HALF_DAY"
+    assert "DURATION_RATIO" in decision.explanation
+    assert "PRESENT >= 540m" in decision.explanation
+
+
+def test_rollup_zero_grace_requires_full_scheduled_minutes():
+    """With 0 grace, PRESENT requires 100% of scheduled minutes; one minute short
+    is HALF_DAY even though the half-day bar is easily cleared."""
+    cal_date = date(2026, 11, 20)
+    shift = ShiftInstanceContract(
+        calendar_date=cal_date,
+        shift_type="FIXED",
+        sessions=[
+            SessionWindow(
+                session_order=1,
+                start_time=time(9, 0),
+                end_time=time(18, 0),
+                pre_window_minutes=60,
+                post_window_minutes=120,
+                min_presence_ratio=0.50,
+                break_duration_minutes=0,
+            )
+        ],
+    )
+    sched_start = datetime(2026, 11, 20, 3, 30, 0, tzinfo=UTC)
+    sched_end = datetime(2026, 11, 20, 12, 30, 0, tzinfo=UTC)
+
+    one_minute_short = pair_punches_for_shift(
+        shift,
+        [_engine_punch(sched_start), _engine_punch(sched_end - timedelta(minutes=1))],
+        policy=_NoGracePolicy(),
+    )
+    assert one_minute_short.total_worked_minutes == 539
+    decision = evaluate_daily_rollup(one_minute_short, policy=_NoGracePolicy())
+    assert decision.status == "HALF_DAY"
+    assert "DURATION_RATIO" in decision.explanation
+    assert "PRESENT >= 540m" in decision.explanation
+
+    full_shift = pair_punches_for_shift(
+        shift,
+        [_engine_punch(sched_start), _engine_punch(sched_end)],
+        policy=_NoGracePolicy(),
+    )
+    assert full_shift.total_worked_minutes == 540
+    full_decision = evaluate_daily_rollup(full_shift, policy=_NoGracePolicy())
+    assert full_decision.status == "PRESENT"
+    assert "PRESENT >= 540m" in full_decision.explanation

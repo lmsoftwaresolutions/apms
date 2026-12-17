@@ -216,6 +216,7 @@ async def fetch_muster(
         DatedShiftInstance.tenant_id == tenant_id,
         DatedShiftInstance.calendar_date >= start_date,
         DatedShiftInstance.calendar_date <= end_date,
+        DatedShiftInstance.is_published.is_(True),
     )
     shifts = (await session.scalars(s_stmt)).all()
     shifts_by_emp_date = {(s.employee_id, s.calendar_date): s for s in shifts if s.employee_id in employee_ids}

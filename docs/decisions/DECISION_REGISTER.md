@@ -51,7 +51,7 @@ This register tracks all fundamental architectural, technology, and engineering 
 ## 3. Product Decision Links
 
 - **N65**: Minimum Gap Threshold and Multi-Session Classification $\rightarrow$ See `ADR-16` and `BUSINESS_RULES.md#BR-ATT-02`.
-- **N66a**: Daily Rollup Mode & Threshold Bands $\rightarrow$ See `ADR-17` and `BUSINESS_RULES.md#BR-ROL-01`.
+- **N66a**: Daily Rollup Mode & Threshold Bands $\rightarrow$ See `ADR-17` and `BUSINESS_RULES.md#BR-ROL-01`. Revised 2026-12-17: the policy no longer stores full-day or half-day minutes. Present starts at `theta_present` of the shift. Grace lowers that bar only for a late arrival or early exit the allowance actually covered. Draft roster rows do not decide the day.
 - **N66b**: Session Minimum-Presence Eligibility $\rightarrow$ See `ADR-18` and `BUSINESS_RULES.md#BR-ROL-03`.
 - **N66c**: Half-Day / Partial Leave Mapping $\rightarrow$ See `ADR-19` and `BUSINESS_RULES.md#BR-ROL-04`.
 - **N66d**: Employer-Cancelled Sessions $\rightarrow$ See `ADR-20` and `BUSINESS_RULES.md#BR-ROL-05`.

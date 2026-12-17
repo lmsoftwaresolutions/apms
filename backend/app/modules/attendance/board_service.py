@@ -78,6 +78,7 @@ async def live_board(
                     DatedShiftInstance.calendar_date >= window_start,
                     DatedShiftInstance.calendar_date <= today,
                     DatedShiftInstance.is_rest_day.is_(False),
+                    DatedShiftInstance.is_published.is_(True),
                     DatedShiftInstance.status.notin_(("REST_DAY", "CANCELLED_PAID")),
                 )
             )

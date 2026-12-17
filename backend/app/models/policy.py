@@ -34,10 +34,6 @@ class PolicyMaster(Base):
     early_departure_allow_minutes: Mapped[int] = mapped_column(Integer, default=0)
     early_arrival_ignore_minutes: Mapped[int] = mapped_column(Integer, default=0)
     late_departure_ignore_minutes: Mapped[int] = mapped_column(Integer, default=0)
-
-    # Day length when this policy is linked. An unlinked day uses 100% and 50% of the shift.
-    half_day_work_duration_minutes: Mapped[int] = mapped_column(Integer)
-    full_day_work_duration_minutes: Mapped[int] = mapped_column(Integer)
     half_day_late_cutoff_minutes: Mapped[int | None] = mapped_column(Integer, default=None)
     absent_late_cutoff_minutes: Mapped[int | None] = mapped_column(Integer, default=None)
 

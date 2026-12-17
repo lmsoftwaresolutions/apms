@@ -113,8 +113,6 @@ def test_sandwich_outstanding_keeps_the_debit_and_nets_the_credit() -> None:
 
 
 class _CapPolicy:
-    full_day_work_duration_minutes = 480
-    half_day_work_duration_minutes = 240
     max_ot_minutes_per_day = 120
     ot_minimum_minutes = 0
     allow_overtime = True

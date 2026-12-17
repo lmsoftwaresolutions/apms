@@ -29,15 +29,25 @@ def day_length_thresholds(
 ) -> tuple[int, int, str]:
     """Return half-day minutes, present minutes, and the rule that produced them.
 
-    A linked policy uses its own hour fields. A day with no policy, or a policy
-    object that does not carry both fields, uses the duration ratios.
+    Half-day is theta_half_day of the shift. Present starts at theta_present of
+    the shift. Grace that actually covered a late arrival or an early exit on
+    that session lowers only that shortfall, and never below half-day + 1.
+    A deviation past the allowance does not lower the bar. Unused allowance
+    on the other side does not lower it either.
     """
     scheduled = max(1, pairing.total_scheduled_minutes)
-    full_day = getattr(policy, "full_day_work_duration_minutes", None) if policy is not None else None
-    half_day = getattr(policy, "half_day_work_duration_minutes", None) if policy is not None else None
-    if full_day is not None and half_day is not None:
-        return int(half_day), int(full_day), "POLICY_HOURS"
-    return round(scheduled * theta_half_day), round(scheduled * theta_present), "DURATION_RATIO"
+    half_day_minutes = round(scheduled * theta_half_day)
+    base_present = round(scheduled * theta_present)
+    credit = 0
+    if policy is not None:
+        credit = sum(session.grace_late_minutes + session.grace_early_minutes for session in pairing.sessions)
+    if credit and scheduled > half_day_minutes:
+        present_minutes = max(half_day_minutes + 1, base_present - credit)
+        threshold_mode = "SHIFT_POLICY_GRACE"
+    else:
+        present_minutes = base_present
+        threshold_mode = "DURATION_RATIO"
+    return half_day_minutes, present_minutes, threshold_mode
 
 
 def evaluate_daily_rollup(
@@ -166,9 +176,9 @@ def evaluate_daily_rollup(
             explanation=f"Marked ABSENT: late arrival ({pairing.total_late_minutes}m) exceeded cutoff ({absent_late_cutoff}m).",
         )
 
-    # 6. Day length (BR-ROL-01/02). A linked policy uses its own hour fields.
-    # A day with no policy is present at 100% of scheduled minutes and half
-    # day at 50%. Grace changes late and early-exit minutes, not these bars.
+    # 6. Day length (BR-ROL-01/02). Present starts at theta_present of the
+    # shift and half-day at theta_half_day. Only grace that covered this
+    # day's late arrival or early exit lowers the present bar.
     sched = max(1, pairing.total_scheduled_minutes)
     ratio = round(pairing.total_worked_minutes / sched, 4)
     half_day_minutes, present_minutes, threshold_mode = day_length_thresholds(
@@ -185,10 +195,9 @@ def evaluate_daily_rollup(
 
     policy_code = getattr(policy, "code", None) if policy else None
     named = f"Policy {policy_code} linked. " if policy_code else "No policy. "
-    basis = "policy hours" if threshold_mode == "POLICY_HOURS" else "scheduled minutes"
     explanation = (
         f"{named}Worked {worked} of {pairing.total_scheduled_minutes} scheduled minutes. "
-        f"{basis}: PRESENT >= {present_minutes}m, HALF_DAY >= {half_day_minutes}m."
+        f"{threshold_mode}: PRESENT >= {present_minutes}m, HALF_DAY >= {half_day_minutes}m."
     )
 
     # 7. Late Arrival Half Day Cutoff: if late_minutes >= half_day_late_cutoff_minutes -> cap at HALF_DAY

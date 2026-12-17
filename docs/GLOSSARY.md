@@ -243,10 +243,10 @@ $$R = \frac{\sum_{j=1}^k \text{WorkedDuration}_j}{\sum_{j=1}^k \text{ScheduledDu
 
 ### Policy Threshold Bands ($\theta_{present}, \theta_{half\_day}$)
 Configurable tenant policy thresholds defining status boundaries:
-- **$\theta_{present}$ (Default when no policy is linked: `1.0` / 100%)**: If $R \ge 1.0 \rightarrow \text{PRESENT}$ (1.0 day credit).
-- **$\theta_{half\_day}$ (Default when no policy is linked: `0.50` / 50%)**: If $0.50 \le R < 1.0 \rightarrow \text{HALF_DAY}$ (0.5 day credit).
-- A linked policy uses its own full-day and half-day minute fields instead of these ratios.
-- **Below $\theta_{half\_day}$ ($R < 0.50$)**: Status $\rightarrow \text{ABSENT}$ (0.0 credit).
+- **$\theta_{present}$ (Default `1.0` / 100%)**: Present starts at this share of the shift. Grace that actually covered a late arrival or an early exit lowers that bar, and never to the half-day bar or below.
+- **$\theta_{half\_day}$ (Default `0.50` / 50%)**: Worked time at or above this share and below the present bar is `HALF_DAY`.
+- The policy does not store separate full-day or half-day minutes.
+- **Below $\theta_{half\_day}$**: Status $\rightarrow \text{ABSENT}$ (0.0 credit).
 
 ### Daily Attendance Statuses: PRESENT, HALF_DAY, ABSENT, NEEDS_REVIEW, REST_DAY
 - **`PRESENT`**: Full day attendance credit (1.0).

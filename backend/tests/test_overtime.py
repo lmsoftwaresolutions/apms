@@ -63,6 +63,7 @@ async def _link_policy(session, tenant_id, employee_id, policy_id, *days: date) 
                 status="SCHEDULED",
                 resolution_mode="DIRECT_ASSIGNMENT",
                 sessions=[],
+                is_published=True,
                 created_at=now,
                 updated_at=now,
             )
@@ -166,8 +167,6 @@ async def test_overtime_approval_modes_in_attendance_rollup(seeded_tenants: tupl
             session,
             tenant.id,
             PolicyCreate(
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=480,
                 code=f"OT_ALL_{uuid4().hex[:6].upper()}",
                 name="OT Auto Approve All Policy",
                 allow_overtime=True,
@@ -236,8 +235,6 @@ async def test_overtime_approval_modes_in_attendance_rollup(seeded_tenants: tupl
             session,
             tenant.id,
             PolicyCreate(
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=480,
                 code=f"OT_REQ_{uuid4().hex[:6].upper()}",
                 name="OT Require Approval Policy",
                 allow_overtime=True,
@@ -304,8 +301,6 @@ async def test_overtime_approval_modes_in_attendance_rollup(seeded_tenants: tupl
             session,
             tenant.id,
             PolicyCreate(
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=480,
                 code=f"OT_THR_{uuid4().hex[:6].upper()}",
                 name="OT Threshold Policy",
                 allow_overtime=True,
@@ -542,8 +537,6 @@ async def test_overtime_convert_to_compoff_double_entry(seeded_tenants: tuple[Te
             session,
             tenant.id,
             PolicyCreate(
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=480,
                 code=f"COMP_{uuid4().hex[:6].upper()}",
                 name="Comp-off day length",
                 comp_off_minutes_per_day=480,
@@ -656,8 +649,6 @@ async def test_statutory_quarterly_cap_enforcement(seeded_tenants: tuple[Tenant,
             session,
             tenant.id,
             PolicyCreate(
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=480,
                 code=f"CAP_{uuid4().hex[:6].upper()}",
                 name="Quarterly cap",
                 quarterly_ot_cap_minutes=7500,
@@ -817,8 +808,6 @@ async def test_overtime_rest_api_and_ess():
             session,
             tenant_a.id,
             PolicyCreate(
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=480,
                 code=f"API_{uuid4().hex[:6].upper()}",
                 name="API overtime policy",
                 quarterly_ot_cap_minutes=7500,

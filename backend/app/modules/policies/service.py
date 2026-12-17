@@ -45,8 +45,6 @@ async def create_policy(session: AsyncSession, tenant_id: UUID, data: PolicyCrea
         early_departure_allow_minutes=data.early_departure_allow_minutes,
         early_arrival_ignore_minutes=data.early_arrival_ignore_minutes,
         late_departure_ignore_minutes=data.late_departure_ignore_minutes,
-        half_day_work_duration_minutes=data.half_day_work_duration_minutes,
-        full_day_work_duration_minutes=data.full_day_work_duration_minutes,
         half_day_late_cutoff_minutes=data.half_day_late_cutoff_minutes,
         absent_late_cutoff_minutes=data.absent_late_cutoff_minutes,
         ot_minimum_minutes=data.ot_minimum_minutes,

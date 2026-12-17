@@ -399,14 +399,14 @@ Formulas: `docs/requirements/BUSINESS_RULES.md`. ADR index: `docs/decisions/DECI
 | Tenant IAM, permission-keyed roles (`ADR-31`), branches, departments, designations | Built |
 | Employee master with encrypted PII vault, probation lifecycle | Built |
 | Dated shifts: fixed, overnight, split session (unpaid gap), continuous 24/36-hour duties (`Q5` start-date credit) | Built |
-| Roster patterns, dated instances, N67 same-day changes | Built |
+| Roster patterns, dated instances, N67 same-day changes. A new or edited row stays a draft until publish; only a published row is visible in ESS and used by attendance | Built |
 | Capture: ZKTeco ADMS, eTimeOffice, CSV through the adapter SPI | Built |
 | Optional site program for a TCP 4370 terminal that cannot reach the internet: local queue, upload when the link returns (`Q19`, `CAP-02`) | Built, including a systemd unit that reads the token from an env file. A trial on a physical terminal is still open |
 | Paid-day result with stored explanation; single punch stays in review; cutoff rollup | Built |
 | Missed-punch correction / regularization that recalculates the day and keeps the raw punch | Built |
 | Leave ledger, sandwich rule, comp-off bank; weekly off and holiday as calendar flags | Built |
 | Overtime hours approval (N20), work modes, pending actions | Built |
-| Employee-linked policy: active policy hours decide the day; no active policy uses 100% / 50% of scheduled minutes; deleted policies stay stored and audited | Built (#87) |
+| Employee-linked policy: the shift sets half-day and present; grace lowers the present bar only for lateness or an early exit it actually covered; a deleted policy stays stored and audited and does not decide the day | Built (#87, revised 2026-12-17) |
 | Site muster export (status, hours, overtime hours, reason). No salary math | Built |
 | Biometric consent ledger + alternate punch path | Built |
 | ESS web portal | Built |
