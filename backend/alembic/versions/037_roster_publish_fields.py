@@ -36,9 +36,18 @@ def upgrade() -> None:
     )
     # Backfill existing live schedules so they remain visible after the flag is introduced.
     op.execute("UPDATE dated_shift_instances SET is_published = true")
+    op.create_foreign_key(
+        "fk_dated_shift_published_by",
+        "dated_shift_instances",
+        "users",
+        ["published_by_user_id"],
+        ["id"],
+        ondelete="SET NULL",
+    )
 
 
 def downgrade() -> None:
+    op.drop_constraint("fk_dated_shift_published_by", "dated_shift_instances", type_="foreignkey")
     op.drop_column("dated_shift_instances", "published_by_user_id")
     op.drop_column("dated_shift_instances", "published_at")
     op.drop_column("dated_shift_instances", "is_published")

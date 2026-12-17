@@ -63,6 +63,7 @@ async def _link_policy(session, tenant_id, employee_id, policy_id, *days: date) 
                 status="SCHEDULED",
                 resolution_mode="DIRECT_ASSIGNMENT",
                 sessions=[],
+                is_published=True,
                 created_at=now,
                 updated_at=now,
             )

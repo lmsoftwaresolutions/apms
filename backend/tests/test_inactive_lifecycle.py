@@ -507,6 +507,16 @@ async def test_leave_regularization_work_mode_ess_and_cutoff_block_inactive(tena
                 shift_template_id=shift.id,
             ),
         )
+        published_shift = await session.scalar(
+            select(DatedShiftInstance).where(
+                DatedShiftInstance.tenant_id == tenant_a.id,
+                DatedShiftInstance.employee_id == emp.id,
+                DatedShiftInstance.calendar_date == past_date,
+            )
+        )
+        assert published_shift is not None
+        published_shift.is_published = True
+        await session.flush()
 
         # Now offboard employee and deactivate branch
         await delete_employee(session, tenant_a.id, emp.id)

@@ -329,8 +329,8 @@ async def materialize_roster(
                 sessions_snapshot = _snapshot_template_sessions(template)
 
             if existing is not None:
-                # Re-materializing an existing instance unpublishes it and records
-                # who last modified it (draft/publish audit trail).
+                # Re-materializing hides the row again. The last publish time and
+                # publisher stay on the row.
                 existing.shift_template_id = target_template_id
                 existing.roster_pattern_id = payload.roster_pattern_id
                 existing.status = status_val
@@ -338,8 +338,6 @@ async def materialize_roster(
                 existing.sessions = sessions_snapshot
                 existing.is_rest_day = is_rest_day
                 existing.is_published = False
-                existing.published_at = None
-                existing.published_by_user_id = None
                 existing.modified_by_user_id = current_user_id
                 existing.modified_at = now
                 existing.updated_at = now
@@ -724,21 +722,28 @@ async def unpublish_roster(
         payload.employee_ids, payload.department_id,
     )
     unpublish_now = datetime.now(timezone.utc)
+    last_published = max(
+        (inst for inst in instances if inst.published_at is not None),
+        key=lambda inst: inst.published_at or unpublish_now,
+        default=None,
+    )
     for inst in instances:
         inst.is_published = False
-        inst.published_at = None
-        inst.published_by_user_id = None
         inst.modified_by_user_id = current_user_id
         inst.modified_at = unpublish_now
         inst.updated_at = unpublish_now
     if instances:
         await session.flush()
+    publisher_id = last_published.published_by_user_id if last_published is not None else None
+    names = await resolve_user_display_names(
+        session, tenant_id, [publisher_id] if publisher_id is not None else []
+    )
     return PublishRosterResponse(
         updated_count=len(instances),
         start_date=payload.start_date,
         end_date=payload.end_date,
         is_published=False,
-        published_at=None,
-        published_by_user_id=None,
-        published_by_name=None,
+        published_at=last_published.published_at if last_published is not None else None,
+        published_by_user_id=publisher_id,
+        published_by_name=names.get(publisher_id) if publisher_id is not None else None,
     )

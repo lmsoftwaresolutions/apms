@@ -107,6 +107,14 @@ class PublishRosterRequest(BaseModel):
     employee_ids: list[UUID] | None = None
     department_id: UUID | None = None
 
+    @model_validator(mode="after")
+    def _validate_date_range(self) -> "PublishRosterRequest":
+        if self.end_date < self.start_date:
+            raise ValueError("end_date must be on or after start_date")
+        if (self.end_date - self.start_date).days > 62:
+            raise ValueError("date range must not exceed 62 days")
+        return self
+
 
 class PublishRosterResponse(BaseModel):
     updated_count: int

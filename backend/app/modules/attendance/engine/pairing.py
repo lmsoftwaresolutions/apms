@@ -24,6 +24,10 @@ class SessionPairingResult:
     break_minutes: int = 0
     late_minutes: int = 0
     early_exit_minutes: int = 0
+    # Minutes of lateness or early exit that fell inside policy grace.
+    # Exceeding the allowance records the whole deviation and credits nothing.
+    grace_late_minutes: int = 0
+    grace_early_minutes: int = 0
     is_single_punch: bool = False
     status: str = "BELOW_MIN"  # COMPLETED, BELOW_MIN
 
@@ -280,12 +284,20 @@ def pair_punches_for_shift(
             # Late calculation
             if first_p > sched_start_utc:
                 diff_late = int((first_p - sched_start_utc).total_seconds() / 60)
-                session_res.late_minutes = diff_late if diff_late > late_grace else 0
+                if diff_late > late_grace:
+                    session_res.late_minutes = diff_late
+                else:
+                    session_res.late_minutes = 0
+                    session_res.grace_late_minutes = diff_late
 
             # Early exit calculation
             if last_p < sched_end_utc:
                 diff_early = int((sched_end_utc - last_p).total_seconds() / 60)
-                session_res.early_exit_minutes = diff_early if diff_early > early_grace else 0
+                if diff_early > early_grace:
+                    session_res.early_exit_minutes = diff_early
+                else:
+                    session_res.early_exit_minutes = 0
+                    session_res.grace_early_minutes = diff_early
 
             # Minimum presence evaluation (N66b)
             min_required = int(s.min_presence_ratio * sched_mins)

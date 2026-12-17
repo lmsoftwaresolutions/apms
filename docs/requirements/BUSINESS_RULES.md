@@ -93,12 +93,16 @@ This document serves as the **single source of truth** for all business logic, m
   $$R = \frac{\sum_{j=1}^k \text{WorkedDuration}_j}{\sum_{j=1}^k \text{ScheduledDuration}_j}$$
 - Where $\text{WorkedDuration}_j = \min(\text{SessionActualDuration}_j, \text{ScheduledDuration}_j + \text{PermittedEarlyArrival})$.
 
-### BR-ROL-02: Status Mapping Bands (Confirmed N66a, revised 2026-12-16)
-Day-length thresholds always resolve from the shift duration. Half-day bar = `round(scheduled * theta_half_day)` (default 50%). The present bar = `scheduled - late_arrival_allow_minutes - early_departure_allow_minutes` from the linked policy, floored at `half_day + 1`, so worked minutes at or above the present bar are **`PRESENT`**, at or above the half-day bar and below it are **`HALF_DAY`**, and anything shorter is **`ABSENT`**. When the shift is at or below its half-day length, the present bar equals the scheduled duration.
+### BR-ROL-02: Status Mapping Bands (Confirmed N66a, revised 2026-12-17)
+Day length comes from the shift. There are no separate full-day or half-day minute fields on the policy.
 
-With no linked policy (or zero grace on both fields) the present bar is 100% of scheduled minutes (**`DURATION_RATIO`** mode). When `late_arrival_allow_minutes + early_departure_allow_minutes > 0` the mode is **`SHIFT_POLICY_GRACE`**: arriving within the late grace and/or leaving within the early-departure grace can mark the day `PRESENT` instead of `HALF_DAY`. Grace never lowers the bar below `half_day + 1`.
+- Half-day bar = `round(scheduled * theta_half_day)` (default 50%).
+- Present bar starts at `round(scheduled * theta_present)` (default 100%). An explicit `theta_present` still applies.
+- Grace lowers that present bar only by the minutes it actually covered: a late arrival inside `late_arrival_allow_minutes`, and an early exit inside `early_departure_allow_minutes`. The two allowances do not add together unless both happened. A deviation past an allowance does not lower the bar at all. The bar never falls to the half-day bar or below (`half_day + 1`).
+- Worked minutes at or above the present bar are **`PRESENT`**. Worked minutes at or above the half-day bar and below the present bar are **`HALF_DAY`**. Anything shorter is **`ABSENT`**.
+- Mode is **`SHIFT_POLICY_GRACE`** when some grace was used, otherwise **`DURATION_RATIO`**.
 
-A policy carries no separate day-length minute fields, so there is no separate "linked policy" band beyond these grace allowances. A shift template's optional `half_day_minutes` field does not decide the day.
+A shift template's optional `half_day_minutes` field does not decide the day. A draft roster row does not decide the day either. Only a published dated shift does.
 
 
 ### BR-ROL-03: Session Minimum-Presence Eligibility (Confirmed N66b)

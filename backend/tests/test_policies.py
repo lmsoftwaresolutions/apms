@@ -295,8 +295,7 @@ def test_golden_vector_late_grace():
     """4. Golden Vector — Late Grace:
 
     09:00 shift with 15-minute late grace and 10-minute early departure grace. A 09:12 punch has late_minutes 0.
-    The present bar drops to 540 - 15 - 10 = 515m (SHIFT_POLICY_GRACE), so 528 worked minutes mark PRESENT
-    instead of HALF_DAY.
+    Only those 12 minutes lower the present bar (528m). The unused early allowance does not.
     """
     cal_date = date(2026, 11, 20)
     shift = ShiftInstanceContract(
@@ -336,7 +335,8 @@ def test_golden_vector_late_grace():
 
     decision = evaluate_daily_rollup(pairing, policy=policy)
     assert decision.late_minutes == 0
-    assert decision.status == "PRESENT", "528 worked minutes clear the grace-lowered present bar (515m)"
+    assert decision.status == "PRESENT"
+    assert "PRESENT >= 528m" in decision.explanation
 
 
 def test_golden_vector_severe_late_cutoff():
@@ -513,7 +513,8 @@ def test_shift_duration_decides_an_eight_hour_day_on_a_nine_hour_shift():
     assert pairing.total_worked_minutes == 480
     assert pairing.present_threshold_minutes is None
     assert decision.status == "HALF_DAY"
-    assert "PRESENT >= 510m" in decision.explanation
+    assert "PRESENT >= 540m" in decision.explanation
+    assert "DURATION_RATIO" in decision.explanation
 
 
 def test_shift_duration_marks_full_and_half_shifts():
@@ -552,8 +553,8 @@ def test_shift_duration_marks_full_and_half_shifts():
     assert pairing.total_worked_minutes == 420
     assert decision.worked_ratio == 1.0
     assert decision.status == "PRESENT"
-    assert "PRESENT >= 390m" in decision.explanation
-    assert "SHIFT_POLICY_GRACE" in decision.explanation
+    assert "PRESENT >= 420m" in decision.explanation
+    assert "DURATION_RATIO" in decision.explanation
 
     half_day_punches = [
         PunchEvent(id=uuid4(), tenant_id=policy.tenant_id, raw_envelope_id=uuid4(), employee_id=uuid4(), punch_time=p_in, status="ACTIVE"),
@@ -567,9 +568,8 @@ def test_shift_duration_marks_full_and_half_shifts():
 
 
 def test_shortfall_within_combined_grace_is_present():
-    """420m shift with 5m late + 5m early grace: present bar is 420 - 10 = 410m.
-    Working 414m (6 minutes short of the full shift, inside the combined grace)
-    marks PRESENT instead of HALF_DAY.
+    """A 4-minute early exit inside a 5-minute allowance lowers the bar by 4.
+    A 6-minute early exit is past that allowance, so the other 5 minutes are not spent.
     """
     cal_date = date(2026, 11, 20)
     shift = ShiftInstanceContract(
@@ -593,13 +593,28 @@ def test_shortfall_within_combined_grace_is_present():
         early_departure_allow_minutes=5,
     )
     p_in = datetime(2026, 11, 20, 3, 30, 0, tzinfo=UTC)
-    p_out = datetime(2026, 11, 20, 10, 24, 0, tzinfo=UTC)  # 414 minutes
-    pairing = pair_punches_for_shift(shift, [_punch(uuid4(), p_in), _punch(uuid4(), p_out)], policy=policy)
-    decision = evaluate_daily_rollup(pairing, policy=policy)
-    assert pairing.total_worked_minutes == 414
-    assert decision.status == "PRESENT"
-    assert "SHIFT_POLICY_GRACE" in decision.explanation
-    assert "PRESENT >= 410m" in decision.explanation
+    covered = pair_punches_for_shift(
+        shift,
+        [_punch(uuid4(), p_in), _punch(uuid4(), datetime(2026, 11, 20, 10, 26, 0, tzinfo=UTC))],
+        policy=policy,
+    )
+    covered_decision = evaluate_daily_rollup(covered, policy=policy)
+    assert covered.total_worked_minutes == 416
+    assert covered_decision.status == "PRESENT"
+    assert "SHIFT_POLICY_GRACE" in covered_decision.explanation
+    assert "PRESENT >= 416m" in covered_decision.explanation
+
+    past = pair_punches_for_shift(
+        shift,
+        [_punch(uuid4(), p_in), _punch(uuid4(), datetime(2026, 11, 20, 10, 24, 0, tzinfo=UTC))],
+        policy=policy,
+    )
+    past_decision = evaluate_daily_rollup(past, policy=policy)
+    assert past.total_worked_minutes == 414
+    assert past.total_early_exit_minutes == 6
+    assert past_decision.status == "HALF_DAY"
+    assert "DURATION_RATIO" in past_decision.explanation
+    assert "PRESENT >= 420m" in past_decision.explanation
 
 
 def test_zero_grace_requires_full_scheduled_minutes():

@@ -7,7 +7,9 @@ from httpx import ASGITransport
 from sqlalchemy import select
 
 from app.core.database import MigrateSession, SessionLocal, set_tenant
+from app.core.errors import ProblemError
 from app.main import app
+from app.modules.attendance.service import calculate_and_save_daily_attendance
 from app.models.branch import Branch
 from app.models.employee import Employee
 from app.models.iam import Tenant
@@ -861,6 +863,26 @@ async def test_roster_publish_unpublish_workflow(seeded_tenants: tuple[Tenant, T
         assert ess_hidden.status_code == 200
         assert ess_hidden.json() == []
 
+        async with SessionLocal() as session:
+            await set_tenant(session, tenant_a.id)
+            with pytest.raises(ProblemError) as draft_calc:
+                await calculate_and_save_daily_attendance(
+                    session, tenant_a.id, emp_id, date(2026, 12, 1)
+                )
+            assert draft_calc.value.status == 422
+            assert "No scheduled shift found" in draft_calc.value.detail
+
+        wide = await client.post(
+            "/api/v1/roster/publish",
+            headers=headers,
+            json={
+                "start_date": "2026-01-01",
+                "end_date": "2026-04-01",
+                "employee_ids": [str(emp_id)],
+            },
+        )
+        assert wide.status_code == 422
+
         # Publish the roster for the visible month
         pub_resp = await client.post(
             "/api/v1/roster/publish",
@@ -918,7 +940,8 @@ async def test_roster_publish_unpublish_workflow(seeded_tenants: tuple[Tenant, T
         unp_body = unp_resp.json()
         assert unp_body["updated_count"] == 3
         assert unp_body["is_published"] is False
-        assert unp_body["published_at"] is None
+        assert unp_body["published_at"] == pub_body["published_at"]
+        assert unp_body["published_by_user_id"] == pub_body["published_by_user_id"]
 
         # ESS gating: published_only=True hides shifts again after unpublish
         ess_hidden_again = await client.get(
@@ -934,4 +957,57 @@ async def test_roster_publish_unpublish_workflow(seeded_tenants: tuple[Tenant, T
             headers=headers,
         )
         assert all(inst["is_published"] is False for inst in after.json())
+        assert all(inst["published_at"] == pub_body["published_at"] for inst in after.json())
+
+        async with SessionLocal() as session:
+            await set_tenant(session, tenant_a.id)
+            with pytest.raises(ProblemError) as hidden_calc:
+                await calculate_and_save_daily_attendance(
+                    session, tenant_a.id, emp_id, date(2026, 12, 1)
+                )
+            assert hidden_calc.value.status == 422
+
+        people = await client.get("/api/v1/employees", headers=headers)
+        assert people.status_code == 200
+        emp001 = next(row for row in people.json() if row["employee_code"] == "EMP001")
+        ess_day = "2027-03-02"
+        mat_ess = await client.post(
+            "/api/v1/roster/materialize",
+            headers=headers,
+            json={
+                "employee_ids": [emp001["id"]],
+                "start_date": ess_day,
+                "days": 1,
+                "shift_template_id": template_id,
+            },
+        )
+        assert mat_ess.status_code == 201, mat_ess.text
+        worker_login = await client.post(
+            "/api/v1/auth/login",
+            json={"email": "worker1@northmill.example", "password": "ChangeMe-Worker-1"},
+        )
+        assert worker_login.status_code == 200, worker_login.text
+        worker_headers = {"Authorization": f"Bearer {worker_login.json()['access_token']}"}
+        hidden_shifts = await client.get(
+            f"/api/v1/ess/shifts?start_date={ess_day}&end_date={ess_day}",
+            headers=worker_headers,
+        )
+        assert hidden_shifts.status_code == 200, hidden_shifts.text
+        assert hidden_shifts.json() == []
+        publish_ess = await client.post(
+            "/api/v1/roster/publish",
+            headers=headers,
+            json={
+                "start_date": ess_day,
+                "end_date": ess_day,
+                "employee_ids": [emp001["id"]],
+            },
+        )
+        assert publish_ess.status_code == 200, publish_ess.text
+        shown_shifts = await client.get(
+            f"/api/v1/ess/shifts?start_date={ess_day}&end_date={ess_day}",
+            headers=worker_headers,
+        )
+        assert shown_shifts.status_code == 200, shown_shifts.text
+        assert len(shown_shifts.json()) == 1
 

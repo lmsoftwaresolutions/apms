@@ -124,13 +124,20 @@ export function RosterMatrixPage() {
   const didDragRef = useRef(false);
 
   async function togglePublish() {
+    const employeeIds = baseFilteredEmployees.map((employee) => employee.id);
+    if (employeeIds.length === 0) return;
     setError("");
     setPublishLoading(true);
     try {
+      const range = {
+        start_date: monthStart,
+        end_date: monthEnd,
+        employee_ids: employeeIds,
+      };
       if (isPublished) {
-        await api.unpublishRoster({ start_date: monthStart, end_date: monthEnd });
+        await api.unpublishRoster(range);
       } else {
-        await api.publishRoster({ start_date: monthStart, end_date: monthEnd });
+        await api.publishRoster(range);
       }
       await loadData(true);
     } catch (err) {
@@ -205,11 +212,28 @@ export function RosterMatrixPage() {
     }
   }
 
-  // Publish state is derived from loaded assigned instances for the visible month.
-  // Only assigned records (instances falling in the month) count; if none are
-  // assigned, the roster is treated as unpublished and Publish is disabled.
+  const baseFilteredEmployees = employees.filter((emp) => {
+    if (branchFilter !== "ALL" && emp.branch_id !== branchFilter) return false;
+    if (deptFilter !== "ALL" && (emp.department_id || "") !== deptFilter) return false;
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      if (
+        !emp.full_name.toLowerCase().includes(q) &&
+        !emp.employee_code.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  });
+  const visibleEmployeeIds = new Set(baseFilteredEmployees.map((employee) => employee.id));
+
+  // Publish state follows the people currently on screen (branch, department, search).
   const monthAssigned = instances.filter(
-    (inst) => inst.calendar_date >= monthStart && inst.calendar_date <= monthEnd
+    (inst) =>
+      inst.calendar_date >= monthStart &&
+      inst.calendar_date <= monthEnd &&
+      visibleEmployeeIds.has(inst.employee_id)
   );
   const hasAssigned = monthAssigned.length > 0;
   const isPublished = hasAssigned ? monthAssigned.every((inst) => inst.is_published) : false;
@@ -308,21 +332,6 @@ export function RosterMatrixPage() {
     window.addEventListener("mouseup", handleMouseUp);
     return () => window.removeEventListener("mouseup", handleMouseUp);
   }, [dragFill, days, templates]);
-
-  const baseFilteredEmployees = employees.filter((emp) => {
-    if (branchFilter !== "ALL" && emp.branch_id !== branchFilter) return false;
-    if (deptFilter !== "ALL" && (emp.department_id || "") !== deptFilter) return false;
-    if (search.trim()) {
-      const q = search.trim().toLowerCase();
-      if (
-        !emp.full_name.toLowerCase().includes(q) &&
-        !emp.employee_code.toLowerCase().includes(q)
-      ) {
-        return false;
-      }
-    }
-    return true;
-  });
 
   const fixedCount = baseFilteredEmployees.filter(
     (e) => empScheduleType.get(e.id) === "FIXED",

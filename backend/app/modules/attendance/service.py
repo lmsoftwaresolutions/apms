@@ -118,7 +118,7 @@ async def calculate_and_save_daily_attendance(
         )
 
         instance = await get_dated_shift_instance_by_employee_and_date(
-            session, tenant_id, employee_id, calendar_date
+            session, tenant_id, employee_id, calendar_date, published_only=True
         )
         if instance is not None:
             if instance.status == "CANCELLED_PAID":
@@ -515,7 +515,7 @@ async def calculate_and_save_daily_attendance(
         extra_dates = await post_sandwich_gap(session, tenant_id, employee_id, calendar_date)
         for extra_date in extra_dates:
             instance = await get_dated_shift_instance_by_employee_and_date(
-                session, tenant_id, employee_id, extra_date
+                session, tenant_id, employee_id, extra_date, published_only=True
             )
             if instance is None:
                 continue
@@ -696,7 +696,11 @@ async def _earlier_contracts(
     found: list[ShiftInstanceContract] = []
     for days_back in range(1, 4):
         instance = await get_dated_shift_instance_by_employee_and_date(
-            session, tenant_id, employee_id, calendar_date - timedelta(days=days_back)
+            session,
+            tenant_id,
+            employee_id,
+            calendar_date - timedelta(days=days_back),
+            published_only=True,
         )
         if instance is None or instance.shift_template_id is None:
             continue

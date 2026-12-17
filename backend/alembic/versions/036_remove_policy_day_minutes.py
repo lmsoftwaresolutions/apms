@@ -19,6 +19,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Defaults only. Tenant-specific values that were dropped are not recovered.
     op.execute(
         "ALTER TABLE policy_master ADD COLUMN half_day_work_duration_minutes integer NOT NULL DEFAULT 240"
     )

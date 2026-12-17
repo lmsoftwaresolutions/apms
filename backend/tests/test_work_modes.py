@@ -115,6 +115,7 @@ async def test_wfh_auto_approval_quota(seeded_tenants: tuple[Tenant, Tenant]):
                     status="SCHEDULED",
                     resolution_mode="DIRECT_ASSIGNMENT",
                     sessions=[],
+                    is_published=True,
                     created_at=now,
                     updated_at=now,
                 )

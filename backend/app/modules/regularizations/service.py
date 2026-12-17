@@ -104,7 +104,7 @@ async def review_request(
         from app.modules.roster.repository import get_dated_shift_instance_by_employee_and_date
 
         instance = await get_dated_shift_instance_by_employee_and_date(
-            session, tenant_id, row.employee_id, row.calendar_date
+            session, tenant_id, row.employee_id, row.calendar_date, published_only=True
         )
         if instance is None:
             raise ProblemError(

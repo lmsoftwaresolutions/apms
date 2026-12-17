@@ -134,6 +134,7 @@ async def _create_shift_instance(
         resolution_mode="DIRECT_ASSIGNMENT",
         sessions=sessions,
         is_rest_day=is_rest,
+        is_published=True,
         created_at=now,
         updated_at=now,
     )
