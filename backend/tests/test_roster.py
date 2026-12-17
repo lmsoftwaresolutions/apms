@@ -782,3 +782,156 @@ async def test_updating_department_weekly_off_syncs_materialized_roster() -> Non
         assert rows["2026-11-08"]["status"] == "SCHEDULED"
         assert rows["2026-11-08"]["is_rest_day"] is False
 
+
+@pytest.mark.asyncio
+async def test_roster_publish_unpublish_workflow(seeded_tenants: tuple[Tenant, Tenant]) -> None:
+    """Draft -> ESS hidden -> publish -> ESS visible -> edit allowed -> unpublish -> ESS hidden."""
+    tenant_a, _ = seeded_tenants
+    transport = ASGITransport(app=app)
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        login_resp = await client.post(
+            "/api/v1/auth/login",
+            json={"email": "admin@northmill.example", "password": "ChangeMe-Admin-1"},
+        )
+        headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+        # Setup employee
+        async with SessionLocal() as session:
+            await set_tenant(session, tenant_a.id)
+            branch = await session.scalar(select(Branch).where(Branch.tenant_id == tenant_a.id))
+            emp_id = uuid4()
+            session.add(
+                Employee(
+                    id=emp_id,
+                    tenant_id=tenant_a.id,
+                    branch_id=branch.id,
+                    employee_code=f"PUB_{uuid4().hex[:6].upper()}",
+                    full_name="Publish Workflow Employee",
+                    date_of_joining=date(2026, 1, 1),
+                    is_active=True,
+                    created_at=datetime.now(UTC),
+                    updated_at=datetime.now(UTC),
+                )
+            )
+            await session.commit()
+
+        # Create template
+        tpl_resp = await client.post(
+            "/api/v1/shifts/templates",
+            headers={**headers, "Idempotency-Key": str(uuid4())},
+            json={
+                "code": f"PUB_{uuid4().hex[:6].upper()}",
+                "name": "Publish Template",
+                "sessions": [{"session_order": 1, "start_time": "09:00:00", "end_time": "17:00:00"}],
+            },
+        )
+        assert tpl_resp.status_code == 201
+        template_id = tpl_resp.json()["id"]
+
+        # Materialize 3 days -> draft (is_published=False)
+        mat_resp = await client.post(
+            "/api/v1/roster/materialize",
+            headers=headers,
+            json={
+                "employee_ids": [str(emp_id)],
+                "start_date": "2026-12-01",
+                "days": 3,
+                "shift_template_id": template_id,
+            },
+        )
+        assert mat_resp.status_code == 201, mat_resp.text
+
+        inst_resp = await client.get(
+            f"/api/v1/roster/instances?employee_id={emp_id}&start_date=2026-12-01&end_date=2026-12-03",
+            headers=headers,
+        )
+        assert inst_resp.status_code == 200
+        draft_instances = inst_resp.json()
+        assert len(draft_instances) == 3
+        # New instances are drafts: not visible to ESS
+        assert all(inst["is_published"] is False for inst in draft_instances)
+        assert all(inst["published_at"] is None for inst in draft_instances)
+
+        # ESS gating: published_only=True hides draft shifts
+        ess_hidden = await client.get(
+            f"/api/v1/roster/instances?employee_id={emp_id}&start_date=2026-12-01&end_date=2026-12-03&published_only=true",
+            headers=headers,
+        )
+        assert ess_hidden.status_code == 200
+        assert ess_hidden.json() == []
+
+        # Publish the roster for the visible month
+        pub_resp = await client.post(
+            "/api/v1/roster/publish",
+            headers=headers,
+            json={
+                "start_date": "2026-12-01",
+                "end_date": "2026-12-03",
+                "employee_ids": [str(emp_id)],
+            },
+        )
+        assert pub_resp.status_code == 200, pub_resp.text
+        pub_body = pub_resp.json()
+        assert pub_body["updated_count"] == 3
+        assert pub_body["is_published"] is True
+        assert pub_body["published_by_user_id"] is not None
+        assert pub_body["published_by_name"] is not None
+
+        # ESS gating: published_only=True now shows the shifts
+        ess_visible = await client.get(
+            f"/api/v1/roster/instances?employee_id={emp_id}&start_date=2026-12-01&end_date=2026-12-03&published_only=true",
+            headers=headers,
+        )
+        assert ess_visible.status_code == 200
+        visible = ess_visible.json()
+        assert len(visible) == 3
+        assert all(inst["is_published"] is True for inst in visible)
+        assert all(inst["published_by_name"] is not None for inst in visible)
+
+        # Editing remains allowed on a published roster (no gating block)
+        inst_id = visible[0]["id"]
+        ovr_resp = await client.put(
+            f"/api/v1/roster/instances/{inst_id}/override",
+            headers=headers,
+            json={
+                "shift_template_id": template_id,
+                "is_rest_day": True,
+                "reason": "Published roster still editable (N67)",
+            },
+        )
+        assert ovr_resp.status_code == 200, ovr_resp.text
+        assert ovr_resp.json()["is_rest_day"] is True
+        assert ovr_resp.json()["modified_by_name"] is not None
+
+        # Unpublish the roster
+        unp_resp = await client.post(
+            "/api/v1/roster/unpublish",
+            headers=headers,
+            json={
+                "start_date": "2026-12-01",
+                "end_date": "2026-12-03",
+                "employee_ids": [str(emp_id)],
+            },
+        )
+        assert unp_resp.status_code == 200, unp_resp.text
+        unp_body = unp_resp.json()
+        assert unp_body["updated_count"] == 3
+        assert unp_body["is_published"] is False
+        assert unp_body["published_at"] is None
+
+        # ESS gating: published_only=True hides shifts again after unpublish
+        ess_hidden_again = await client.get(
+            f"/api/v1/roster/instances?employee_id={emp_id}&start_date=2026-12-01&end_date=2026-12-03&published_only=true",
+            headers=headers,
+        )
+        assert ess_hidden_again.status_code == 200
+        assert ess_hidden_again.json() == []
+
+        # All instances are back to draft
+        after = await client.get(
+            f"/api/v1/roster/instances?employee_id={emp_id}&start_date=2026-12-01&end_date=2026-12-03",
+            headers=headers,
+        )
+        assert all(inst["is_published"] is False for inst in after.json())
+

@@ -65,7 +65,12 @@ async def today(
     )
     record = records[0] if records else None
     shifts = await list_dated_shift_instances(
-        session, current.tenant_id, employee_id=emp.id, start_date=day, end_date=day
+        session,
+        current.tenant_id,
+        employee_id=emp.id,
+        start_date=day,
+        end_date=day,
+        published_only=True,
     )
     today_shift = shifts[0] if shifts else None
     trace = None
@@ -207,6 +212,7 @@ async def shifts(
         employee_id=emp.id,
         start_date=start_date,
         end_date=end_date,
+        published_only=True,
     )
     return [
         {

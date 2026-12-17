@@ -23,6 +23,21 @@ export interface CellAssignmentModalProps {
 
 const REST_DAY_VALUE = "__REST_DAY__";
 
+function formatDateTime(iso: string | null): string {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return iso;
+  }
+}
+
 export function CellAssignmentModal({
   isOpen,
   onClose,
@@ -183,6 +198,35 @@ export function CellAssignmentModal({
         {error ? (
           <div className="alert alert-error" style={{ marginBottom: "1rem" }}>
             {error}
+          </div>
+        ) : null}
+
+        {/* Instance audit (publish / last-update) */}
+        {instance ? (
+          <div
+            style={{
+              fontSize: "0.75rem",
+              color: "var(--text-muted)",
+              marginTop: "0.5rem",
+              marginBottom: "1rem",
+              borderTop: "1px solid var(--border-subtle)",
+              paddingTop: "0.5rem",
+            }}
+          >
+            {instance.is_published ? (
+              <div>
+                Published by {instance.published_by_name ?? "—"} on{" "}
+                {formatDateTime(instance.published_at)}
+              </div>
+            ) : (
+              <div>Not published (draft)</div>
+            )}
+            {instance.modified_by_name && instance.modified_at && (
+              <div>
+                Last updated by {instance.modified_by_name} on{" "}
+                {formatDateTime(instance.modified_at)}
+              </div>
+            )}
           </div>
         ) : null}
 

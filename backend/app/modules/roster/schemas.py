@@ -87,10 +87,32 @@ class DatedShiftInstanceRead(BaseModel):
     sessions: list[dict[str, Any]]
     is_rest_day: bool
     is_adhoc_modified: bool
+    is_published: bool
+    published_at: datetime | None
+    published_by_user_id: UUID | None
+    published_by_name: str | None = None
     modified_by_user_id: UUID | None
     modification_reason: str | None
     modified_at: datetime | None
+    modified_by_name: str | None = None
     created_at: datetime
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class PublishRosterRequest(BaseModel):
+    start_date: date
+    end_date: date
+    employee_ids: list[UUID] | None = None
+    department_id: UUID | None = None
+
+
+class PublishRosterResponse(BaseModel):
+    updated_count: int
+    start_date: date
+    end_date: date
+    is_published: bool
+    published_at: datetime | None
+    published_by_user_id: UUID | None
+    published_by_name: str | None = None

@@ -102,6 +102,7 @@ export function RosterMatrixPage() {
 
   const [loading, setLoading] = useState(true);
   const [savingFill, setSavingFill] = useState(false);
+  const [publishLoading, setPublishLoading] = useState(false);
   const [error, setError] = useState("");
 
   // Filters & Toolbar State
@@ -111,7 +112,6 @@ export function RosterMatrixPage() {
   const [search, setSearch] = useState("");
   const [showLegend, setShowLegend] = useState(false);
   const [isScheduleMenuOpen, setIsScheduleMenuOpen] = useState(false);
-  const [isPublished, setIsPublished] = useState(false);
 
   // Schedule Shifts Modal
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
@@ -123,6 +123,22 @@ export function RosterMatrixPage() {
   const [dragFill, setDragFill] = useState<DragFillState | null>(null);
   const didDragRef = useRef(false);
 
+  async function togglePublish() {
+    setError("");
+    setPublishLoading(true);
+    try {
+      if (isPublished) {
+        await api.unpublishRoster({ start_date: monthStart, end_date: monthEnd });
+      } else {
+        await api.publishRoster({ start_date: monthStart, end_date: monthEnd });
+      }
+      await loadData(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update roster publish state");
+    } finally {
+      setPublishLoading(false);
+    }
+  }
   const days = getMonthDays(year, month);
   const monthStart = days[0].dateStr;
   const monthEnd = days[days.length - 1].dateStr;
@@ -186,6 +202,46 @@ export function RosterMatrixPage() {
       } else if (!curr) {
         empScheduleType.set(inst.employee_id, "FIXED");
       }
+    }
+  }
+
+  // Publish state is derived from loaded assigned instances for the visible month.
+  // Only assigned records (instances falling in the month) count; if none are
+  // assigned, the roster is treated as unpublished and Publish is disabled.
+  const monthAssigned = instances.filter(
+    (inst) => inst.calendar_date >= monthStart && inst.calendar_date <= monthEnd
+  );
+  const hasAssigned = monthAssigned.length > 0;
+  const isPublished = hasAssigned ? monthAssigned.every((inst) => inst.is_published) : false;
+
+  // Latest modification audit across the month's instances (who last updated + when).
+  const monthUpdates = monthAssigned.filter(
+    (inst) => inst.modified_by_name && inst.modified_at
+  );
+  const latestUpdate = monthUpdates.reduce(
+    (latest, inst) => {
+      if (!latest) return inst;
+      if (!inst.modified_at || !latest.modified_at) return latest;
+      return inst.modified_at > latest.modified_at ? inst : latest;
+    },
+    null as DatedShiftInstance | null
+  );
+
+  // Publish audit: who published the roster and when.
+  const publishedInstance = monthAssigned.find((inst) => inst.is_published);
+
+  function formatDateTime(iso: string | null): string {
+    if (!iso) return "";
+    try {
+      return new Date(iso).toLocaleString(undefined, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    } catch {
+      return iso;
     }
   }
 
@@ -372,6 +428,33 @@ export function RosterMatrixPage() {
                 ? "Published · visible to employees on ESS"
                 : "Draft · visible only to managers"}
             </span>
+            {isPublished && publishedInstance ? (
+              <span
+                style={{
+                  marginLeft: "0.5rem",
+                  fontSize: "0.72rem",
+                  color: "var(--color-success-fg)",
+                  fontWeight: 500,
+                }}
+              >
+                Published by {publishedInstance.published_by_name} on {formatDateTime(
+                  publishedInstance.published_at
+                )}
+              </span>
+            ) : null}
+            {latestUpdate ? (
+              <span
+                style={{
+                  marginLeft: "0.5rem",
+                  fontSize: "0.72rem",
+                  color: "var(--text-muted)",
+                }}
+              >
+                Last updated by {latestUpdate.modified_by_name} on {formatDateTime(
+                  latestUpdate.modified_at
+                )}
+              </span>
+            ) : null}
           </div>
         </div>
 
@@ -408,10 +491,28 @@ export function RosterMatrixPage() {
           <Button
             variant={isPublished ? "secondary" : "primary"}
             size="sm"
-            onClick={() => setIsPublished((v) => !v)}
+            onClick={togglePublish}
+            disabled={!hasAssigned || publishLoading}
           >
-            {isPublished ? "Unlock to draft" : "Publish roster"}
+            {publishLoading
+              ? isPublished
+                ? "Unpublishing..."
+                : "Publishing..."
+              : isPublished
+                ? "Unlock to draft"
+                : "Publish roster"}
           </Button>
+          {!hasAssigned ? (
+            <span
+              style={{
+                fontSize: "0.7rem",
+                color: "var(--text-muted)",
+                marginLeft: "0.5rem",
+              }}
+            >
+              Assign shifts before publishing
+            </span>
+          ) : null}
         </div>
       </div>
 
