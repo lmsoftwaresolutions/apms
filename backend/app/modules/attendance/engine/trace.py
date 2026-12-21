@@ -90,6 +90,13 @@ def build_explanation_trace(
                 "matched_punches_count": len(s.matched_punches),
                 "in_punch": s.in_punch.isoformat() if s.in_punch else None,
                 "out_punch": s.out_punch.isoformat() if s.out_punch else None,
+                "pairs": [
+                    {
+                        "in_punch": p_in.isoformat(),
+                        "out_punch": p_out.isoformat() if p_out else None,
+                    }
+                    for p_in, p_out in s.pairs
+                ],
                 "worked_minutes": s.worked_minutes,
                 "break_minutes_deducted": s.break_minutes,
                 "late_minutes": s.late_minutes,

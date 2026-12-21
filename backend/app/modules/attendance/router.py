@@ -3,17 +3,22 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
+from zoneinfo import ZoneInfo
 
 from app.api.deps import CurrentUser, SessionDep, require_permission
 from app.core.errors import ProblemError
+from app.models.attendance import AttendanceDailyRecord
 from app.modules.attendance.repository import (
     get_trace_by_record_id,
     list_attendance_records,
     list_rollup_failures,
+    list_shift_instances_for_records,
+    list_traces_by_record_ids,
 )
 from app.modules.attendance.board_service import live_board
 from app.modules.attendance.cutoff import run_cutoff_rollup
 from app.modules.attendance.schemas import (
+    AttendanceSessionRead,
     AttendanceTraceRead,
     DailyAttendanceRead,
     LiveBoardRead,
@@ -21,10 +26,26 @@ from app.modules.attendance.schemas import (
     RecalculateRangeAccepted,
     RecalculateRangeRequest,
 )
+
 from app.modules.attendance.service import calculate_and_save_daily_attendance
 from app.workers.attendance_jobs import enqueue_recalculate_range
 
+IST = ZoneInfo("Asia/Kolkata")
+
 router = APIRouter(prefix="/attendance", tags=["attendance"])
+
+
+def _format_ist_hhmm(iso_str: str | None) -> str | None:
+    """Convert a UTC ISO timestamp string to IST HH:MM."""
+    if not iso_str:
+        return None
+    try:
+        dt = datetime.fromisoformat(iso_str)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return dt.astimezone(IST).strftime("%H:%M")
+    except (ValueError, TypeError):
+        return None
 
 
 @router.get(
@@ -46,13 +67,59 @@ async def list_daily_attendance_endpoint(
         start_date=start_date,
         end_date=end_date,
     )
-    return [
-        DailyAttendanceRead(
+    record_ids = [r.id for r in records]
+    traces_by_record = await list_traces_by_record_ids(
+        session=session,
+        tenant_id=current.tenant_id,
+        record_ids=record_ids,
+    )
+    instance_ids = [r.dated_shift_instance_id for r in records if r.dated_shift_instance_id]
+    shift_map = await list_shift_instances_for_records(
+        session=session,
+        tenant_id=current.tenant_id,
+        instance_ids=instance_ids,
+    )
+
+    def sessions_for_record(record_id: UUID) -> list[AttendanceSessionRead]:
+        trace = traces_by_record.get(record_id)
+        if trace is None:
+            return []
+        session_traces = trace.trace_payload.get("sessions", []) or []
+        sessions: list[AttendanceSessionRead] = []
+        for s in session_traces:
+            pairs = s.get("pairs")
+            if isinstance(pairs, list) and len(pairs) > 0:
+                for p in pairs:
+                    sessions.append(
+                        AttendanceSessionRead(
+                            check_in=_format_ist_hhmm(p.get("in_punch")),
+                            check_out=_format_ist_hhmm(p.get("out_punch")),
+                        )
+                    )
+            else:
+                sessions.append(
+                    AttendanceSessionRead(
+                        check_in=_format_ist_hhmm(s.get("in_punch")),
+                        check_out=_format_ist_hhmm(s.get("out_punch")),
+                    )
+                )
+        return sessions
+
+    def build_record(r: AttendanceDailyRecord) -> DailyAttendanceRead:
+        shift_template_id = shift_code = shift_name = None
+        if r.dated_shift_instance_id:
+            info = shift_map.get(r.dated_shift_instance_id)
+            if info:
+                shift_template_id, shift_code, shift_name = info
+        return DailyAttendanceRead(
             id=r.id,
             tenant_id=r.tenant_id,
             employee_id=r.employee_id,
             calendar_date=r.calendar_date,
             dated_shift_instance_id=r.dated_shift_instance_id,
+            shift_template_id=shift_template_id,
+            shift_code=shift_code,
+            shift_name=shift_name,
             status=r.status,
             worked_duration_minutes=r.worked_duration_minutes,
             scheduled_duration_minutes=r.scheduled_duration_minutes,
@@ -64,9 +131,10 @@ async def list_daily_attendance_endpoint(
             anomaly_code=r.anomaly_code,
             created_at=r.created_at,
             updated_at=r.updated_at,
+            sessions=sessions_for_record(r.id),
         )
-        for r in records
-    ]
+
+    return [build_record(r) for r in records]
 
 
 @router.get("/live-board", response_model=LiveBoardRead, summary="Who is in, late, missing, or absent three days")

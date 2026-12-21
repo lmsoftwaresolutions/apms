@@ -18,6 +18,7 @@ class SessionPairingResult:
     window_start: datetime
     window_end: datetime
     matched_punches: list[datetime] = field(default_factory=list)
+    pairs: list[tuple[datetime, datetime | None]] = field(default_factory=list)
     in_punch: datetime | None = None
     out_punch: datetime | None = None
     worked_minutes: int = 0
@@ -234,6 +235,7 @@ def pair_punches_for_shift(
         elif len(matched) == 1:
             session_res.is_single_punch = True
             session_res.in_punch = matched[0]
+            session_res.pairs = [(matched[0], None)]
             session_res.worked_minutes = 0
             session_res.status = "BELOW_MIN"
         else:
@@ -244,6 +246,12 @@ def pair_punches_for_shift(
             session_res.in_punch = first_p
             session_res.out_punch = last_p
             if in_out_rule == "ALL_IN_OUT":
+                session_res.pairs = [
+                    (matched[i], matched[i + 1])
+                    for i in range(0, len(matched) - 1, 2)
+                ]
+                if len(matched) % 2 == 1:
+                    session_res.pairs.append((matched[-1], None))
                 raw_duration = 0
                 pairs: list[tuple[datetime, datetime]] = []
                 for pair_index in range(0, len(matched) - 1, 2):
@@ -267,6 +275,7 @@ def pair_punches_for_shift(
                         punched_gap += int(gap_seconds / 60)
                 unpaid_break = max(0, s.break_duration_minutes - punched_gap)
             else:
+                session_res.pairs = [(first_p, last_p)]
                 raw_duration = _clamped_minutes(
                     first_p,
                     last_p,

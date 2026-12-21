@@ -2,11 +2,13 @@ from collections.abc import Sequence
 from datetime import date
 from uuid import UUID
 
-from sqlalchemy import func, select, text
+from sqlalchemy import and_, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.attendance import AttendanceDailyRecord, AttendanceExplanationTrace
 from app.models.rollup_failure import AttendanceRollupFailure
+from app.models.shift import ShiftTemplate
+from app.models.roster import DatedShiftInstance
 
 
 async def lock_employee_attendance_day(
@@ -98,6 +100,74 @@ async def get_trace_by_record_id(
     )
     result = await session.execute(stmt)
     return result.scalar_one_or_none()
+
+
+async def list_traces_by_record_ids(
+    session: AsyncSession,
+    tenant_id: UUID,
+    record_ids: Sequence[UUID],
+) -> dict[UUID, AttendanceExplanationTrace]:
+    """Batch-fetch the latest explanation trace for each record id (no N+1)."""
+    if not record_ids:
+        return {}
+    stmt = (
+        select(AttendanceExplanationTrace)
+        .where(
+            AttendanceExplanationTrace.tenant_id == tenant_id,
+            AttendanceExplanationTrace.attendance_record_id.in_(list(record_ids)),
+        )
+        .order_by(
+            AttendanceExplanationTrace.attendance_record_id,
+            AttendanceExplanationTrace.evaluated_at.desc(),
+        )
+    )
+    result = await session.execute(stmt)
+    rows = result.scalars().all()
+    traces: dict[UUID, AttendanceExplanationTrace] = {}
+    for row in rows:
+        if row.attendance_record_id not in traces:
+            traces[row.attendance_record_id] = row
+    return traces
+
+
+async def list_shift_instances_for_records(
+    session: AsyncSession,
+    tenant_id: UUID,
+    instance_ids: Sequence[UUID],
+) -> dict[UUID, tuple[UUID | None, str | None, str | None]]:
+    """Batch-fetch DatedShiftInstance joined with ShiftTemplate (no N+1, tenant-scoped).
+
+    Returns a map of dated_shift_instance_id ->
+    (shift_template_id, shift_code, shift_name). Missing/null templates yield
+    (shift_template_id, None, None).
+    """
+    if not instance_ids:
+        return {}
+    stmt = (
+        select(
+            DatedShiftInstance.id,
+            DatedShiftInstance.shift_template_id,
+            ShiftTemplate.code,
+            ShiftTemplate.name,
+        )
+        .join(
+            ShiftTemplate,
+            and_(
+                ShiftTemplate.tenant_id == DatedShiftInstance.tenant_id,
+                ShiftTemplate.id == DatedShiftInstance.shift_template_id,
+            ),
+            isouter=True,
+        )
+        .where(
+            DatedShiftInstance.tenant_id == tenant_id,
+            DatedShiftInstance.id.in_(list(instance_ids)),
+        )
+    )
+    rows = (await session.execute(stmt)).all()
+    return {
+        row.id: (row.shift_template_id, row.code, row.name)
+        for row in rows
+    }
 
 
 async def save_attendance_record(

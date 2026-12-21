@@ -399,6 +399,9 @@ export type DailyAttendanceRecord = {
   employee_id: string;
   calendar_date: string;
   dated_shift_instance_id: string | null;
+  shift_template_id?: string | null;
+  shift_code?: string | null;
+  shift_name?: string | null;
   status: string;
   worked_duration_minutes: number;
   scheduled_duration_minutes: number;
@@ -410,6 +413,7 @@ export type DailyAttendanceRecord = {
   anomaly_code: string | null;
   created_at: string;
   updated_at: string;
+  sessions?: { check_in: string | null; check_out: string | null }[];
 };
 
 export type AttendanceTrace = {
