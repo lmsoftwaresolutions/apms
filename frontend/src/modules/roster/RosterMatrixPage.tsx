@@ -18,6 +18,8 @@ import {
   Department,
   Employee,
   HolidayItem,
+  LeaveRequestItem,
+  LeaveType,
   RosterPattern,
   ShiftTemplate,
 } from "../../api";
@@ -99,6 +101,8 @@ export function RosterMatrixPage() {
   const [patterns, setPatterns] = useState<RosterPattern[]>([]);
   const [instances, setInstances] = useState<DatedShiftInstance[]>([]);
   const [holidays, setHolidays] = useState<HolidayItem[]>([]);
+  const [leaveRequests, setLeaveRequests] = useState<LeaveRequestItem[]>([]);
+  const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [savingFill, setSavingFill] = useState(false);
@@ -154,7 +158,7 @@ export function RosterMatrixPage() {
   async function loadData(silent = false) {
     if (!silent) setLoading(true);
     try {
-      const [branchList, deptList, empList, tplList, patternList, instanceList, designationList] =
+      const [branchList, deptList, empList, tplList, patternList, instanceList, designationList, leaveReqList, leaveTypeList] =
         await Promise.all([
           api.branches(),
           api.departments(),
@@ -163,6 +167,8 @@ export function RosterMatrixPage() {
           api.rosterPatterns().catch(() => [] as RosterPattern[]),
           api.rosterInstances({ start_date: prevDayBeforeMonth, end_date: monthEnd }),
           api.designations().catch(() => [] as Designation[]),
+          api.leaveRequests().catch(() => [] as LeaveRequestItem[]),
+          api.leaveTypes().catch(() => [] as LeaveType[]),
         ]);
       const activeBranchList = branchList.filter((b) => b.is_active);
       const holidayLists = await Promise.all(
@@ -178,6 +184,8 @@ export function RosterMatrixPage() {
       setPatterns(patternList);
       setInstances(instanceList);
       setHolidays(holidayLists.flat());
+      setLeaveRequests(leaveReqList);
+      setLeaveTypes(leaveTypeList);
       setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load roster matrix");
@@ -196,6 +204,25 @@ export function RosterMatrixPage() {
   const branchMap = new Map(branches.map((b) => [b.id, b]));
   const deptMap = new Map(departments.map((d) => [d.id, d]));
   const holidayMap = new Map(holidays.map((h) => [`${h.branch_id}::${h.calendar_date}`, h]));
+
+  const leaveTypeMap = new Map(leaveTypes.map((lt) => [lt.id, lt]));
+  // Build approved leave lookup: for each approved request, iterate calendar dates
+  const approvedLeaveMap = new Map<string, { code: string; portion: string }>();
+  for (const req of leaveRequests) {
+    if (req.status !== "APPROVED") continue;
+    const effStart = req.start_date > monthStart ? req.start_date : monthStart;
+    const effEnd = req.end_date < monthEnd ? req.end_date : monthEnd;
+    let currentDate = effStart;
+    while (currentDate <= effEnd) {
+      approvedLeaveMap.set(`${req.employee_id}::${currentDate}`, {
+        code: (req.leave_type_id && leaveTypeMap.get(req.leave_type_id)?.code) || "LV",
+        portion: req.portion || "FULL",
+      });
+      const next = new Date(`${currentDate}T00:00:00Z`);
+      next.setUTCDate(next.getUTCDate() + 1);
+      currentDate = next.toISOString().slice(0, 10);
+    }
+  }
 
   const instanceMap = new Map<string, DatedShiftInstance>();
   const empScheduleType = new Map<string, "FIXED" | "ROTATING" | "UNASSIGNED">();
@@ -826,6 +853,10 @@ export function RosterMatrixPage() {
               <span style={{ color: "var(--text-muted)" }}>N66d Cancelled Paid</span>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
+              <Badge variant="info">LV</Badge>
+              <span style={{ color: "var(--text-muted)" }}>Approved Leave</span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
               <code style={{ color: "var(--color-primary)" }}>*</code>
               <span style={{ color: "var(--text-muted)" }}>N67 Override</span>
             </div>
@@ -979,6 +1010,10 @@ export function RosterMatrixPage() {
                       const holiday = emp.branch_id
                         ? holidayMap.get(`${emp.branch_id}::${d.dateStr}`)
                         : undefined;
+                      const approvedLeave = approvedLeaveMap.get(`${emp.id}::${d.dateStr}`);
+                      const portion = approvedLeave?.portion || "FULL";
+                      const leaveCode = approvedLeave?.code || "";
+                      const displayCode = leaveCode.length <= 5 ? leaveCode : "LV";
                       const empDept = emp.department_id ? deptMap.get(emp.department_id) : undefined;
                       const empBranch = emp.branch_id ? branchMap.get(emp.branch_id) : undefined;
                       const effectiveWeeklyOffs =
@@ -986,6 +1021,9 @@ export function RosterMatrixPage() {
                       const isConfiguredWeeklyOff = effectiveWeeklyOffs.includes(
                         pythonWeekday(d.dateStr),
                       );
+                      const showApprovedLeave =
+                        !!approvedLeave &&
+                        !(inst?.is_rest_day || inst?.status === "CANCELLED_PAID" || (isConfiguredWeeklyOff && !inst));
                       const tpl =
                         inst && inst.shift_template_id
                           ? templateMap.get(inst.shift_template_id)
@@ -1034,9 +1072,11 @@ export function RosterMatrixPage() {
                                 ? "var(--color-primary-bg)"
                                 : holiday
                                   ? "rgba(245, 158, 11, 0.1)"
-                                  : d.isWeekend
-                                    ? "var(--bg-subtle)"
-                                    : undefined,
+                                  : showApprovedLeave
+                                    ? "rgba(2, 132, 199, 0.08)"
+                                    : d.isWeekend
+                                      ? "var(--bg-subtle)"
+                                      : undefined,
                             outline: isInDragRange
                               ? "2px dashed var(--color-primary)"
                               : isSelected
@@ -1064,6 +1104,26 @@ export function RosterMatrixPage() {
                               }}
                             >
                               HOL
+                            </span>
+                          ) : showApprovedLeave ? (
+                            <span
+                              title={`${emp.employee_code} · ${leaveCode} · ${portion} · ${inst && !inst.is_rest_day ? compactLabel : ""}`}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                minWidth: "44px",
+                                padding: "0.24rem 0.35rem",
+                                borderRadius: "6px",
+                                fontSize: "0.72rem",
+                                fontWeight: 600,
+                                fontFamily: "var(--font-mono)",
+                                background: "var(--color-info-bg)",
+                                color: "var(--color-info-fg)",
+                                border: "1px solid var(--color-info-border)",
+                              }}
+                            >
+                              {portion === "FULL" ? (displayCode.length <= 5 ? displayCode : "LV") : "½" + leaveCode.slice(0, 3)}
                             </span>
                           ) : inst ? (
                             <span

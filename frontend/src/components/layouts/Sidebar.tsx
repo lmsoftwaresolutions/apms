@@ -443,6 +443,7 @@ export function Sidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile
                       <NavLink
                         key={item.to}
                         to={item.to}
+                        end={item.to === "/admin/branches"}
                         onClick={() => onCloseMobile?.()}
                         title={collapsed ? item.label : undefined}
                         style={({ isActive }) => ({

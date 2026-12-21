@@ -2,16 +2,24 @@ import { useEffect, useRef } from "react";
 import "leaflet/dist/leaflet.css";
 
 type Props = {
-  latitude: number;
-  longitude: number;
+  latitude?: number;
+  longitude?: number;
   radiusM: number;
   onPick: (latitude: number, longitude: number) => void;
 };
+
+// Default map view centers on India when no coordinates are configured yet,
+// so the map is always visible and the user can click to pick a location.
+const DEFAULT_LAT = 20.5937;
+const DEFAULT_LON = 78.9629;
 
 export function GeofenceMap({ latitude, longitude, radiusM, onPick }: Props) {
   const holder = useRef<HTMLDivElement>(null);
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
+
+  const centerLat = latitude ?? DEFAULT_LAT;
+  const centerLon = longitude ?? DEFAULT_LON;
 
   useEffect(() => {
     const node = holder.current;
@@ -21,14 +29,14 @@ export function GeofenceMap({ latitude, longitude, radiusM, onPick }: Props) {
 
     void import("leaflet").then((leaflet) => {
       if (cancelled || !holder.current) return;
-      const next = leaflet.map(holder.current, { scrollWheelZoom: false }).setView([latitude, longitude], 16);
+      const next = leaflet.map(holder.current, { scrollWheelZoom: false }).setView([centerLat, centerLon], 16);
       leaflet
         .tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
           attribution: "&copy; OpenStreetMap",
           maxZoom: 19,
         })
         .addTo(next);
-      leaflet.circle([latitude, longitude], {
+      leaflet.circle([centerLat, centerLon], {
         radius: radiusM,
         color: "#1d4e89",
         fillColor: "#1d4e89",
@@ -44,7 +52,7 @@ export function GeofenceMap({ latitude, longitude, radiusM, onPick }: Props) {
       cancelled = true;
       map?.remove();
     };
-  }, [latitude, longitude, radiusM]);
+  }, [centerLat, centerLon, radiusM]);
 
   return (
     <div

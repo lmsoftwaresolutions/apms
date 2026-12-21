@@ -3,8 +3,6 @@ import {
   CalendarDays,
   CalendarOff,
   Check,
-  Coins,
-  Layers,
   Pencil,
   Plus,
   Search,
@@ -58,6 +56,7 @@ export function LeaveConfigPage() {
   const canManageBranchWeeklyOffs = can("org.branch.update");
   const canManageDeptWeeklyOffs = can("org.department.update");
 
+// === UI Improvements: Header layout, summary KPI cards, system types filter ===
   const [tab, setTab] = useState<ConfigTab>("types");
   const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -119,6 +118,28 @@ export function LeaveConfigPage() {
 
   // Balance lookup state
   const [inspectEmployeeId, setInspectEmployeeId] = useState("");
+
+  // === NEW: Show system types filter state ===
+  const [showSystemTypes, setShowSystemTypes] = useState(true); // default ON = all types visible
+  const [typeSearch, setTypeSearch] = useState("");
+
+  // Helper to check if a leave type code is a system (LP_) type
+  const isSystemType = (code: string) => /^LP_/.test(code);
+
+  const visibleLeaveTypes = useMemo(() => {
+    let list = leaveTypes;
+    const q = typeSearch.trim().toLowerCase();
+    if (q) {
+      list = list.filter(
+        (lt) => lt.code.toLowerCase().includes(q) || lt.name.toLowerCase().includes(q),
+      );
+    }
+    if (!showSystemTypes) {
+      list = list.filter((lt) => !isSystemType(lt.code));
+    }
+    return list;
+  }, [leaveTypes, typeSearch, showSystemTypes]);
+
   const [balances, setBalances] = useState<LeaveBalance[]>([]);
   const [balancesLoading, setBalancesLoading] = useState(false);
 
@@ -494,114 +515,417 @@ export function LeaveConfigPage() {
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
-      <div className="page-header" style={{ marginBottom: 0 }}>
+    <div>
+      {/* ===== Header Row ===== */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          marginBottom: "1.25rem",
+        }}
+      >
         <div>
           <h1 className="page-title">Leave & Calendar Configuration</h1>
           <p className="page-subtitle">
             Configure leave types, allocate leave balances in one click, set branch weekly offs, and manage holidays.
           </p>
         </div>
-        {tab === "types" && canManageTypes ? (
-          <Button variant="primary" onClick={openCreateType}>
-            <Plus size={16} />
-            New Leave Type
-          </Button>
-        ) : null}
-        {tab === "holidays" && canManageHolidays ? (
-          <Button variant="primary" onClick={openCreateHoliday} disabled={!selectedBranchId}>
-            <Plus size={16} />
-            Add Holiday
-          </Button>
-        ) : null}
+        <div style={{ display: "flex", gap: "0.5rem" }}>
+          {tab === "types" && canManageTypes ? (
+            <Button variant="primary" onClick={openCreateType}>
+              <Plus size={16} />
+              New Leave Type
+            </Button>
+          ) : null}
+          {tab === "holidays" && canManageHolidays ? (
+            <Button variant="primary" onClick={openCreateHoliday} disabled={!selectedBranchId}>
+              <Plus size={16} />
+              Add Holiday
+            </Button>
+          ) : null}
+        </div>
       </div>
 
-      {/* Summary Strip */}
+      {/* ===== Summary KPI Strip (4 columns) ===== */}
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-          gap: "0.75rem",
+          gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+          gap: "1rem",
+          marginBottom: "1.25rem",
         }}
       >
-        <div className="card" style={{ padding: "0.9rem 1rem" }}>
-          <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>Leave Types</div>
-          <div style={{ fontSize: "1.35rem", fontWeight: 700, marginTop: "0.2rem" }}>
-            {leaveTypes.length}
+        {/* Leave Types KPI Card */}
+        <div
+          onClick={() => setTab("types")}
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            border: "1px solid var(--border-default)",
+            borderRadius: "12px",
+            padding: "1rem 1.25rem",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            cursor: "pointer",
+          }}
+        >
+          <div>
+            <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>Leave Types</div>
+            <div style={{ fontSize: "1.5rem", fontWeight: 700, color: "var(--text-primary)" }}>
+              {leaveTypes.length}
+            </div>
+          </div>
+          <div
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: "9999px",
+              backgroundColor: "var(--bg-subtle)",
+              color: "var(--text-secondary)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Search size={16} style={{ color: "var(--text-secondary)" }} />
           </div>
         </div>
-        <div className="card" style={{ padding: "0.9rem 1rem" }}>
-          <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-            Weekly Offs {activeWeeklyBranch ? `(${activeWeeklyBranch.code})` : ""}
+
+        {/* Weekly Offs KPI Card */}
+        <div
+          onClick={() => setTab("weekly-offs")}
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            border: "1px solid var(--border-default)",
+            borderRadius: "12px",
+            padding: "1rem 1.25rem",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            cursor: "pointer",
+          }}
+        >
+          <div>
+            <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+              Weekly Offs
+            </div>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "0.5rem",
+                fontSize: "1.5rem",
+                fontWeight: 700,
+                color: "var(--text-primary)",
+              }}
+            >
+              {activeWeeklyBranch ? formatWeeklyOffs(activeWeeklyBranch.weekly_off_days) : "—"}
+              {!activeWeeklyBranch ||
+              (activeWeeklyBranch.weekly_off_days?.length ?? 0) === 0 ? (
+                <span
+                  style={{
+                    backgroundColor: "var(--color-warning-bg)",
+                    color: "var(--color-warning-fg)",
+                    borderRadius: "9999px",
+                    fontSize: "0.65rem",
+                    fontWeight: 600,
+                    padding: "0.1rem 0.5rem",
+                  }}
+                >
+                  Setup needed
+                </span>
+              ) : null}
+            </div>
           </div>
-          <div style={{ fontSize: "1.1rem", fontWeight: 700, marginTop: "0.3rem" }}>
-            {activeWeeklyBranch ? formatWeeklyOffs(activeWeeklyBranch.weekly_off_days) : "—"}
+          <div
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: "9999px",
+              backgroundColor: "var(--bg-subtle)",
+              color: "var(--text-secondary)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <CalendarOff size={16} style={{ color: "var(--text-secondary)" }} />
           </div>
         </div>
-        <div className="card" style={{ padding: "0.9rem 1rem" }}>
-          <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-            Holidays ({selectedYear})
+
+        {/* Holidays KPI Card */}
+        <div
+          onClick={() => setTab("holidays")}
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            border: "1px solid var(--border-default)",
+            borderRadius: "12px",
+            padding: "1rem 1.25rem",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            cursor: "pointer",
+          }}
+        >
+          <div>
+            <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+              Holidays ({selectedYear})
+            </div>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "0.5rem",
+                fontSize: "1.5rem",
+                fontWeight: 700,
+                color: "var(--text-primary)",
+              }}
+            >
+              {holidays.length}
+              {holidays.length === 0 ? (
+                <span
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: "9999px",
+                    backgroundColor: "var(--color-warning)",
+                    display: "inline-block",
+                  }}
+                />
+              ) : null}
+            </div>
           </div>
-          <div style={{ fontSize: "1.35rem", fontWeight: 700, marginTop: "0.2rem" }}>
-            {holidays.length}
+          <div
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: "9999px",
+              backgroundColor: "var(--bg-subtle)",
+              color: "var(--text-secondary)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <CalendarDays size={16} style={{ color: "var(--text-secondary)" }} />
           </div>
         </div>
-        <div className="card" style={{ padding: "0.9rem 1rem" }}>
-          <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>Active Employees</div>
-          <div style={{ fontSize: "1.35rem", fontWeight: 700, marginTop: "0.2rem" }}>
-            {employees.length}
+
+        {/* Active Employees KPI Card */}
+        <div
+          onClick={() => setTab("allocation")}
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            border: "1px solid var(--border-default)",
+            borderRadius: "12px",
+            padding: "1rem 1.25rem",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            cursor: "pointer",
+          }}
+        >
+          <div>
+            <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>Active Employees</div>
+            <div style={{ fontSize: "1.5rem", fontWeight: 700, color: "var(--text-primary)" }}>
+              {employees.length}
+            </div>
+          </div>
+          <div
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: "9999px",
+              backgroundColor: "var(--bg-subtle)",
+              color: "var(--text-secondary)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Users size={16} style={{ color: "var(--text-secondary)" }} />
           </div>
         </div>
       </div>
 
       {error ? (
-        <div className="alert alert-error" style={{ margin: 0 }}>
+        <div className="alert alert-error" style={{ margin: "0 0 1.25rem" }}>
           {error}
         </div>
       ) : null}
       {flash ? (
-        <div className="alert alert-success" style={{ margin: 0 }}>
+        <div className="alert alert-success" style={{ margin: "0 0 1.25rem" }}>
           {flash}
         </div>
       ) : null}
 
-      {/* Tabs */}
+      {/* ===== Main Workspace Card (tabs + all 4 panels) ===== */}
       <div
         style={{
-          display: "flex",
-          gap: "0.5rem",
-          flexWrap: "wrap",
-          borderBottom: "1px solid var(--border-default)",
-          paddingBottom: "0.5rem",
+          backgroundColor: "var(--bg-surface)",
+          border: "1px solid var(--border-default)",
+          borderRadius: "12px",
+          padding: "0 1.5rem 1.5rem",
         }}
       >
-        <Button variant={tab === "types" ? "primary" : "ghost"} size="sm" onClick={() => setTab("types")}>
-          <Layers size={15} />
-          Leave Types ({leaveTypes.length})
-        </Button>
-        <Button variant={tab === "allocation" ? "primary" : "ghost"} size="sm" onClick={() => setTab("allocation")}>
-          <Coins size={15} />
-          Leave Allocation
-        </Button>
-        <Button variant={tab === "weekly-offs" ? "primary" : "ghost"} size="sm" onClick={() => setTab("weekly-offs")}>
-          <CalendarOff size={15} />
-          Weekly Offs
-        </Button>
-        <Button variant={tab === "holidays" ? "primary" : "ghost"} size="sm" onClick={() => setTab("holidays")}>
-          <CalendarDays size={15} />
-          Holidays ({holidays.length})
-        </Button>
-      </div>
+        {/* ===== Tabs (underline style) ===== */}
+        <div
+          style={{
+            display: "flex",
+            gap: "1.5rem",
+            borderBottom: "1px solid var(--border-default)",
+            marginBottom: "1.25rem",
+          }}
+        >
+          <button
+            type="button"
+            style={{
+              padding: "0.9rem 0.25rem",
+              background: "transparent",
+              border: "none",
+              borderBottom: tab === "types" ? "2px solid var(--color-primary)" : "2px solid transparent",
+              color: tab === "types" ? "var(--color-primary)" : "var(--text-muted)",
+              fontWeight: 600,
+              fontSize: "0.875rem",
+              cursor: "pointer",
+            }}
+            onClick={() => setTab("types")}
+          >
+            Leave Types ({leaveTypes.length})
+          </button>
+          <button
+            type="button"
+            style={{
+              padding: "0.9rem 0.25rem",
+              background: "transparent",
+              border: "none",
+              borderBottom: tab === "allocation" ? "2px solid var(--color-primary)" : "2px solid transparent",
+              color: tab === "allocation" ? "var(--color-primary)" : "var(--text-muted)",
+              fontWeight: 600,
+              fontSize: "0.875rem",
+              cursor: "pointer",
+            }}
+            onClick={() => setTab("allocation")}
+          >
+            Leave Allocation
+          </button>
+          <button
+            type="button"
+            style={{
+              padding: "0.9rem 0.25rem",
+              background: "transparent",
+              border: "none",
+              borderBottom: tab === "weekly-offs" ? "2px solid var(--color-primary)" : "2px solid transparent",
+              color: tab === "weekly-offs" ? "var(--color-primary)" : "var(--text-muted)",
+              fontWeight: 600,
+              fontSize: "0.875rem",
+              cursor: "pointer",
+            }}
+            onClick={() => setTab("weekly-offs")}
+          >
+            Weekly Offs
+          </button>
+          <button
+            type="button"
+            style={{
+              padding: "0.9rem 0.25rem",
+              background: "transparent",
+              border: "none",
+              borderBottom: tab === "holidays" ? "2px solid var(--color-primary)" : "2px solid transparent",
+              color: tab === "holidays" ? "var(--color-primary)" : "var(--text-muted)",
+              fontWeight: 600,
+              fontSize: "0.875rem",
+              cursor: "pointer",
+            }}
+            onClick={() => setTab("holidays")}
+          >
+            Holidays ({holidays.length})
+          </button>
+        </div>
 
-      {/* Tab 1: Leave Types */}
+      {/* ===== Tab 1: Leave Types ===== */}
       {tab === "types" ? (
-        <div className="card">
+        <div style={{ overflowX: "auto" }}>
+          {/* Toolbar: search + show system types toggle */}
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              marginBottom: "1rem",
+              gap: "1rem",
+              flexWrap: "wrap",
+            }}
+          >
+            <div style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
+              <Search
+                size={16}
+                style={{
+                  position: "absolute",
+                  left: "0.75rem",
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  color: "var(--text-muted)",
+                }}
+              />
+              <input
+                type="text"
+                placeholder="Search leave types..."
+                style={{
+                  width: 280,
+                  height: 38,
+                  border: "1px solid var(--border-default)",
+                  borderRadius: "8px",
+                  paddingLeft: "2.25rem",
+                  paddingRight: "0.75rem",
+                  fontSize: "0.875rem",
+                  backgroundColor: "var(--bg-surface)",
+                  color: "var(--text-primary)",
+                  outline: "none",
+                }}
+                value={typeSearch}
+                onChange={(e) => setTypeSearch(e.target.value)}
+              />
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <span style={{ fontSize: "0.875rem", color: "var(--text-secondary)", fontWeight: 500 }}>
+                Show system types
+              </span>
+              <div
+                role="switch"
+                aria-checked={showSystemTypes}
+                onClick={() => setShowSystemTypes(!showSystemTypes)}
+                style={{
+                  width: 40,
+                  height: 22,
+                  borderRadius: "9999px",
+                  backgroundColor: showSystemTypes ? "var(--color-primary)" : "var(--border-strong)",
+                  position: "relative",
+                  cursor: "pointer",
+                  display: "inline-flex",
+                  alignItems: "center",
+                }}
+              >
+                <div
+                  style={{
+                    width: 18,
+                    height: 18,
+                    borderRadius: "50%",
+                    backgroundColor: "#ffffff",
+                    position: "absolute",
+                    left: showSystemTypes ? 20 : 2,
+                    top: 2,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
           {loading ? (
-            <table className="table">
-              <tbody>
-                <LoadingRow cols={6} />
-              </tbody>
-            </table>
+            <div style={{ padding: "1rem", textAlign: "center", color: "var(--text-muted)" }}>
+              Loading leave types...
+            </div>
           ) : leaveTypes.length === 0 ? (
             <EmptyState
               title="No leave types configured"
@@ -609,67 +933,199 @@ export function LeaveConfigPage() {
               action={canManageTypes ? { label: "New Leave Type", onClick: openCreateType } : undefined}
             />
           ) : (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Code</th>
-                  <th>Name</th>
-                  <th>Pay</th>
-                  <th>Negative Balance</th>
-                  <th>Sandwich Rule</th>
-                  <th style={{ textAlign: "right" }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {leaveTypes.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      <Badge variant="neutral">{item.code}</Badge>
-                    </td>
-                    <td style={{ fontWeight: 500 }}>{item.name}</td>
-                    <td>
-                      <Badge variant={(item.is_paid ?? true) ? "success" : "warning"}>
-                        {(item.is_paid ?? true) ? "Paid" : "Unpaid"}
-                      </Badge>
-                    </td>
-                    <td>
-                      <Badge variant={item.allow_negative_balance ? "warning" : "neutral"}>
-                        {item.allow_negative_balance ? "Allowed" : "Disallowed"}
-                      </Badge>
-                    </td>
-                    <td>
-                      <Badge variant={item.sandwich_enabled ? "info" : "neutral"}>
-                        {item.sandwich_enabled ? "Enabled" : "Off"}
-                      </Badge>
-                    </td>
-                    <td style={{ textAlign: "right" }}>
-                      {canManageTypes ? (
-                        <div style={{ display: "inline-flex", gap: "0.4rem" }}>
-                          <Button variant="ghost" size="sm" onClick={() => openEditType(item)} title="Edit leave type">
-                            <Pencil size={14} />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setDeleteTypeTarget(item)}
-                            title="Delete leave type"
-                          >
-                            <Trash2 size={14} />
-                          </Button>
-                        </div>
-                      ) : (
-                        <span style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>Read only</span>
-                      )}
-                    </td>
+            <div
+              style={{
+                border: "1px solid var(--border-default)",
+                borderRadius: "10px",
+                overflow: "hidden",
+              }}
+            >
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead>
+                  <tr>
+                    <th
+                      style={{
+                        backgroundColor: "var(--bg-subtle)",
+                        padding: "0.75rem 1rem",
+                        fontSize: "0.78rem",
+                        color: "var(--text-muted)",
+                        fontWeight: 600,
+                        textAlign: "left",
+                      }}
+                    >
+                      Code
+                    </th>
+                    <th
+                      style={{
+                        backgroundColor: "var(--bg-subtle)",
+                        padding: "0.75rem 1rem",
+                        fontSize: "0.78rem",
+                        color: "var(--text-muted)",
+                        fontWeight: 600,
+                        textAlign: "left",
+                      }}
+                    >
+                      Name
+                    </th>
+                    <th
+                      style={{
+                        backgroundColor: "var(--bg-subtle)",
+                        padding: "0.75rem 1rem",
+                        fontSize: "0.78rem",
+                        color: "var(--text-muted)",
+                        fontWeight: 600,
+                        textAlign: "left",
+                      }}
+                    >
+                      Pay
+                    </th>
+                    <th
+                      style={{
+                        backgroundColor: "var(--bg-subtle)",
+                        padding: "0.75rem 1rem",
+                        fontSize: "0.78rem",
+                        color: "var(--text-muted)",
+                        fontWeight: 600,
+                        textAlign: "left",
+                      }}
+                    >
+                      Negative Balance
+                    </th>
+                    <th
+                      style={{
+                        backgroundColor: "var(--bg-subtle)",
+                        padding: "0.75rem 1rem",
+                        fontSize: "0.78rem",
+                        color: "var(--text-muted)",
+                        fontWeight: 600,
+                        textAlign: "left",
+                      }}
+                    >
+                      Sandwich Rule
+                    </th>
+                    <th
+                      style={{
+                        backgroundColor: "var(--bg-subtle)",
+                        padding: "0.75rem 1rem",
+                        fontSize: "0.78rem",
+                        color: "var(--text-muted)",
+                        fontWeight: 600,
+                        textAlign: "right",
+                      }}
+                    >
+                      Actions
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {visibleLeaveTypes.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={6}
+                        style={{
+                          padding: "2rem 1rem",
+                          textAlign: "center",
+                          color: "var(--text-muted)",
+                          fontSize: "0.875rem",
+                        }}
+                      >
+                        No matching leave types found.
+                      </td>
+                    </tr>
+                  ) : (
+                    visibleLeaveTypes.map((item) => (
+                        <tr key={item.id} style={{ borderTop: "1px solid var(--border-subtle)" }}>
+                          <td style={{ padding: "0.9rem 1rem" }}>{item.code}</td>
+                          <td style={{ padding: "0.9rem 1rem" }}>
+                            {item.name}
+                            {item.code.startsWith("LP_") && (
+                              <span
+                                style={{
+                                  backgroundColor: "var(--bg-subtle)",
+                                  color: "var(--text-muted)",
+                                  borderRadius: "9999px",
+                                  fontSize: "0.65rem",
+                                  fontWeight: 600,
+                                  padding: "0.1rem 0.45rem",
+                                  marginLeft: "0.25rem",
+                                }}
+                              >
+                                System
+                              </span>
+                            )}
+                          </td>
+                          <td style={{ padding: "0.9rem 1rem" }}>
+                            {(item.is_paid ?? true) ? (
+                              <span
+                                style={{
+                                  backgroundColor: "var(--color-success-bg)",
+                                  color: "var(--color-success-fg)",
+                                  borderRadius: "9999px",
+                                  fontSize: "0.65rem",
+                                  fontWeight: 600,
+                                  padding: "0.1rem 0.45rem",
+                                }}
+                              >
+                                Paid
+                              </span>
+                            ) : (
+                              <span
+                                style={{
+                                  backgroundColor: "var(--bg-subtle)",
+                                  color: "var(--text-muted)",
+                                  borderRadius: "9999px",
+                                  fontSize: "0.65rem",
+                                  fontWeight: 600,
+                                  padding: "0.1rem 0.45rem",
+                                }}
+                              >
+                                Unpaid
+                              </span>
+                            )}
+                          </td>
+                          <td
+                            style={{ padding: "0.9rem 1rem", color: "var(--text-muted)" }}
+                          >
+                            {item.allow_negative_balance ? "Allowed" : "Disallowed"}
+                          </td>
+                          <td style={{ padding: "0.9rem 1rem", color: "var(--text-muted)" }}>
+                            {item.sandwich_enabled ? "Enabled" : "Off"}
+                          </td>
+                          <td style={{ padding: "0.9rem 1rem", textAlign: "right" }}>
+                            {canManageTypes ? (
+                              <div style={{ display: "inline-flex", gap: "0.4rem" }}>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => openEditType(item)}
+                                  title="Edit leave type"
+                                >
+                                  <Pencil size={14} />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => setDeleteTypeTarget(item)}
+                                  title="Delete leave type"
+                                >
+                                  <Trash2 size={14} />
+                                </Button>
+                              </div>
+                            ) : (
+                              <span style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>Read only</span>
+                            )}
+                          </td>
+                        </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       ) : null}
 
-      {/* Tab 2: Simpler Leave Allocation */}
+      {/* ===== Tab 2: Simpler Leave Allocation ===== */}
       {tab === "allocation" ? (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: "1rem" }}>
           {canCredit ? (
@@ -901,7 +1357,7 @@ export function LeaveConfigPage() {
                 Create leave types first to track balances.
               </p>
             ) : (
-              <table className="table">
+              <table className="data-table">
                 <thead>
                   <tr>
                     <th>Leave Type</th>
@@ -929,7 +1385,7 @@ export function LeaveConfigPage() {
         </div>
       ) : null}
 
-      {/* Tab 3: Weekly Off Configuration */}
+      {/* ===== Tab 3: Weekly Off Configuration ===== */}
       {tab === "weekly-offs" ? (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: "1rem" }}>
           <div className="card" style={{ padding: "1.25rem", display: "flex", flexDirection: "column", gap: "1rem" }}>
@@ -1150,7 +1606,7 @@ export function LeaveConfigPage() {
         </div>
       ) : null}
 
-      {/* Tab 4: Branch Holidays */}
+      {/* ===== Tab 4: Branch Holidays ===== */}
       {tab === "holidays" ? (
         <div className="card" style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
           <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap", padding: "1rem 1rem 0" }}>
@@ -1200,7 +1656,7 @@ export function LeaveConfigPage() {
               }
             />
           ) : (
-            <table className="table">
+            <table className="data-table">
               <thead>
                 <tr>
                   <th>Date</th>
@@ -1248,8 +1704,9 @@ export function LeaveConfigPage() {
           )}
         </div>
       ) : null}
+      </div>
 
-      {/* Leave Type Create / Edit Modal */}
+      {/* ===== Leave Type Create / Edit Modal ===== */}
       <Modal
         isOpen={typeModalOpen}
         onClose={() => setTypeModalOpen(false)}
@@ -1294,30 +1751,36 @@ export function LeaveConfigPage() {
               required
             />
           </Field>
-          <label style={{ display: "flex", gap: "0.5rem", alignItems: "center", fontSize: "0.875rem" }}>
-            <input
-              type="checkbox"
-              checked={typeIsPaid}
-              onChange={(e) => setTypeIsPaid(e.target.checked)}
-            />
-            Paid leave (uncheck for unpaid / LOP leave types)
-          </label>
-          <label style={{ display: "flex", gap: "0.5rem", alignItems: "center", fontSize: "0.875rem" }}>
-            <input
-              type="checkbox"
-              checked={allowNegative}
-              onChange={(e) => setAllowNegative(e.target.checked)}
-            />
-            Allow negative balance
-          </label>
-          <label style={{ display: "flex", gap: "0.5rem", alignItems: "center", fontSize: "0.875rem" }}>
-            <input
-              type="checkbox"
-              checked={sandwichEnabled}
-              onChange={(e) => setSandwichEnabled(e.target.checked)}
-            />
-            Enable sandwich rule (count intervening weekly offs / holidays)
-          </label>
+          <Field label="Allow Negative Balance">
+            <select
+              className="select"
+              value={allowNegative ? "true" : "false"}
+              onChange={(e) => setAllowNegative(e.target.value === "true")}
+            >
+              <option value="true">Allowed</option>
+              <option value="false">Disallowed</option>
+            </select>
+          </Field>
+          <Field label="Sandwich Rule">
+            <select
+              className="select"
+              value={sandwichEnabled ? "true" : "false"}
+              onChange={(e) => setSandwichEnabled(e.target.value === "true")}
+            >
+              <option value="true">Enabled</option>
+              <option value="false">Off</option>
+            </select>
+          </Field>
+          <Field label="Is Paid">
+            <select
+              className="select"
+              value={typeIsPaid ? "true" : "false"}
+              onChange={(e) => setTypeIsPaid(e.target.value === "true")}
+            >
+              <option value="true">Yes</option>
+              <option value="false">No</option>
+            </select>
+          </Field>
         </form>
       </Modal>
 
