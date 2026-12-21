@@ -11,10 +11,14 @@ from app.models.attendance import AttendanceDailyRecord
 from app.models.branch import Branch
 from app.models.employee import Employee
 from app.models.iam import Tenant
+from app.models.policy import PolicyMaster
 from app.models.punch import PunchEvent, RawEnvelope
 from app.models.roster import DatedShiftInstance
 from app.modules.attendance.engine.contracts import SessionWindow, ShiftInstanceContract
-from app.modules.attendance.engine.pairing import pair_punches_for_shift
+from app.modules.attendance.engine.pairing import (
+    pair_punches_for_shift,
+    punch_claimed_by_shift,
+)
 from app.modules.attendance.engine.rollup import evaluate_daily_rollup
 from app.modules.attendance.service import calculate_and_save_daily_attendance
 
@@ -1005,3 +1009,402 @@ def test_rollup_zero_grace_requires_full_scheduled_minutes():
     full_decision = evaluate_daily_rollup(full_shift, policy=_NoGracePolicy())
     assert full_decision.status == "PRESENT"
     assert "PRESENT >= 540m" in full_decision.explanation
+
+
+class _OTPolicy:
+    """Policy that allows overtime; max_ot unset so the engine defaults to 480."""
+    allow_overtime = True
+    max_ot_minutes_per_day = None
+
+
+class _NoOTPolicy:
+    """Policy that disallows overtime."""
+    allow_overtime = False
+    max_ot_minutes_per_day = None
+
+
+def test_pairing_last_session_overtime_window_extends_beyond_post_window():
+    """Same-day OT punch arriving after the post window is matched when policy allows OT."""
+    cal_date = date(2026, 11, 20)
+    shift = ShiftInstanceContract(
+        calendar_date=cal_date,
+        shift_type="FIXED",
+        sessions=[
+            SessionWindow(
+                session_order=1,
+                start_time=time(9, 0),
+                end_time=time(18, 0),
+                pre_window_minutes=60,
+                post_window_minutes=120,
+                min_presence_ratio=0.50,
+                break_duration_minutes=0,
+            )
+        ],
+    )
+    # 09:00-18:00 IST == 03:30-12:30 UTC. Normal win_end = 12:30 + 120 = 14:30 UTC (20:00 IST).
+    sched_start = datetime(2026, 11, 20, 3, 30, 0, tzinfo=UTC)
+    sched_end = datetime(2026, 11, 20, 12, 30, 0, tzinfo=UTC)
+    # Out at 21:00 IST (15:30 UTC): beyond the normal post window, inside the OT-extended window.
+    punches = [
+        _engine_punch(sched_start),
+        _engine_punch(sched_end + timedelta(minutes=180)),  # 15:30 UTC = 21:00 IST
+    ]
+    result = pair_punches_for_shift(shift, punches, policy=_OTPolicy())
+    # OT extension: max_ot defaults to 480 -> win_end = 12:30 + 480 = 20:30 UTC.
+    assert result.sessions[0].window_end == datetime(2026, 11, 20, 20, 30, 0, tzinfo=UTC)
+    assert result.total_punches_matched == 2
+    assert result.total_worked_minutes == 720  # 03:30 -> 15:30 UTC
+    decision = evaluate_daily_rollup(result, policy=_OTPolicy())
+    assert decision.overtime_minutes == 180  # 720 - 540
+
+
+def test_pairing_cross_midnight_overtime_claimed_by_day_d():
+    """An overnight shift's OT punch after midnight IST is matched to D and clamped
+    to D+1's pre-window start (not D+1's window)."""
+    d = date(2026, 11, 20)
+    night = ShiftInstanceContract(
+        calendar_date=d,
+        shift_type="OVERNIGHT",
+        sessions=[
+            SessionWindow(
+                session_order=1,
+                start_time=time(22, 0),
+                end_time=time(6, 0),
+                is_overnight=True,
+                pre_window_minutes=60,
+                post_window_minutes=60,
+                min_presence_ratio=0.50,
+            )
+        ],
+    )
+    # D+1's shift starts 09:00 IST -> its pre-window starts at 08:00 IST = 02:30 UTC on D+1.
+    next_shift_window_start = datetime(2026, 11, 21, 2, 30, 0, tzinfo=UTC)
+    # In at 22:00 D IST (16:30 D UTC), out at 07:30 D+1 IST (02:00 D+1 UTC) -> 90 min OT.
+    punches = [
+        _engine_punch(datetime(2026, 11, 20, 16, 30, 0, tzinfo=UTC)),
+        _engine_punch(datetime(2026, 11, 21, 2, 0, 0, tzinfo=UTC)),
+    ]
+    result = pair_punches_for_shift(
+        night, punches, policy=_OTPolicy(), next_shift_window_start=next_shift_window_start
+    )
+    # Without clamp the OT win_end would be 00:30 + 480 = 08:30 UTC; clamped to 02:30 UTC.
+    assert result.sessions[0].window_end == next_shift_window_start
+    assert result.total_punches_matched == 2
+    assert result.sessions[0].out_punch == datetime(2026, 11, 21, 2, 0, 0, tzinfo=UTC)
+    assert result.total_worked_minutes == 570  # 16:30 -> 02:00 next day = 9h30m
+
+
+def test_pairing_overtime_clamp_excludes_punch_after_next_shift_window():
+    """A punch just after D+1's pre-window start is not grabbed by D's clamped OT window."""
+    d = date(2026, 11, 20)
+    night = ShiftInstanceContract(
+        calendar_date=d,
+        shift_type="OVERNIGHT",
+        sessions=[
+            SessionWindow(
+                session_order=1,
+                start_time=time(22, 0),
+                end_time=time(6, 0),
+                is_overnight=True,
+                pre_window_minutes=60,
+                post_window_minutes=60,
+                min_presence_ratio=0.50,
+            )
+        ],
+    )
+    next_shift_window_start = datetime(2026, 11, 21, 2, 30, 0, tzinfo=UTC)  # D+1 08:00 IST
+    # Out at 08:01 D+1 IST (02:31 D+1 UTC), one minute past the clamped boundary.
+    punches = [
+        _engine_punch(datetime(2026, 11, 20, 16, 30, 0, tzinfo=UTC)),
+        _engine_punch(datetime(2026, 11, 21, 2, 31, 0, tzinfo=UTC)),
+    ]
+    result = pair_punches_for_shift(
+        night, punches, policy=_OTPolicy(), next_shift_window_start=next_shift_window_start
+    )
+    assert result.sessions[0].window_end == next_shift_window_start
+    assert result.total_punches_matched == 1  # only the in-punch falls in the clamped window
+    assert result.sessions[0].is_single_punch is True
+
+
+def test_pairing_allow_overtime_false_keeps_post_window():
+    """When allow_overtime is False, the last session window is not extended past post_window."""
+    cal_date = date(2026, 11, 20)
+    shift = ShiftInstanceContract(
+        calendar_date=cal_date,
+        shift_type="FIXED",
+        sessions=[
+            SessionWindow(
+                session_order=1,
+                start_time=time(9, 0),
+                end_time=time(18, 0),
+                pre_window_minutes=60,
+                post_window_minutes=120,
+                min_presence_ratio=0.50,
+                break_duration_minutes=0,
+            )
+        ],
+    )
+    sched_start = datetime(2026, 11, 20, 3, 30, 0, tzinfo=UTC)
+    sched_end = datetime(2026, 11, 20, 12, 30, 0, tzinfo=UTC)
+    # Out at 21:00 IST (15:30 UTC): beyond the normal post window (14:30 UTC).
+    punches = [
+        _engine_punch(sched_start),
+        _engine_punch(sched_end + timedelta(minutes=180)),  # 15:30 UTC = 21:00 IST
+    ]
+    result = pair_punches_for_shift(shift, punches, policy=_NoOTPolicy())
+    assert result.sessions[0].window_end == sched_end + timedelta(minutes=120)  # 14:30 UTC
+    assert result.total_punches_matched == 1  # out-punch outside the window
+    assert result.sessions[0].is_single_punch is True
+
+
+def test_punch_claimed_by_shift_cross_midnight_ot_window():
+    """A late OT punch after midnight IST is claimed by the overnight shift D (not D+1),
+    clamped to D+1's pre-window start; without a policy the original behaviour holds."""
+    d = date(2026, 11, 20)
+    night = ShiftInstanceContract(
+        calendar_date=d,
+        shift_type="OVERNIGHT",
+        sessions=[
+            SessionWindow(
+                session_order=1,
+                start_time=time(22, 0),
+                end_time=time(6, 0),
+                is_overnight=True,
+                pre_window_minutes=60,
+                post_window_minutes=60,
+                min_presence_ratio=0.50,
+            )
+        ],
+    )
+    # D+1's pre-window starts at 08:00 IST D+1 = 02:30 UTC.
+    next_shift_window_start = datetime(2026, 11, 21, 2, 30, 0, tzinfo=UTC)
+
+    # 07:30 D+1 IST (02:00 D+1 UTC): inside the extended+clamped window -> claimed by D.
+    assert punch_claimed_by_shift(
+        datetime(2026, 11, 21, 2, 0, 0, tzinfo=UTC),
+        night,
+        policy=_OTPolicy(),
+        next_shift_window_start=next_shift_window_start,
+    ) is True
+    # 08:30 D+1 IST (03:00 D+1 UTC): beyond the clamped window -> not claimed by D (stays for D+1).
+    assert punch_claimed_by_shift(
+        datetime(2026, 11, 21, 3, 0, 0, tzinfo=UTC),
+        night,
+        policy=_OTPolicy(),
+        next_shift_window_start=next_shift_window_start,
+    ) is False
+    # No policy -> no OT extension, original behaviour preserved (BR-ATT-01 window tests).
+    # 06:00 IST D+1 = 00:30 UTC D+1 (inside window); 09:00 IST D+1 = 03:30 UTC D+1 (outside).
+    assert punch_claimed_by_shift(datetime(2026, 11, 21, 0, 30, 0, tzinfo=UTC), night) is True
+    assert punch_claimed_by_shift(datetime(2026, 11, 21, 3, 30, 0, tzinfo=UTC), night) is False
+
+
+def test_punch_claimed_by_shift_day_shift_claims_post_midnight_ot():
+    """Day shift 09:00-18:00 with OT policy claims a post-midnight OT punch.
+
+    Verifies that the date check in punch_claimed_by_shift is performed after
+    OT extension and clamp, so a normal day shift can claim a post-midnight OT punch.
+
+    Pattern follows test_pairing_cross_midnight_ot_window: punch_time is UTC but
+    represents the IST local time (IST = UTC+5:30, so subtract 5:30 to get UTC).
+    """
+    d = date(2026, 11, 20)
+    day = ShiftInstanceContract(
+        calendar_date=d,
+        shift_type="FIXED",
+        sessions=[
+            SessionWindow(
+                session_order=1,
+                start_time=time(9, 0),
+                end_time=time(18, 0),
+                pre_window_minutes=60,
+                post_window_minutes=120,
+                min_presence_ratio=0.50,
+            )
+        ],
+    )
+    # D+1's shift starts 09:00 IST -> its pre-window starts at 08:00 IST = 02:30 UTC on D+1.
+    next_shift_window_start = datetime(2026, 11, 21, 2, 30, 0, tzinfo=UTC)
+
+    # 00:30 D+1 IST = 19:00 UTC D (since 00:30 IST = 00:30 - 5:30 = -05:00 UTC = 19:00 UTC previous day).
+    # With OT policy: window_end extends to 02:00 IST D+1 = 20:30 UTC D, clamped to 02:30 UTC D+1 (08:00 IST).
+    # The punch at 19:00 UTC D falls within [02:30 UTC D, 02:30 UTC D+1].
+    assert (
+        punch_claimed_by_shift(
+            datetime(2026, 11, 20, 19, 0, 0, tzinfo=UTC),  # 00:30 IST D+1
+            day,
+            policy=_OTPolicy(),
+            next_shift_window_start=next_shift_window_start,
+        )
+        is True
+    )
+
+    # 08:30 D+1 IST = 03:00 UTC D+1: beyond the clamped window (02:30 UTC D+1) -> not claimed by D.
+    assert (
+        punch_claimed_by_shift(
+            datetime(2026, 11, 21, 3, 0, 0, tzinfo=UTC),  # 08:30 IST D+1
+            day,
+            policy=_OTPolicy(),
+            next_shift_window_start=next_shift_window_start,
+        )
+        is False
+    )
+
+    # Without policy -> no OT extension; window_end = 14:30 UTC D, punch at 19:00 UTC D is outside.
+    assert (
+        punch_claimed_by_shift(datetime(2026, 11, 20, 19, 0, 0, tzinfo=UTC), day)
+        is False
+    )
+
+
+@pytest.mark.asyncio
+async def test_cross_midnight_overtime_claimed_by_day_d_not_d1(seeded_tenants: tuple[Tenant, Tenant]):
+    """End-to-end: a late OT punch after midnight IST is credited to the overnight
+    shift D (worked + OT) and is NOT re-attributed to D+1 (which then has no punches)."""
+    tenant, _ = seeded_tenants
+
+    async with SessionLocal() as session:
+        await set_tenant(session, tenant.id)
+        branch = await session.scalar(select(Branch).where(Branch.tenant_id == tenant.id))
+        assert branch is not None
+
+        emp_id = uuid4()
+        session.add(
+            Employee(
+                id=emp_id,
+                tenant_id=tenant.id,
+                branch_id=branch.id,
+                employee_code=f"OTX_{uuid4().hex[:6]}",
+                full_name="Cross Midnight OT",
+                date_of_joining=date(2026, 1, 1),
+                is_active=True,
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
+            )
+        )
+
+        # Insert the policy directly (unique code per run) so the test is repeatable
+        # regardless of policies left in the DB by other test modules.
+        pol_id = uuid4()
+        now = datetime.now(UTC)
+        session.add(
+            PolicyMaster(
+                id=pol_id,
+                tenant_id=tenant.id,
+                code=f"OTX_{uuid4().hex[:6].upper()}",
+                name="Cross Midnight OT Policy",
+                allow_overtime=True,
+                ot_multiplier=Decimal("2.25"),
+                max_ot_minutes_per_day=999,
+                ot_minimum_minutes=30,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        employee = await session.get(Employee, emp_id)
+        employee.policy_id = pol_id
+
+        now = datetime.now(UTC)
+        d = date(2026, 11, 20)
+        d1 = date(2026, 11, 21)
+        session.add(
+            DatedShiftInstance(
+                id=uuid4(),
+                tenant_id=tenant.id,
+                employee_id=emp_id,
+                calendar_date=d,
+                status="SCHEDULED",
+                resolution_mode="DIRECT_ASSIGNMENT",
+                sessions=[
+                    {
+                        "session_order": 1,
+                        "start_time": "22:00:00",
+                        "end_time": "06:00:00",
+                        "is_overnight": True,
+                        "pre_window_minutes": 60,
+                        "post_window_minutes": 60,
+                        "min_presence_ratio": 0.5,
+                        "break_duration_minutes": 0,
+                    }
+                ],
+                is_published=True,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.add(
+            DatedShiftInstance(
+                id=uuid4(),
+                tenant_id=tenant.id,
+                employee_id=emp_id,
+                calendar_date=d1,
+                status="SCHEDULED",
+                resolution_mode="DIRECT_ASSIGNMENT",
+                sessions=[
+                    {
+                        "session_order": 1,
+                        "start_time": "09:00:00",
+                        "end_time": "18:00:00",
+                        "is_overnight": False,
+                        "pre_window_minutes": 60,
+                        "post_window_minutes": 60,
+                        "min_presence_ratio": 0.5,
+                        "break_duration_minutes": 0,
+                    }
+                ],
+                is_published=True,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+
+        env_id = uuid4()
+        session.add(
+            RawEnvelope(
+                id=env_id,
+                tenant_id=tenant.id,
+                source="TEST",
+                raw_payload={},
+                payload_hash=f"hash_otx_{uuid4().hex[:8]}",
+                received_at=datetime.now(UTC),
+            )
+        )
+        await session.flush()
+        # In at 22:00 D IST (16:30 D UTC), out at 07:30 D+1 IST (02:00 D+1 UTC) -> 90 min OT.
+        for pt in [
+            datetime(2026, 11, 20, 16, 30, 0, tzinfo=UTC),
+            datetime(2026, 11, 21, 2, 0, 0, tzinfo=UTC),
+        ]:
+            session.add(
+                PunchEvent(
+                    id=uuid4(),
+                    tenant_id=tenant.id,
+                    raw_envelope_id=env_id,
+                    employee_id=emp_id,
+                    punch_time=pt,
+                    source="TEST",
+                    status="ACTIVE",
+                    created_at=datetime.now(UTC),
+                )
+            )
+        await session.commit()
+
+        await set_tenant(session, tenant.id)
+
+        rec_d, _ = await calculate_and_save_daily_attendance(
+            session=session, tenant_id=tenant.id, employee_id=emp_id, calendar_date=d
+        )
+        await session.commit()
+        assert rec_d.worked_duration_minutes == 570  # 16:30 -> 02:00 next day = 9h30m
+        assert rec_d.overtime_minutes == 90  # 570 - 480 scheduled
+        assert rec_d.status == "PRESENT"
+
+        # set_tenant is SET LOCAL and resets on commit; re-set before evaluating D+1.
+        await set_tenant(session, tenant.id)
+        rec_d1, _ = await calculate_and_save_daily_attendance(
+            session=session, tenant_id=tenant.id, employee_id=emp_id, calendar_date=d1
+        )
+        await session.commit()
+        # The 07:30 D+1 punch was claimed by D's overnight shift, so D+1 has no punches.
+        assert rec_d1.status == "ABSENT"
+        assert rec_d1.worked_duration_minutes == 0

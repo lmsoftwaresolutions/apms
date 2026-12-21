@@ -90,8 +90,18 @@ async def newest_active_punch_created_at(
     employee_id: UUID,
     calendar_date: date,
 ) -> datetime | None:
+    """Newest active punch created_at for a day's punch window.
+
+    The window spans the calendar date plus an overnight margin so that late
+    overtime punches arriving after midnight IST -- within the shift's extended
+    overtime ingestion window -- are still detected and trigger re-evaluation.
+    """
     start = datetime.combine(calendar_date, time(0, 0), tzinfo=UTC) - timedelta(hours=6)
-    end = datetime.combine(calendar_date, time(23, 59, 59), tzinfo=UTC) + timedelta(hours=14)
+    end = (
+        datetime.combine(calendar_date, time(23, 59, 59), tzinfo=UTC)
+        + timedelta(hours=14)
+        + timedelta(minutes=480)  # cover the default max overtime window past midnight
+    )
     stmt = select(func.max(PunchEvent.created_at)).where(
         PunchEvent.tenant_id == tenant_id,
         PunchEvent.employee_id == employee_id,

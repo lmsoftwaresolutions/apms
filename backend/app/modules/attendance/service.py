@@ -11,6 +11,7 @@ from app.models.punch import PunchEvent
 from app.modules.attendance.calendar_pay import apply_unpaid_calendar
 from app.modules.attendance.engine.contracts import SessionWindow, ShiftInstanceContract
 from app.modules.attendance.engine.pairing import (
+    _combine_date_time_utc,
     pair_punches_for_shift,
     post_duty_rest_dates,
     punch_claimed_by_shift,
@@ -223,6 +224,28 @@ async def calculate_and_save_daily_attendance(
 
     cover = await _post_duty_cover(session, tenant_id, employee_id, calendar_date)
 
+    # Resolve the next shift's first session window_start so an overtime ingestion
+    # window never reaches into the next shift's pre-window.
+    #   - claim window (earlier shifts claiming this day's punches): this day's own
+    #     first session window_start.
+    #   - pairing window (this day's last session OT extension): the next day's first
+    #     session window_start.
+    claim_next_shift_window_start = None
+    pairing_next_shift_window_start = None
+    if (
+        not shift_contract.is_rest_day
+        and not shift_contract.is_cancelled_paid
+        and shift_contract.sessions
+    ):
+        first_session = min(shift_contract.sessions, key=lambda s: s.session_order)
+        claim_next_shift_window_start = _combine_date_time_utc(
+            shift_contract.calendar_date, first_session.start_time
+        ) - timedelta(minutes=first_session.pre_window_minutes)
+    if cover is None:
+        pairing_next_shift_window_start = await _next_shift_window_start(
+            session, tenant_id, employee_id, calendar_date + timedelta(days=1)
+        )
+
     # 1. Fetch punches for the calendar date, overnight margin, and any continuous tour
     extra_hours = 0 if cover is not None else (shift_contract.continuous_duty_hours or 0)
     start_search, end_search = punch_search_window(calendar_date, extra_hours)
@@ -236,10 +259,18 @@ async def calculate_and_save_daily_attendance(
             end_time=end_search,
         )
     )
-    punches = await _drop_punches_claimed_by_earlier_shift(session, tenant_id, employee_id, calendar_date, punches)
+    punches = await _drop_punches_claimed_by_earlier_shift(
+        session, tenant_id, employee_id, calendar_date, punches,
+        next_shift_window_start=claim_next_shift_window_start,
+    )
 
     # 2. Pair punches chronologically (BR-ATT-01, N65)
-    pairing = pair_punches_for_shift(shift_contract, [] if cover is not None else punches, policy=effective_policy)
+    pairing = pair_punches_for_shift(
+        shift_contract,
+        [] if cover is not None else punches,
+        policy=effective_policy,
+        next_shift_window_start=pairing_next_shift_window_start,
+    )
 
     # 3. Rollup decisions (N66a, N66b, Q4, BR-ATT-17, BR-OTC-01)
     if cover is not None:
@@ -687,6 +718,53 @@ def _contract_from_roster(instance: Any, template: Any) -> ShiftInstanceContract
     )
 
 
+async def _employee_active_policy(
+    session: AsyncSession, tenant_id: UUID, employee_id: UUID
+) -> object | None:
+    """Resolve the employee's active policy, if any, that decides the day.
+
+    Returns None when the employee has no policy or the policy is deleted/inactive.
+    """
+    from app.modules.employees.repository import get_employee_by_id
+    from app.modules.policies.repository import get_policy
+
+    employee = await get_employee_by_id(session, tenant_id, employee_id)
+    if employee is None or employee.policy_id is None:
+        return None
+    policy = await get_policy(session, tenant_id, employee.policy_id)
+    return policy if _policy_decides_day(policy) else None
+
+
+async def _next_shift_window_start(
+    session: AsyncSession, tenant_id: UUID, employee_id: UUID, target_date: date
+) -> datetime | None:
+    """First scheduled session's window_start on target_date, else None.
+
+    Returns None when the date is unscheduled, a rest day, or cancelled/paid. This is
+    used to clamp an earlier shift's overtime ingestion window so it never reaches
+    into the next shift's own pre-window.
+    """
+    from app.modules.roster.repository import get_dated_shift_instance_by_employee_and_date
+
+    instance = await get_dated_shift_instance_by_employee_and_date(
+        session, tenant_id, employee_id, target_date, published_only=True
+    )
+    if instance is None:
+        return None
+    if instance.is_rest_day or instance.status == "REST_DAY" or instance.status == "CANCELLED_PAID":
+        return None
+    if not instance.sessions:
+        return None
+    first = min(instance.sessions, key=lambda item: item.get("session_order", 1))
+    start_value = first.get("start_time")
+    if not isinstance(start_value, str):
+        return None
+    start_time = time.fromisoformat(start_value)
+    pre_value = first.get("pre_window_minutes", 60)
+    pre_minutes = int(pre_value) if pre_value is not None else 60
+    return _combine_date_time_utc(target_date, start_time) - timedelta(minutes=pre_minutes)
+
+
 async def _earlier_contracts(
     session: AsyncSession, tenant_id: UUID, employee_id: UUID, calendar_date: date
 ) -> list[ShiftInstanceContract]:
@@ -694,6 +772,7 @@ async def _earlier_contracts(
     from app.modules.shifts.repository import get_shift_template_by_id
 
     found: list[ShiftInstanceContract] = []
+    policy = await _employee_active_policy(session, tenant_id, employee_id)
     for days_back in range(1, 4):
         instance = await get_dated_shift_instance_by_employee_and_date(
             session,
@@ -707,6 +786,7 @@ async def _earlier_contracts(
         template = await get_shift_template_by_id(session, tenant_id, instance.shift_template_id)
         contract = _contract_from_roster(instance, template)
         if contract is not None and contract.sessions:
+            contract.policy = policy
             found.append(contract)
     return found
 
@@ -732,11 +812,24 @@ async def _drop_punches_claimed_by_earlier_shift(
     employee_id: UUID,
     calendar_date: date,
     punches: list[PunchEvent],
+    next_shift_window_start: datetime | None = None,
 ) -> list[PunchEvent]:
     earlier = await _earlier_contracts(session, tenant_id, employee_id, calendar_date)
     if not earlier:
         return punches
-    return [punch for punch in punches if not any(punch_claimed_by_shift(punch.punch_time, shift) for shift in earlier)]
+    return [
+        punch
+        for punch in punches
+        if not any(
+            punch_claimed_by_shift(
+                punch.punch_time,
+                shift,
+                policy=shift.policy,
+                next_shift_window_start=next_shift_window_start,
+            )
+            for shift in earlier
+        )
+    ]
 
 
 async def _write_post_duty_rest_days(

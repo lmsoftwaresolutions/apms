@@ -84,12 +84,24 @@ def shift_span_end(shift: ShiftInstanceContract) -> datetime | None:
     return _combine_date_time_utc(shift.calendar_date, last.end_time, is_next_day=overnight)
 
 
-def punch_claimed_by_shift(punch_time: datetime, shift: ShiftInstanceContract) -> bool:
-    """True when this punch belongs to an earlier tour that crosses into this calendar date."""
+def punch_claimed_by_shift(
+    punch_time: datetime,
+    shift: ShiftInstanceContract,
+    policy: object | None = None,
+    next_shift_window_start: datetime | None = None,
+) -> bool:
+    """True when this punch belongs to an earlier tour that crosses into this calendar date.
+
+    When the shift's span crosses midnight IST into D+1 and a policy allows overtime,
+    the claim window is extended past the post window (matching the OT extension used
+    in pair_punches_for_shift) so late OT punches are claimed by the earlier shift and
+    not re-attributed to D+1. The window is clamped to next_shift_window_start so it
+    never reaches into the next shift's own pre-window.
+    """
     if shift.is_rest_day or shift.is_cancelled_paid or not shift.sessions:
         return False
     end = shift_span_end(shift)
-    if end is None or end.astimezone(IST).date() <= shift.calendar_date:
+    if end is None:
         return False
     first = shift.sessions[0]
     last = shift.sessions[-1]
@@ -97,6 +109,21 @@ def punch_claimed_by_shift(punch_time: datetime, shift: ShiftInstanceContract) -
         minutes=first.pre_window_minutes
     )
     window_end = end + timedelta(minutes=last.post_window_minutes)
+
+    # Extended OT window for a shift that crosses midnight IST into D+1.
+    pol = policy or getattr(shift, "policy", None)
+    if pol is not None and getattr(pol, "allow_overtime", True):
+        max_ot = getattr(pol, "max_ot_minutes_per_day", None)
+        max_ot = 480 if max_ot is None else int(max_ot)
+        window_end = end + timedelta(minutes=max(last.post_window_minutes, max_ot))
+        if next_shift_window_start is not None:
+            window_end = min(window_end, next_shift_window_start)
+
+    # Date check must come after OT extension and clamp, so a day shift can
+    # still claim a post-midnight OT punch (window_end may extend into D+1).
+    if end is None or window_end.astimezone(IST).date() <= shift.calendar_date:
+        return False
+
     moment = punch_time.astimezone(UTC)
     return window_start <= moment <= window_end
 
@@ -142,6 +169,7 @@ def pair_punches_for_shift(
     shift: ShiftInstanceContract,
     punches: list[PunchEvent],
     policy: object | None = None,
+    next_shift_window_start: datetime | None = None,
 ) -> DailyPairingResult:
     cal_date = shift.calendar_date
     result = DailyPairingResult(
@@ -197,6 +225,19 @@ def pair_punches_for_shift(
         # Session Ingestion Window: [T_start - W_pre, T_end + W_post] (BR-ATT-01)
         win_start = sched_start_utc - timedelta(minutes=s.pre_window_minutes)
         win_end = sched_end_utc + timedelta(minutes=s.post_window_minutes)
+
+        # Policy-driven overtime: for the LAST session only, if a policy is present
+        # and overtime is allowed, extend the ingestion window past the post window so
+        # late OT punches (e.g. worked beyond scheduled end) are still matched to this
+        # shift. The window is clamped so it never reaches into the next shift's
+        # pre-window (next_shift_window_start).
+        is_last_session = idx + 1 == len(sorted_sessions)
+        if is_last_session and pol is not None and getattr(pol, "allow_overtime", True):
+            max_ot = getattr(pol, "max_ot_minutes_per_day", None)
+            max_ot = 480 if max_ot is None else int(max_ot)
+            win_end = sched_end_utc + timedelta(minutes=max(s.post_window_minutes, max_ot))
+            if next_shift_window_start is not None:
+                win_end = min(win_end, next_shift_window_start)
 
         next_start = None
         if idx + 1 < len(sorted_sessions):
