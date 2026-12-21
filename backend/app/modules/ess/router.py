@@ -186,6 +186,17 @@ async def calendar(
         start_date=start_date,
         end_date=end_date,
     )
+    published_dates = {
+        inst.calendar_date
+        for inst in await list_dated_shift_instances(
+            session,
+            current.tenant_id,
+            employee_id=emp.id,
+            start_date=start_date,
+            end_date=end_date,
+            published_only=True,
+        )
+    }
     return [
         {
             "calendar_date": row.calendar_date.isoformat(),
@@ -195,6 +206,7 @@ async def calendar(
             "anomaly_code": row.anomaly_code,
         }
         for row in records
+        if row.calendar_date in published_dates
     ]
 
 

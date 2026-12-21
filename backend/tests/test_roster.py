@@ -1,5 +1,5 @@
 from datetime import UTC, date, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -10,6 +10,7 @@ from app.core.database import MigrateSession, SessionLocal, set_tenant
 from app.core.errors import ProblemError
 from app.main import app
 from app.modules.attendance.service import calculate_and_save_daily_attendance
+from app.models.attendance import AttendanceDailyRecord
 from app.models.branch import Branch
 from app.models.employee import Employee
 from app.models.iam import Tenant
@@ -1010,4 +1011,319 @@ async def test_roster_publish_unpublish_workflow(seeded_tenants: tuple[Tenant, T
         )
         assert shown_shifts.status_code == 200, shown_shifts.text
         assert len(shown_shifts.json()) == 1
+
+
+@pytest.mark.asyncio
+async def test_override_cancel_draft_shift_no_422(seeded_tenants: tuple[Tenant, Tenant]) -> None:
+    """Overriding or cancelling a draft (unpublished) shift must succeed, not 422."""
+    tenant_a, _ = seeded_tenants
+    transport = ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        login_resp = await client.post(
+            "/api/v1/auth/login",
+            json={"email": "admin@northmill.example", "password": "ChangeMe-Admin-1"},
+        )
+        headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+        async with SessionLocal() as session:
+            await set_tenant(session, tenant_a.id)
+            branch = await session.scalar(select(Branch).where(Branch.tenant_id == tenant_a.id))
+            assert branch is not None
+            emp_id = uuid4()
+            session.add(
+                Employee(
+                    id=emp_id,
+                    tenant_id=tenant_a.id,
+                    branch_id=branch.id,
+                    employee_code=f"DRAFT_{uuid4().hex[:6].upper()}",
+                    full_name="Draft Shift Employee",
+                    date_of_joining=date(2026, 1, 1),
+                    is_active=True,
+                    created_at=datetime.now(UTC),
+                    updated_at=datetime.now(UTC),
+                )
+            )
+            await session.commit()
+
+        tpl_resp = await client.post(
+            "/api/v1/shifts/templates",
+            headers={**headers, "Idempotency-Key": str(uuid4())},
+            json={
+                "code": f"DRAFT_{uuid4().hex[:6].upper()}",
+                "name": "Draft Template",
+                "sessions": [{"session_order": 1, "start_time": "09:00:00", "end_time": "18:00:00"}],
+            },
+        )
+        assert tpl_resp.status_code == 201
+        template_id = tpl_resp.json()["id"]
+
+        # Materialize a single day as a draft (is_published=False).
+        cal = date(2026, 12, 20)
+        mat_resp = await client.post(
+            "/api/v1/roster/materialize",
+            headers=headers,
+            json={
+                "employee_ids": [str(emp_id)],
+                "start_date": cal.isoformat(),
+                "days": 1,
+                "shift_template_id": template_id,
+            },
+        )
+        assert mat_resp.status_code == 201, mat_resp.text
+
+        inst_resp = await client.get(
+            f"/api/v1/roster/instances?employee_id={emp_id}&start_date={cal.isoformat()}&end_date={cal.isoformat()}",
+            headers=headers,
+        )
+        assert inst_resp.status_code == 200
+        inst_id = inst_resp.json()[0]["id"]
+        assert inst_resp.json()[0]["is_published"] is False
+
+        # Override the draft -> must succeed (no 422 from calculate_and_save_daily_attendance).
+        ovr_resp = await client.put(
+            f"/api/v1/roster/instances/{inst_id}/override",
+            headers=headers,
+            json={
+                "shift_template_id": template_id,
+                "is_rest_day": True,
+                "reason": "Draft override must not 422",
+            },
+        )
+        assert ovr_resp.status_code == 200, ovr_resp.text
+        assert ovr_resp.json()["is_adhoc_modified"] is True
+
+        # Cancel the draft -> must succeed (no 422).
+        canc_resp = await client.put(
+            f"/api/v1/roster/instances/{inst_id}/cancel",
+            headers=headers,
+            json={"reason": "Draft cancel must not 422"},
+        )
+        assert canc_resp.status_code == 200, canc_resp.text
+        assert canc_resp.json()["status"] == "CANCELLED_PAID"
+
+
+@pytest.mark.asyncio
+async def test_override_future_published_shift_no_attendance_record(
+    seeded_tenants: tuple[Tenant, Tenant],
+) -> None:
+    """Overriding a future published shift must not create an AttendanceDailyRecord."""
+    tenant_a, _ = seeded_tenants
+    transport = ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        login_resp = await client.post(
+            "/api/v1/auth/login",
+            json={"email": "admin@northmill.example", "password": "ChangeMe-Admin-1"},
+        )
+        headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+        async with SessionLocal() as session:
+            await set_tenant(session, tenant_a.id)
+            branch = await session.scalar(select(Branch).where(Branch.tenant_id == tenant_a.id))
+            assert branch is not None
+            emp_id = uuid4()
+            session.add(
+                Employee(
+                    id=emp_id,
+                    tenant_id=tenant_a.id,
+                    branch_id=branch.id,
+                    employee_code=f"FUT_{uuid4().hex[:6].upper()}",
+                    full_name="Future Shift Employee",
+                    date_of_joining=date(2026, 1, 1),
+                    is_active=True,
+                    created_at=datetime.now(UTC),
+                    updated_at=datetime.now(UTC),
+                )
+            )
+            await session.commit()
+
+        tpl_resp = await client.post(
+            "/api/v1/shifts/templates",
+            headers={**headers, "Idempotency-Key": str(uuid4())},
+            json={
+                "code": f"FUT_{uuid4().hex[:6].upper()}",
+                "name": "Future Template",
+                "sessions": [{"session_order": 1, "start_time": "09:00:00", "end_time": "18:00:00"}],
+            },
+        )
+        assert tpl_resp.status_code == 201
+        template_id = tpl_resp.json()["id"]
+
+        # Materialize a FUTURE day (after ist_today) and publish it.
+        future = date(2027, 1, 15)
+        mat_resp = await client.post(
+            "/api/v1/roster/materialize",
+            headers=headers,
+            json={
+                "employee_ids": [str(emp_id)],
+                "start_date": future.isoformat(),
+                "days": 1,
+                "shift_template_id": template_id,
+            },
+        )
+        assert mat_resp.status_code == 201, mat_resp.text
+
+        inst_resp = await client.get(
+            f"/api/v1/roster/instances?employee_id={emp_id}&start_date={future.isoformat()}&end_date={future.isoformat()}",
+            headers=headers,
+        )
+        assert inst_resp.status_code == 200
+        inst_id = inst_resp.json()[0]["id"]
+
+        pub_resp = await client.post(
+            "/api/v1/roster/publish",
+            headers=headers,
+            json={
+                "start_date": future.isoformat(),
+                "end_date": future.isoformat(),
+                "employee_ids": [str(emp_id)],
+            },
+        )
+        assert pub_resp.status_code == 200, pub_resp.text
+
+        # Override the future published shift -> 200, but no attendance record may be created.
+        ovr_resp = await client.put(
+            f"/api/v1/roster/instances/{inst_id}/override",
+            headers=headers,
+            json={
+                "shift_template_id": template_id,
+                "is_rest_day": True,
+                "reason": "Future override should not create attendance",
+            },
+        )
+        assert ovr_resp.status_code == 200, ovr_resp.text
+
+        async with SessionLocal() as session:
+            await set_tenant(session, tenant_a.id)
+            record = await session.scalar(
+                select(AttendanceDailyRecord).where(
+                    AttendanceDailyRecord.tenant_id == tenant_a.id,
+                    AttendanceDailyRecord.employee_id == emp_id,
+                    AttendanceDailyRecord.calendar_date == future,
+                )
+            )
+            assert record is None
+
+
+@pytest.mark.asyncio
+async def test_unpublish_hides_attendance_from_ess_calendar(
+    seeded_tenants: tuple[Tenant, Tenant],
+) -> None:
+    """Unpublishing a roster hides its attendance records from /api/v1/ess/calendar."""
+    tenant_a, _ = seeded_tenants
+    transport = ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        login_resp = await client.post(
+            "/api/v1/auth/login",
+            json={"email": "admin@northmill.example", "password": "ChangeMe-Admin-1"},
+        )
+        headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+        # Use the seeded EMP001, which worker1 is linked to for ESS access.
+        people = await client.get("/api/v1/employees", headers=headers)
+        assert people.status_code == 200
+        emp001 = next(row for row in people.json() if row["employee_code"] == "EMP001")
+        emp_id = emp001["id"]
+
+        tpl_resp = await client.post(
+            "/api/v1/shifts/templates",
+            headers={**headers, "Idempotency-Key": str(uuid4())},
+            json={
+                "code": f"ESSCAL_{uuid4().hex[:6].upper()}",
+                "name": "ESS Calendar Template",
+                "sessions": [{"session_order": 1, "start_time": "09:00:00", "end_time": "17:00:00"}],
+            },
+        )
+        assert tpl_resp.status_code == 201
+        template_id = tpl_resp.json()["id"]
+
+        # A date at-or-before IST today so the override will evaluate attendance.
+        cal = date(2026, 12, 20)
+        mat_resp = await client.post(
+            "/api/v1/roster/materialize",
+            headers=headers,
+            json={
+                "employee_ids": [emp_id],
+                "start_date": cal.isoformat(),
+                "days": 1,
+                "shift_template_id": template_id,
+            },
+        )
+        assert mat_resp.status_code == 201, mat_resp.text
+
+        inst_resp = await client.get(
+            f"/api/v1/roster/instances?employee_id={emp_id}&start_date={cal.isoformat()}&end_date={cal.isoformat()}",
+            headers=headers,
+        )
+        assert inst_resp.status_code == 200
+        inst_id = inst_resp.json()[0]["id"]
+
+        # Publish -> the instance becomes visible to ESS.
+        pub_resp = await client.post(
+            "/api/v1/roster/publish",
+            headers=headers,
+            json={
+                "start_date": cal.isoformat(),
+                "end_date": cal.isoformat(),
+                "employee_ids": [emp_id],
+            },
+        )
+        assert pub_resp.status_code == 200, pub_resp.text
+
+        # Override (published and <= today) -> creates an AttendanceDailyRecord.
+        ovr_resp = await client.put(
+            f"/api/v1/roster/instances/{inst_id}/override",
+            headers=headers,
+            json={
+                "shift_template_id": template_id,
+                "is_rest_day": True,
+                "reason": "Create attendance record for ESS calendar",
+            },
+        )
+        assert ovr_resp.status_code == 200, ovr_resp.text
+
+        async with SessionLocal() as session:
+            await set_tenant(session, tenant_a.id)
+            record = await session.scalar(
+                select(AttendanceDailyRecord).where(
+                    AttendanceDailyRecord.tenant_id == tenant_a.id,
+                    AttendanceDailyRecord.employee_id == UUID(emp_id),
+                    AttendanceDailyRecord.calendar_date == cal,
+                )
+            )
+            assert record is not None
+
+        # Worker (ESS) calendar shows the record while the roster is published.
+        worker_login = await client.post(
+            "/api/v1/auth/login",
+            json={"email": "worker1@northmill.example", "password": "ChangeMe-Worker-1"},
+        )
+        assert worker_login.status_code == 200, worker_login.text
+        worker_headers = {"Authorization": f"Bearer {worker_login.json()['access_token']}"}
+
+        cal_resp = await client.get(
+            f"/api/v1/ess/calendar?start_date={cal.isoformat()}&end_date={cal.isoformat()}",
+            headers=worker_headers,
+        )
+        assert cal_resp.status_code == 200, cal_resp.text
+        assert any(row["calendar_date"] == cal.isoformat() for row in cal_resp.json())
+
+        # Unpublish -> the attendance record must be hidden from ESS calendar.
+        unp_resp = await client.post(
+            "/api/v1/roster/unpublish",
+            headers=headers,
+            json={
+                "start_date": cal.isoformat(),
+                "end_date": cal.isoformat(),
+                "employee_ids": [emp_id],
+            },
+        )
+        assert unp_resp.status_code == 200, unp_resp.text
+        assert unp_resp.json()["is_published"] is False
+
+        cal_resp2 = await client.get(
+            f"/api/v1/ess/calendar?start_date={cal.isoformat()}&end_date={cal.isoformat()}",
+            headers=worker_headers,
+        )
+        assert cal_resp2.status_code == 200, cal_resp2.text
+        assert all(row["calendar_date"] != cal.isoformat() for row in cal_resp2.json())
 

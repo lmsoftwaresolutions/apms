@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ProblemError
+from app.core.time import ist_today
 from app.models.employee import Employee
 from app.models.roster import DatedShiftInstance, RosterPattern
 from app.models.shift import ShiftTemplate
@@ -487,14 +488,18 @@ async def override_shift_instance(
 
     saved = await save_dated_shift_instance(session, tenant_id, instance)
 
-    from app.modules.attendance.service import calculate_and_save_daily_attendance
+    # Only evaluate attendance for published, non-future instances.
+    # Draft shifts must not raise 422 (calculate uses published_only=True), and
+    # future published shifts must not be marked ABSENT ahead of time.
+    if saved.is_published and saved.calendar_date <= ist_today():
+        from app.modules.attendance.service import calculate_and_save_daily_attendance
 
-    await calculate_and_save_daily_attendance(
-        session=session,
-        tenant_id=tenant_id,
-        employee_id=saved.employee_id,
-        calendar_date=saved.calendar_date,
-    )
+        await calculate_and_save_daily_attendance(
+            session=session,
+            tenant_id=tenant_id,
+            employee_id=saved.employee_id,
+            calendar_date=saved.calendar_date,
+        )
 
     await _attach_display_names(session, tenant_id, [saved])
     return DatedShiftInstanceRead.model_validate(saved)
@@ -638,14 +643,18 @@ async def cancel_shift_instance(
 
     saved = await save_dated_shift_instance(session, tenant_id, instance)
 
-    from app.modules.attendance.service import calculate_and_save_daily_attendance
+    # Only evaluate attendance for published, non-future instances.
+    # Draft shifts must not raise 422 (calculate uses published_only=True), and
+    # future published shifts must not be marked ABSENT ahead of time.
+    if saved.is_published and saved.calendar_date <= ist_today():
+        from app.modules.attendance.service import calculate_and_save_daily_attendance
 
-    await calculate_and_save_daily_attendance(
-        session=session,
-        tenant_id=tenant_id,
-        employee_id=saved.employee_id,
-        calendar_date=saved.calendar_date,
-    )
+        await calculate_and_save_daily_attendance(
+            session=session,
+            tenant_id=tenant_id,
+            employee_id=saved.employee_id,
+            calendar_date=saved.calendar_date,
+        )
 
     await _attach_display_names(session, tenant_id, [saved])
     return DatedShiftInstanceRead.model_validate(saved)

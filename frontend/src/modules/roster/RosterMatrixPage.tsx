@@ -251,8 +251,17 @@ export function RosterMatrixPage() {
     null as DatedShiftInstance | null
   );
 
-  // Publish audit: who published the roster and when.
-  const publishedInstance = monthAssigned.find((inst) => inst.is_published);
+  // Publish audit: who published the roster and when (latest published_at wins).
+  const publishedInstance = monthAssigned
+    .filter((inst) => inst.is_published)
+    .reduce(
+      (latest, inst) => {
+        if (!latest) return inst;
+        if (!inst.published_at || !latest.published_at) return latest;
+        return inst.published_at > latest.published_at ? inst : latest;
+      },
+      null as DatedShiftInstance | null
+    );
 
   function formatDateTime(iso: string | null): string {
     if (!iso) return "";
