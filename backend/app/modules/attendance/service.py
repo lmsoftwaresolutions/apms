@@ -914,12 +914,17 @@ def _parse_utc_iso(iso_str: str) -> datetime:
     return dt.astimezone(UTC)
 
 
-def _collect_matched_punch_timestamps(trace: AttendanceExplanationTrace) -> list[datetime]:
+def _collect_matched_punch_timestamps(trace: AttendanceExplanationTrace) -> tuple[list[datetime], list[tuple[datetime, datetime]]]:
     """Collect every punch UTC timestamp referenced by an explanation trace.
 
-    Covers each session's in_punch/out_punch and every pair's in_punch/out_punch.
+    Returns:
+        - matched: list of punch UTC timestamps from sessions and pairs.
+        - session_spans: list of (in_dt, out_dt) tuples from sessions where both in_punch
+          and out_punch are present (excludes split-shift gaps because each session has
+          its own in_punch..out_punch span).
     """
     matched: list[datetime] = []
+    session_spans: list[tuple[datetime, datetime]] = []
     payload = trace.trace_payload or {}
     for session in payload.get("sessions", []) or []:
         for key in ("in_punch", "out_punch"):
@@ -931,13 +936,38 @@ def _collect_matched_punch_timestamps(trace: AttendanceExplanationTrace) -> list
                 value = pair.get(key)
                 if value:
                     matched.append(_parse_utc_iso(value))
-    return matched
+        # Collect session spans where both in_punch and out_punch are present.
+        # Each session has its own in_punch..out_punch span; we exclude gaps between
+        # sessions (split-shift gaps) because those are handled by separate sessions.
+        in_val = session.get("in_punch")
+        out_val = session.get("out_punch")
+        if in_val and out_val:
+            session_spans.append(
+                (_parse_utc_iso(in_val), _parse_utc_iso(out_val))
+            )
+    return matched, session_spans
 
 
-def _is_punch_matched(punch_time: datetime, matched_timestamps: list[datetime]) -> bool:
-    """True when the punch (UTC) matches a traced punch within 1 second."""
+def _is_punch_matched(
+    punch_time: datetime,
+    matched_timestamps: list[datetime],
+    session_spans: list[tuple[datetime, datetime]] | None = None,
+) -> bool:
+    """True when the punch (UTC) matches a traced punch within 1 second.
+
+    Also treats a punch as matched if it falls within any of that employee's
+    session [in_dt - 1s, out_dt + 1s] spans.
+    """
     pt = punch_time.astimezone(UTC)
-    return any(abs((pt - mt).total_seconds()) <= 1 for mt in matched_timestamps)
+    # Match against traced timestamps within 1 second.
+    if any(abs((pt - mt).total_seconds()) <= 1 for mt in matched_timestamps):
+        return True
+    # Match against session spans: punch within [in_dt - 1s, out_dt + 1s].
+    if session_spans is not None:
+        for in_dt, out_dt in session_spans:
+            if in_dt - timedelta(seconds=1) <= pt <= out_dt + timedelta(seconds=1):
+                return True
+    return False
 
 
 def _classify_unassigned_punch(
@@ -978,7 +1008,7 @@ async def list_unassigned_punches(
     """
     # Punch load window: [start_date 00:00 IST, end_date 23:59:59 IST] -> UTC.
     punch_start_utc = datetime.combine(start_date, time(0, 0), tzinfo=IST).astimezone(UTC)
-    punch_end_utc = datetime.combine(end_date, time(23, 59, 59), tzinfo=IST).astimezone(UTC)
+    punch_end_utc = datetime.combine(end_date, time(23, 59, 59, 999999), tzinfo=IST).astimezone(UTC)
 
     # 1. Active punches in the IST date window (newest first).
     punch_rows = (
@@ -1019,11 +1049,15 @@ async def list_unassigned_punches(
     ).all()
 
     matched_by_emp: dict[UUID, list[datetime]] = {}
+    session_spans_by_emp: dict[UUID, list[tuple[datetime, datetime]]] = {}
     evaluated_dates: set[tuple[UUID, date]] = set()
     for trace, _record in trace_rows:
         evaluated_dates.add((trace.employee_id, trace.calendar_date))
-        for mt in _collect_matched_punch_timestamps(trace):
+        timestamps, session_spans = _collect_matched_punch_timestamps(trace)
+        for mt in timestamps:
             matched_by_emp.setdefault(trace.employee_id, []).append(mt)
+        for sp in session_spans:
+            session_spans_by_emp.setdefault(trace.employee_id, []).append(sp)
 
     # 3. Dated shift instances for the extended range (unique per employee-date).
     instance_rows = (
@@ -1080,7 +1114,11 @@ async def list_unassigned_punches(
 
     results: list[UnassignedPunchRead] = []
     for punch in punch_rows:
-        if _is_punch_matched(punch.punch_time, matched_by_emp.get(punch.employee_id, [])):
+        if _is_punch_matched(
+            punch.punch_time,
+            matched_by_emp.get(punch.employee_id, []),
+            session_spans_by_emp.get(punch.employee_id, None),
+        ):
             continue
         emp = employee_map.get(punch.employee_id)
         if emp is None:

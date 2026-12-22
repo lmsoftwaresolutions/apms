@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
+  CalendarClock,
   Clock,
   Download,
   ExternalLink,
@@ -11,6 +12,7 @@ import {
   UserCheck,
   UserX,
   Users,
+  Wrench,
 } from "lucide-react";
 import {
   api,
@@ -20,13 +22,17 @@ import {
   Employee,
   LiveBoard,
   LiveBoardCard,
+  ShiftTemplate,
   UnassignedPunch,
 } from "../../api";
 import { Badge } from "../../components/common/Badge";
 import { Button } from "../../components/common/Button";
 import { EmptyState } from "../../components/common/EmptyState";
 import { LoadingRow } from "../../components/common/Spinner";
+import { useAuth } from "../../context/AuthContext";
 import { formatDuration } from "../shifts/shiftUtils";
+import { FixMissingPunchModal } from "./FixMissingPunchModal";
+import { SwitchShiftModal } from "./SwitchShiftModal";
 import { TraceInspectorModal } from "./TraceInspectorModal";
 
 const BUCKETS = [
@@ -58,6 +64,11 @@ function csvEscape(value: string): string {
 
 export function LiveBoardPage() {
   const navigate = useNavigate();
+  const { can } = useAuth();
+  const canRecalculate = can("attendance.daily.recalculate");
+  const canUpdateRoster = can("roster.instance.update");
+  const canRegularize = can("attendance.regularization.create") || can("attendance.regularization.review");
+  const canApproveReg = can("attendance.regularization.review");
 
   const [activeTab, setActiveTab] = useState<"live" | "anomalies" | "unassigned">("live");
   const [board, setBoard] = useState<LiveBoard | null>(null);
@@ -66,7 +77,12 @@ export function LiveBoardPage() {
   const [dailyRecords, setDailyRecords] = useState<DailyAttendanceRecord[]>([]);
   const [unassignedPunches, setUnassignedPunches] = useState<UnassignedPunch[]>([]);
   const [unassignedReasonFilter, setUnassignedReasonFilter] = useState<string>("ALL");
+  const [actionableOnly, setActionableOnly] = useState(false);
+  const [selectedUnassignedIds, setSelectedUnassignedIds] = useState<Set<string>>(new Set());
+  const [selectedAnomalyIds, setSelectedAnomalyIds] = useState<Set<string>>(new Set());
+  const [bulkRecalculating, setBulkRecalculating] = useState(false);
   const [recalcKey, setRecalcKey] = useState<string | null>(null);
+  const [templates, setTemplates] = useState<ShiftTemplate[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -74,6 +90,7 @@ export function LiveBoardPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  const [flash, setFlash] = useState("");
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(false);
 
@@ -83,8 +100,10 @@ export function LiveBoardPage() {
   const [deptFilter, setDeptFilter] = useState("ALL");
   const [anomalyFilter, setAnomalyFilter] = useState<"ALL" | "NEEDS_REVIEW" | "SINGLE_PUNCH" | "LATE_PENALTY">("ALL");
 
-  // Trace Modal
+  // Resolution Modals
   const [traceRecord, setTraceRecord] = useState<DailyAttendanceRecord | null>(null);
+  const [switchShiftPunch, setSwitchShiftPunch] = useState<UnassignedPunch | null>(null);
+  const [fixPunchRecord, setFixPunchRecord] = useState<DailyAttendanceRecord | null>(null);
 
   const loadData = useCallback(
     async (silent = false) => {
@@ -96,13 +115,14 @@ export function LiveBoardPage() {
       try {
         const end = isoDateDaysAgo(0);
         const start = isoDateDaysAgo(lookbackDays);
-        const [nextBoard, nextDaily, nextUnassigned, nextEmps, nextBranches, nextDepts] = await Promise.all([
+        const [nextBoard, nextDaily, nextUnassigned, nextEmps, nextBranches, nextDepts, nextTpls] = await Promise.all([
           api.liveBoard(),
           api.dailyAttendance({ start_date: start, end_date: end }).catch(() => [] as DailyAttendanceRecord[]),
           api.unassignedPunches({ start_date: start, end_date: end }).catch(() => [] as UnassignedPunch[]),
           api.employeesList({ is_active: true }).catch(() => [] as Employee[]),
           api.branches().catch(() => [] as Branch[]),
           api.departments().catch(() => [] as Department[]),
+          api.shiftTemplates(false).catch(() => [] as ShiftTemplate[]),
         ]);
         setBoard(nextBoard);
         setDailyRecords(nextDaily);
@@ -110,6 +130,9 @@ export function LiveBoardPage() {
         setEmployees(nextEmps);
         setBranches(nextBranches);
         setDepartments(nextDepts);
+        setTemplates(nextTpls);
+        setSelectedUnassignedIds(new Set());
+        setSelectedAnomalyIds(new Set());
         setLastUpdated(new Date());
         setError("");
       } catch (err) {
@@ -233,6 +256,7 @@ export function LiveBoardPage() {
   const filteredUnassigned = useMemo(() => {
     const q = search.trim().toLowerCase();
     return unassignedPunches.filter((p) => {
+      if (actionableOnly && p.reason === "PENDING_EVALUATION") return false;
       if (branchFilter !== "ALL" && p.branch_name !== branchFilter) return false;
       if (deptFilter !== "ALL" && (p.department_name || "") !== deptFilter) return false;
       if (unassignedReasonFilter === "NO_SHIFT") {
@@ -253,7 +277,7 @@ export function LiveBoardPage() {
       }
       return true;
     });
-  }, [unassignedPunches, branchFilter, deptFilter, unassignedReasonFilter, search]);
+  }, [unassignedPunches, actionableOnly, branchFilter, deptFilter, unassignedReasonFilter, search]);
 
   const unassignedCounts = useMemo(() => {
     let noShift = 0;
@@ -270,14 +294,62 @@ export function LiveBoardPage() {
   async function handleRecalculatePunch(p: UnassignedPunch) {
     setRecalcKey(p.punch_id);
     setError("");
+    setFlash("");
     try {
       await api.recalculateAttendance(p.employee_id, p.calendar_date);
+      setFlash(`Recalculated ${p.full_name} for ${p.calendar_date}.`);
       await loadData(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Recalculation failed");
     } finally {
       setRecalcKey(null);
     }
+  }
+
+  async function handleBulkRecalculate() {
+    if (!canRecalculate) return;
+    const targets = new Map<string, { employee_id: string; calendar_date: string }>();
+    if (activeTab === "unassigned") {
+      for (const p of filteredUnassigned) {
+        if (selectedUnassignedIds.has(p.punch_id)) {
+          targets.set(`${p.employee_id}::${p.calendar_date}`, {
+            employee_id: p.employee_id,
+            calendar_date: p.calendar_date,
+          });
+        }
+      }
+    } else if (activeTab === "anomalies") {
+      for (const r of filteredAnomalies) {
+        if (selectedAnomalyIds.has(r.id)) {
+          targets.set(`${r.employee_id}::${r.calendar_date}`, {
+            employee_id: r.employee_id,
+            calendar_date: r.calendar_date,
+          });
+        }
+      }
+    }
+    if (targets.size === 0) return;
+
+    setBulkRecalculating(true);
+    setError("");
+    setFlash("");
+    let ok = 0;
+    let failed = 0;
+    for (const item of targets.values()) {
+      try {
+        await api.recalculateAttendance(item.employee_id, item.calendar_date);
+        ok += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    setBulkRecalculating(false);
+    setFlash(
+      failed === 0
+        ? `Recalculated ${ok} employee-day(s).`
+        : `Recalculated ${ok} employee-day(s); ${failed} failed (e.g. unscheduled).`,
+    );
+    await loadData(true);
   }
 
   function handleExportCsv() {
@@ -649,7 +721,44 @@ export function LiveBoardPage() {
             <option value="30">Last 30 days</option>
           </select>
         )}
+
+        {activeTab === "unassigned" && (
+          <label
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "0.4rem",
+              fontSize: "0.82rem",
+              color: "var(--text-secondary)",
+              cursor: "pointer",
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={actionableOnly}
+              onChange={(e) => setActionableOnly(e.target.checked)}
+            />
+            Actionable only
+          </label>
+        )}
+
+        {canRecalculate &&
+          ((activeTab === "unassigned" && selectedUnassignedIds.size > 0) ||
+            (activeTab === "anomalies" && selectedAnomalyIds.size > 0)) && (
+            <Button
+              variant="primary"
+              size="sm"
+              loading={bulkRecalculating}
+              onClick={() => void handleBulkRecalculate()}
+            >
+              <RefreshCw size={13} style={{ marginRight: "0.3rem" }} />
+              Bulk Recalculate (
+              {activeTab === "unassigned" ? selectedUnassignedIds.size : selectedAnomalyIds.size})
+            </Button>
+          )}
       </div>
+
+      {flash ? <div className="alert alert-success">{flash}</div> : null}
 
       {/* Table Content */}
       {error ? (
@@ -705,6 +814,25 @@ export function LiveBoardPage() {
             <table className="data-table">
               <thead>
                 <tr>
+                  {canRecalculate && (
+                    <th style={{ width: 34 }}>
+                      <input
+                        type="checkbox"
+                        aria-label="Select all unassigned punches"
+                        checked={
+                          filteredUnassigned.length > 0 &&
+                          filteredUnassigned.every((p) => selectedUnassignedIds.has(p.punch_id))
+                        }
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedUnassignedIds(new Set(filteredUnassigned.map((p) => p.punch_id)));
+                          } else {
+                            setSelectedUnassignedIds(new Set());
+                          }
+                        }}
+                      />
+                    </th>
+                  )}
                   <th>Punch Time (IST)</th>
                   <th>Employee</th>
                   <th>Branch / Dept</th>
@@ -716,6 +844,22 @@ export function LiveBoardPage() {
               <tbody>
                 {filteredUnassigned.map((p) => (
                   <tr key={p.punch_id}>
+                    {canRecalculate && (
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={selectedUnassignedIds.has(p.punch_id)}
+                          onChange={(e) => {
+                            setSelectedUnassignedIds((prev) => {
+                              const next = new Set(prev);
+                              if (e.target.checked) next.add(p.punch_id);
+                              else next.delete(p.punch_id);
+                              return next;
+                            });
+                          }}
+                        />
+                      </td>
+                    )}
                     <td style={{ fontFamily: "var(--font-mono)", fontSize: "0.82rem", whiteSpace: "nowrap" }}>
                       <div>{p.calendar_date}</div>
                       <div style={{ color: "var(--text-muted)", fontSize: "0.76rem" }}>
@@ -761,19 +905,31 @@ export function LiveBoardPage() {
                     </td>
                     <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                       <div style={{ display: "inline-flex", gap: "0.4rem" }}>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => void handleRecalculatePunch(p)}
-                          disabled={recalcKey === p.punch_id}
-                        >
-                          <RefreshCw
-                            size={13}
-                            className={recalcKey === p.punch_id ? "animate-spin" : ""}
-                            style={{ marginRight: "0.3rem" }}
-                          />
-                          Recalculate
-                        </Button>
+                        {canUpdateRoster && canRecalculate && p.reason !== "PENDING_EVALUATION" && (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => setSwitchShiftPunch(p)}
+                          >
+                            <CalendarClock size={13} style={{ marginRight: "0.3rem" }} />
+                            Switch Shift
+                          </Button>
+                        )}
+                        {canRecalculate && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => void handleRecalculatePunch(p)}
+                            disabled={recalcKey === p.punch_id}
+                          >
+                            <RefreshCw
+                              size={13}
+                              className={recalcKey === p.punch_id ? "animate-spin" : ""}
+                              style={{ marginRight: "0.3rem" }}
+                            />
+                            Recalculate
+                          </Button>
+                        )}
                         <Button
                           variant="ghost"
                           size="sm"
@@ -801,6 +957,25 @@ export function LiveBoardPage() {
           <table className="data-table">
             <thead>
               <tr>
+                {canRecalculate && (
+                  <th style={{ width: 34 }}>
+                    <input
+                      type="checkbox"
+                      aria-label="Select all attendance anomalies"
+                      checked={
+                        filteredAnomalies.length > 0 &&
+                        filteredAnomalies.every((r) => selectedAnomalyIds.has(r.id))
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedAnomalyIds(new Set(filteredAnomalies.map((r) => r.id)));
+                        } else {
+                          setSelectedAnomalyIds(new Set());
+                        }
+                      }}
+                    />
+                  </th>
+                )}
                 <th>Date</th>
                 <th>Employee</th>
                 <th>Branch / Dept</th>
@@ -814,8 +989,25 @@ export function LiveBoardPage() {
                 const emp = empMap.get(rec.employee_id);
                 const bName = emp?.branch_id ? branchMap.get(emp.branch_id)?.name : "";
                 const dName = emp?.department_id ? deptMap.get(emp.department_id)?.name : "";
+                const isSinglePunch = rec.is_single_punch || rec.status === "NEEDS_REVIEW";
                 return (
                   <tr key={rec.id}>
+                    {canRecalculate && (
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={selectedAnomalyIds.has(rec.id)}
+                          onChange={(e) => {
+                            setSelectedAnomalyIds((prev) => {
+                              const next = new Set(prev);
+                              if (e.target.checked) next.add(rec.id);
+                              else next.delete(rec.id);
+                              return next;
+                            });
+                          }}
+                        />
+                      </td>
+                    )}
                     <td style={{ fontFamily: "var(--font-mono)", fontSize: "0.82rem", whiteSpace: "nowrap" }}>
                       {rec.calendar_date}
                     </td>
@@ -855,6 +1047,16 @@ export function LiveBoardPage() {
                     </td>
                     <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                       <div style={{ display: "inline-flex", gap: "0.4rem" }}>
+                        {isSinglePunch && canRegularize && (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => setFixPunchRecord(rec)}
+                          >
+                            <Wrench size={13} style={{ marginRight: "0.3rem" }} />
+                            Fix Punch
+                          </Button>
+                        )}
                         <Button
                           variant="secondary"
                           size="sm"
@@ -886,6 +1088,27 @@ export function LiveBoardPage() {
         onClose={() => setTraceRecord(null)}
         record={traceRecord}
         employee={traceRecord ? empMap.get(traceRecord.employee_id) ?? null : null}
+      />
+
+      <SwitchShiftModal
+        punch={switchShiftPunch}
+        templates={templates}
+        onClose={() => setSwitchShiftPunch(null)}
+        onResolved={async () => {
+          setFlash("Shift updated and attendance recalculated.");
+          await loadData(true);
+        }}
+      />
+
+      <FixMissingPunchModal
+        record={fixPunchRecord}
+        employee={fixPunchRecord ? empMap.get(fixPunchRecord.employee_id) ?? null : null}
+        canApprove={canApproveReg}
+        onClose={() => setFixPunchRecord(null)}
+        onResolved={async () => {
+          setFlash("Missing punch regularized and attendance recalculated.");
+          await loadData(true);
+        }}
       />
     </div>
   );

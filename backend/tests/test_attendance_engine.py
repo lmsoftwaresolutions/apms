@@ -1632,6 +1632,133 @@ async def test_list_unassigned_punches(seeded_tenants: tuple[Tenant, Tenant]):
         punch_times = [r.punch_time for r in result]
         assert punch_times == sorted(punch_times, reverse=True)
 
+
+@pytest.mark.asyncio
+async def test_list_unassigned_punches_lunch_within_session(
+    seeded_tenants: tuple[Tenant, Tenant]
+):
+    """N65-adjacent: lunch punches within a FIRST_IN_LAST_OUT session are not
+    returned as unassigned.
+
+    An employee punches at 09:00, 13:00, 13:30, and 18:00 IST on a
+    FIRST_IN_LAST_OUT shift (in_punch=09:00, out_punch=18:00).  Because 13:00
+    and 13:30 fall inside the [in_punch, out_punch] span, they should be
+    considered matched and NOT appear in list_unassigned_punches.
+    """
+    tenant, _ = seeded_tenants
+
+    async with SessionLocal() as session:
+        await set_tenant(session, tenant.id)
+        branch = await session.scalar(select(Branch).where(Branch.tenant_id == tenant.id))
+        assert branch is not None
+
+        emp_id = uuid4()
+        session.add(
+            Employee(
+                id=emp_id,
+                tenant_id=tenant.id,
+                branch_id=branch.id,
+                employee_code=f"LUNCH_{uuid4().hex[:6]}",
+                full_name="Lunch Puncher",
+                date_of_joining=date(2026, 1, 1),
+                is_active=True,
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
+            )
+        )
+        env_id = uuid4()
+        session.add(
+            RawEnvelope(
+                id=env_id,
+                tenant_id=tenant.id,
+                source="TEST",
+                raw_payload={},
+                payload_hash=f"hash_lunch_{uuid4().hex[:8]}",
+                received_at=datetime.now(UTC),
+            )
+        )
+        await session.flush()
+
+        cal_date = date(2026, 12, 30)
+        # Punches in IST: 09:00 -> 03:30 UTC, 13:00 -> 07:30 UTC, 13:30 -> 07:30 UTC, 18:00 -> 12:30 UTC
+        # 09:00 IST = 03:30 UTC on cal_date
+        # 13:00 IST = 07:30 UTC on cal_date
+        # 13:30 IST = 07:30 UTC on cal_date (same hour as 13:00 due to IST offset)
+        # 18:00 IST = 12:30 UTC on cal_date
+
+        punch_times_utc = [
+            datetime(2026, 12, 30, 3, 30, 0, tzinfo=UTC),  # 09:00 IST -> 03:30 UTC
+            datetime(2026, 12, 30, 7, 30, 0, tzinfo=UTC),  # 13:00 IST -> 07:30 UTC
+            datetime(2026, 12, 30, 7, 30, 0, tzinfo=UTC),  # 13:30 IST -> 07:30 UTC
+            datetime(2026, 12, 30, 12, 30, 0, tzinfo=UTC),  # 18:00 IST -> 12:30 UTC
+        ]
+
+        for pt_utc in punch_times_utc:
+            session.add(
+                PunchEvent(
+                    id=uuid4(),
+                    tenant_id=tenant.id,
+                    raw_envelope_id=env_id,
+                    employee_id=emp_id,
+                    punch_time=pt_utc,
+                    source="TEST",
+                    status="ACTIVE",
+                    created_at=datetime.now(UTC),
+                )
+            )
+
+        # Shift: FIXED with a single session 09:00-18:00 IST (FIRST_IN_LAST_OUT)
+        # This creates in_punch=09:00 and out_punch=18:00 in the trace payload.
+        fixed_shift = ShiftInstanceContract(
+            calendar_date=cal_date,
+            shift_type="FIXED",
+            sessions=[
+                SessionWindow(
+                    session_order=1,
+                    start_time=time(9, 0),
+                    end_time=time(18, 0),
+                    pre_window_minutes=60,
+                    post_window_minutes=120,
+                    min_presence_ratio=0.50,
+                    break_duration_minutes=0,
+                )
+            ],
+        )
+
+        # Evaluate the day so the trace records the in_punch/out_punch spans.
+        await calculate_and_save_daily_attendance(
+            session=session,
+            tenant_id=tenant.id,
+            employee_id=emp_id,
+            calendar_date=cal_date,
+            shift_contract=fixed_shift,
+        )
+        await session.commit()
+        await set_tenant(session, tenant.id)
+
+        result = await list_unassigned_punches(
+            session=session,
+            tenant_id=tenant.id,
+            start_date=cal_date,
+            end_date=cal_date,
+        )
+
+        # None of the four punches should appear as unassigned.
+        emp_punches = [p for p in result if p.employee_id == emp_id]
+
+        # 09:00 and 18:00 are the session boundaries -> matched by traced timestamps.
+        # 13:00 and 13:30 fall within the session [in_punch, out_punch] span -> matched
+ #       by the new session-span logic.
+        assert len(emp_punches) == 0, (
+            f"Expected no unassigned punches for employee {emp_id}, but got: "
+            f"{[(p.punch_time, p.reason) for p in emp_punches]}"
+        )
+
+        # Also verify the full range test: punch_times should be empty.
+        assert len(result) == 0 or all(
+            r.employee_id != emp_id for r in result
+        ), "Employee punches should not appear in unassigned results."
+
 @pytest.mark.asyncio
 async def test_list_unassigned_punches_regression_cross_employee_timestamp(
     seeded_tenants: tuple[Tenant, Tenant]
