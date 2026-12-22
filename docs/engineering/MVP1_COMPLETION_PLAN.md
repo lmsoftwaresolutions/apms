@@ -2,7 +2,7 @@
 
 Read this file before any other engineering doc when continuing MVP 1. Product truth stays in [`CONTEXT.md`](../../CONTEXT.md). Do not reload the git history to reconstruct status.
 
-Alembic head is `035_device_heartbeats`. Do not rewrite migrations `001`–`035`.
+Alembic head is `037_roster_publish_fields`. Do not rewrite migrations `001`–`037`.
 
 The live board and the device fleet are built. A trial on a physical eSSL or ZKTeco terminal is still open. The TCP 4370 program is optional and only for a terminal that cannot reach APMS (`python -m edge_agent install` writes a systemd unit; the token stays in `/etc/apms-edge.env`). Do not open payroll, the platform console, feature flags, or editions. Status of the later platform phases stays in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md).
 

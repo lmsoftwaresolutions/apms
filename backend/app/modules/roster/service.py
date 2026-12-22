@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ProblemError
+from app.core.time import ist_today
 from app.models.employee import Employee
 from app.models.roster import DatedShiftInstance, RosterPattern
 from app.models.shift import ShiftTemplate
@@ -23,6 +24,7 @@ from app.modules.roster.repository import (
     get_roster_pattern_by_id,
     list_dated_shift_instances,
     list_roster_patterns,
+    resolve_user_display_names,
     save_dated_shift_instance,
 )
 from app.modules.roster.schemas import (
@@ -31,6 +33,8 @@ from app.modules.roster.schemas import (
     DatedShiftInstanceRead,
     MaterializeRosterRequest,
     MaterializeRosterResponse,
+    PublishRosterRequest,
+    PublishRosterResponse,
     RosterPatternCreate,
     RosterPatternRead,
 )
@@ -168,6 +172,7 @@ async def materialize_roster(
     session: AsyncSession,
     tenant_id: UUID,
     payload: MaterializeRosterRequest,
+    current_user_id: UUID | None = None,
 ) -> MaterializeRosterResponse:
     if payload.shift_template_id is None and payload.roster_pattern_id is None:
         raise ProblemError(
@@ -325,12 +330,17 @@ async def materialize_roster(
                 sessions_snapshot = _snapshot_template_sessions(template)
 
             if existing is not None:
+                # Re-materializing hides the row again. The last publish time and
+                # publisher stay on the row.
                 existing.shift_template_id = target_template_id
                 existing.roster_pattern_id = payload.roster_pattern_id
                 existing.status = status_val
                 existing.resolution_mode = resolution_mode
                 existing.sessions = sessions_snapshot
                 existing.is_rest_day = is_rest_day
+                existing.is_published = False
+                existing.modified_by_user_id = current_user_id
+                existing.modified_at = now
                 existing.updated_at = now
                 await save_dated_shift_instance(session, tenant_id, existing)
             else:
@@ -361,6 +371,31 @@ async def materialize_roster(
     )
 
 
+async def _attach_display_names(
+    session: AsyncSession,
+    tenant_id: UUID,
+    instances: list[DatedShiftInstance],
+) -> None:
+    user_ids: list[UUID] = []
+    for inst in instances:
+        if inst.published_by_user_id is not None:
+            user_ids.append(inst.published_by_user_id)
+        if inst.modified_by_user_id is not None:
+            user_ids.append(inst.modified_by_user_id)
+    names = await resolve_user_display_names(session, tenant_id, list(set(user_ids)))
+    for inst in instances:
+        inst.published_by_name = (  # type: ignore[attr-defined]
+            names.get(inst.published_by_user_id)
+            if inst.published_by_user_id is not None
+            else None
+        )
+        inst.modified_by_name = (  # type: ignore[attr-defined]
+            names.get(inst.modified_by_user_id)
+            if inst.modified_by_user_id is not None
+            else None
+        )
+
+
 async def get_instance(
     session: AsyncSession,
     tenant_id: UUID,
@@ -373,6 +408,7 @@ async def get_instance(
             "Dated shift instance not found",
             "No dated shift instance with that id exists in this tenant.",
         )
+    await _attach_display_names(session, tenant_id, [instance])
     return DatedShiftInstanceRead.model_validate(instance)
 
 
@@ -382,10 +418,14 @@ async def list_instances(
     employee_id: UUID | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
+    published_only: bool = False,
 ) -> list[DatedShiftInstanceRead]:
     instances = await list_dated_shift_instances(
-        session, tenant_id, employee_id, start_date, end_date
+        session, tenant_id, employee_id, start_date, end_date, published_only=published_only
     )
+    if not instances:
+        return []
+    await _attach_display_names(session, tenant_id, list(instances))
     return [DatedShiftInstanceRead.model_validate(i) for i in instances]
 
 
@@ -448,15 +488,20 @@ async def override_shift_instance(
 
     saved = await save_dated_shift_instance(session, tenant_id, instance)
 
-    from app.modules.attendance.service import calculate_and_save_daily_attendance
+    # Only evaluate attendance for published, non-future instances.
+    # Draft shifts must not raise 422 (calculate uses published_only=True), and
+    # future published shifts must not be marked ABSENT ahead of time.
+    if saved.is_published and saved.calendar_date <= ist_today():
+        from app.modules.attendance.service import calculate_and_save_daily_attendance
 
-    await calculate_and_save_daily_attendance(
-        session=session,
-        tenant_id=tenant_id,
-        employee_id=saved.employee_id,
-        calendar_date=saved.calendar_date,
-    )
+        await calculate_and_save_daily_attendance(
+            session=session,
+            tenant_id=tenant_id,
+            employee_id=saved.employee_id,
+            calendar_date=saved.calendar_date,
+        )
 
+    await _attach_display_names(session, tenant_id, [saved])
     return DatedShiftInstanceRead.model_validate(saved)
 
 
@@ -598,13 +643,116 @@ async def cancel_shift_instance(
 
     saved = await save_dated_shift_instance(session, tenant_id, instance)
 
-    from app.modules.attendance.service import calculate_and_save_daily_attendance
+    # Only evaluate attendance for published, non-future instances.
+    # Draft shifts must not raise 422 (calculate uses published_only=True), and
+    # future published shifts must not be marked ABSENT ahead of time.
+    if saved.is_published and saved.calendar_date <= ist_today():
+        from app.modules.attendance.service import calculate_and_save_daily_attendance
 
-    await calculate_and_save_daily_attendance(
-        session=session,
-        tenant_id=tenant_id,
-        employee_id=saved.employee_id,
-        calendar_date=saved.calendar_date,
+        await calculate_and_save_daily_attendance(
+            session=session,
+            tenant_id=tenant_id,
+            employee_id=saved.employee_id,
+            calendar_date=saved.calendar_date,
+        )
+
+    await _attach_display_names(session, tenant_id, [saved])
+    return DatedShiftInstanceRead.model_validate(saved)
+
+
+async def _roster_publish_scope(
+    session: AsyncSession,
+    tenant_id: UUID,
+    start_date: date,
+    end_date: date,
+    employee_ids: list[UUID] | None,
+    department_id: UUID | None,
+) -> list[DatedShiftInstance]:
+    """Existing assigned DatedShiftInstance rows within the date range."""
+    stmt = select(DatedShiftInstance).where(
+        DatedShiftInstance.tenant_id == tenant_id,
+        DatedShiftInstance.calendar_date >= start_date,
+        DatedShiftInstance.calendar_date <= end_date,
+    )
+    if employee_ids:
+        stmt = stmt.where(DatedShiftInstance.employee_id.in_(employee_ids))
+    if department_id is not None:
+        stmt = stmt.join(
+            Employee,
+            (Employee.tenant_id == DatedShiftInstance.tenant_id)
+            & (Employee.id == DatedShiftInstance.employee_id),
+        ).where(Employee.department_id == department_id)
+    stmt = stmt.order_by(DatedShiftInstance.calendar_date, DatedShiftInstance.employee_id)
+    return list((await session.scalars(stmt)).all())
+
+
+async def publish_roster(
+    session: AsyncSession,
+    tenant_id: UUID,
+    payload: PublishRosterRequest,
+    current_user_id: UUID,
+) -> PublishRosterResponse:
+    """Publish (make visible to ESS) existing roster instances in a date range."""
+    now = datetime.now(timezone.utc)
+    instances = await _roster_publish_scope(
+        session, tenant_id, payload.start_date, payload.end_date,
+        payload.employee_ids, payload.department_id,
+    )
+    for inst in instances:
+        inst.is_published = True
+        inst.published_at = now
+        inst.published_by_user_id = current_user_id
+        inst.modified_by_user_id = current_user_id
+        inst.modified_at = now
+        inst.updated_at = now
+    if instances:
+        await session.flush()
+    names = await resolve_user_display_names(session, tenant_id, [current_user_id])
+    return PublishRosterResponse(
+        updated_count=len(instances),
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+        is_published=True,
+        published_at=now,
+        published_by_user_id=current_user_id,
+        published_by_name=names.get(current_user_id),
     )
 
-    return DatedShiftInstanceRead.model_validate(saved)
+
+async def unpublish_roster(
+    session: AsyncSession,
+    tenant_id: UUID,
+    payload: PublishRosterRequest,
+    current_user_id: UUID,
+) -> PublishRosterResponse:
+    """Unpublish (hide from ESS) existing roster instances in a date range."""
+    instances = await _roster_publish_scope(
+        session, tenant_id, payload.start_date, payload.end_date,
+        payload.employee_ids, payload.department_id,
+    )
+    unpublish_now = datetime.now(timezone.utc)
+    last_published = max(
+        (inst for inst in instances if inst.published_at is not None),
+        key=lambda inst: inst.published_at or unpublish_now,
+        default=None,
+    )
+    for inst in instances:
+        inst.is_published = False
+        inst.modified_by_user_id = current_user_id
+        inst.modified_at = unpublish_now
+        inst.updated_at = unpublish_now
+    if instances:
+        await session.flush()
+    publisher_id = last_published.published_by_user_id if last_published is not None else None
+    names = await resolve_user_display_names(
+        session, tenant_id, [publisher_id] if publisher_id is not None else []
+    )
+    return PublishRosterResponse(
+        updated_count=len(instances),
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+        is_published=False,
+        published_at=last_published.published_at if last_published is not None else None,
+        published_by_user_id=publisher_id,
+        published_by_name=names.get(publisher_id) if publisher_id is not None else None,
+    )

@@ -18,12 +18,17 @@ class SessionPairingResult:
     window_start: datetime
     window_end: datetime
     matched_punches: list[datetime] = field(default_factory=list)
+    pairs: list[tuple[datetime, datetime | None]] = field(default_factory=list)
     in_punch: datetime | None = None
     out_punch: datetime | None = None
     worked_minutes: int = 0
     break_minutes: int = 0
     late_minutes: int = 0
     early_exit_minutes: int = 0
+    # Minutes of lateness or early exit that fell inside policy grace.
+    # Exceeding the allowance records the whole deviation and credits nothing.
+    grace_late_minutes: int = 0
+    grace_early_minutes: int = 0
     is_single_punch: bool = False
     status: str = "BELOW_MIN"  # COMPLETED, BELOW_MIN
 
@@ -79,12 +84,24 @@ def shift_span_end(shift: ShiftInstanceContract) -> datetime | None:
     return _combine_date_time_utc(shift.calendar_date, last.end_time, is_next_day=overnight)
 
 
-def punch_claimed_by_shift(punch_time: datetime, shift: ShiftInstanceContract) -> bool:
-    """True when this punch belongs to an earlier tour that crosses into this calendar date."""
+def punch_claimed_by_shift(
+    punch_time: datetime,
+    shift: ShiftInstanceContract,
+    policy: object | None = None,
+    next_shift_window_start: datetime | None = None,
+) -> bool:
+    """True when this punch belongs to an earlier tour that crosses into this calendar date.
+
+    When the shift's span crosses midnight IST into D+1 and a policy allows overtime,
+    the claim window is extended past the post window (matching the OT extension used
+    in pair_punches_for_shift) so late OT punches are claimed by the earlier shift and
+    not re-attributed to D+1. The window is clamped to next_shift_window_start so it
+    never reaches into the next shift's own pre-window.
+    """
     if shift.is_rest_day or shift.is_cancelled_paid or not shift.sessions:
         return False
     end = shift_span_end(shift)
-    if end is None or end.astimezone(IST).date() <= shift.calendar_date:
+    if end is None:
         return False
     first = shift.sessions[0]
     last = shift.sessions[-1]
@@ -92,6 +109,21 @@ def punch_claimed_by_shift(punch_time: datetime, shift: ShiftInstanceContract) -
         minutes=first.pre_window_minutes
     )
     window_end = end + timedelta(minutes=last.post_window_minutes)
+
+    # Extended OT window for a shift that crosses midnight IST into D+1.
+    pol = policy or getattr(shift, "policy", None)
+    if pol is not None and getattr(pol, "allow_overtime", True):
+        max_ot = getattr(pol, "max_ot_minutes_per_day", None)
+        max_ot = 480 if max_ot is None else int(max_ot)
+        window_end = end + timedelta(minutes=max(last.post_window_minutes, max_ot))
+        if next_shift_window_start is not None:
+            window_end = min(window_end, next_shift_window_start)
+
+    # Date check must come after OT extension and clamp, so a day shift can
+    # still claim a post-midnight OT punch (window_end may extend into D+1).
+    if end is None or window_end.astimezone(IST).date() <= shift.calendar_date:
+        return False
+
     moment = punch_time.astimezone(UTC)
     return window_start <= moment <= window_end
 
@@ -137,6 +169,7 @@ def pair_punches_for_shift(
     shift: ShiftInstanceContract,
     punches: list[PunchEvent],
     policy: object | None = None,
+    next_shift_window_start: datetime | None = None,
 ) -> DailyPairingResult:
     cal_date = shift.calendar_date
     result = DailyPairingResult(
@@ -193,6 +226,19 @@ def pair_punches_for_shift(
         win_start = sched_start_utc - timedelta(minutes=s.pre_window_minutes)
         win_end = sched_end_utc + timedelta(minutes=s.post_window_minutes)
 
+        # Policy-driven overtime: for the LAST session only, if a policy is present
+        # and overtime is allowed, extend the ingestion window past the post window so
+        # late OT punches (e.g. worked beyond scheduled end) are still matched to this
+        # shift. The window is clamped so it never reaches into the next shift's
+        # pre-window (next_shift_window_start).
+        is_last_session = idx + 1 == len(sorted_sessions)
+        if is_last_session and pol is not None and getattr(pol, "allow_overtime", True):
+            max_ot = getattr(pol, "max_ot_minutes_per_day", None)
+            max_ot = 480 if max_ot is None else int(max_ot)
+            win_end = sched_end_utc + timedelta(minutes=max(s.post_window_minutes, max_ot))
+            if next_shift_window_start is not None:
+                win_end = min(win_end, next_shift_window_start)
+
         next_start = None
         if idx + 1 < len(sorted_sessions):
             nxt = sorted_sessions[idx + 1]
@@ -230,6 +276,7 @@ def pair_punches_for_shift(
         elif len(matched) == 1:
             session_res.is_single_punch = True
             session_res.in_punch = matched[0]
+            session_res.pairs = [(matched[0], None)]
             session_res.worked_minutes = 0
             session_res.status = "BELOW_MIN"
         else:
@@ -240,6 +287,12 @@ def pair_punches_for_shift(
             session_res.in_punch = first_p
             session_res.out_punch = last_p
             if in_out_rule == "ALL_IN_OUT":
+                session_res.pairs = [
+                    (matched[i], matched[i + 1])
+                    for i in range(0, len(matched) - 1, 2)
+                ]
+                if len(matched) % 2 == 1:
+                    session_res.pairs.append((matched[-1], None))
                 raw_duration = 0
                 pairs: list[tuple[datetime, datetime]] = []
                 for pair_index in range(0, len(matched) - 1, 2):
@@ -263,6 +316,7 @@ def pair_punches_for_shift(
                         punched_gap += int(gap_seconds / 60)
                 unpaid_break = max(0, s.break_duration_minutes - punched_gap)
             else:
+                session_res.pairs = [(first_p, last_p)]
                 raw_duration = _clamped_minutes(
                     first_p,
                     last_p,
@@ -280,12 +334,20 @@ def pair_punches_for_shift(
             # Late calculation
             if first_p > sched_start_utc:
                 diff_late = int((first_p - sched_start_utc).total_seconds() / 60)
-                session_res.late_minutes = diff_late if diff_late > late_grace else 0
+                if diff_late > late_grace:
+                    session_res.late_minutes = diff_late
+                else:
+                    session_res.late_minutes = 0
+                    session_res.grace_late_minutes = diff_late
 
             # Early exit calculation
             if last_p < sched_end_utc:
                 diff_early = int((sched_end_utc - last_p).total_seconds() / 60)
-                session_res.early_exit_minutes = diff_early if diff_early > early_grace else 0
+                if diff_early > early_grace:
+                    session_res.early_exit_minutes = diff_early
+                else:
+                    session_res.early_exit_minutes = 0
+                    session_res.grace_early_minutes = diff_early
 
             # Minimum presence evaluation (N66b)
             min_required = int(s.min_presence_ratio * sched_mins)

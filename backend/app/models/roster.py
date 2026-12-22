@@ -67,5 +67,11 @@ class DatedShiftInstance(Base):
     modified_by_user_id: Mapped[UUID | None] = mapped_column(default=None)
     modification_reason: Mapped[str | None] = mapped_column(default=None)
     modified_at: Mapped[datetime | None] = mapped_column(default=None)
+    is_published: Mapped[bool] = mapped_column(default=False, server_default="false")
+    published_at: Mapped[datetime | None] = mapped_column(default=None)
+    published_by_user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        default=None,
+    )
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]

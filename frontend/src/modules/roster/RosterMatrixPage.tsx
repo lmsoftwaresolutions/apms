@@ -13,10 +13,13 @@ import {
 import {
   api,
   Branch,
+  Designation,
   DatedShiftInstance,
   Department,
   Employee,
   HolidayItem,
+  LeaveRequestItem,
+  LeaveType,
   RosterPattern,
   ShiftTemplate,
 } from "../../api";
@@ -92,14 +95,18 @@ export function RosterMatrixPage() {
   // Master & Roster Data
   const [branches, setBranches] = useState<Branch[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [designations, setDesignations] = useState<Designation[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [templates, setTemplates] = useState<ShiftTemplate[]>([]);
   const [patterns, setPatterns] = useState<RosterPattern[]>([]);
   const [instances, setInstances] = useState<DatedShiftInstance[]>([]);
   const [holidays, setHolidays] = useState<HolidayItem[]>([]);
+  const [leaveRequests, setLeaveRequests] = useState<LeaveRequestItem[]>([]);
+  const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [savingFill, setSavingFill] = useState(false);
+  const [publishLoading, setPublishLoading] = useState(false);
   const [error, setError] = useState("");
 
   // Filters & Toolbar State
@@ -109,7 +116,6 @@ export function RosterMatrixPage() {
   const [search, setSearch] = useState("");
   const [showLegend, setShowLegend] = useState(false);
   const [isScheduleMenuOpen, setIsScheduleMenuOpen] = useState(false);
-  const [isPublished, setIsPublished] = useState(false);
 
   // Schedule Shifts Modal
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
@@ -121,6 +127,29 @@ export function RosterMatrixPage() {
   const [dragFill, setDragFill] = useState<DragFillState | null>(null);
   const didDragRef = useRef(false);
 
+  async function togglePublish() {
+    const employeeIds = baseFilteredEmployees.map((employee) => employee.id);
+    if (employeeIds.length === 0) return;
+    setError("");
+    setPublishLoading(true);
+    try {
+      const range = {
+        start_date: monthStart,
+        end_date: monthEnd,
+        employee_ids: employeeIds,
+      };
+      if (isPublished) {
+        await api.unpublishRoster(range);
+      } else {
+        await api.publishRoster(range);
+      }
+      await loadData(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update roster publish state");
+    } finally {
+      setPublishLoading(false);
+    }
+  }
   const days = getMonthDays(year, month);
   const monthStart = days[0].dateStr;
   const monthEnd = days[days.length - 1].dateStr;
@@ -129,7 +158,7 @@ export function RosterMatrixPage() {
   async function loadData(silent = false) {
     if (!silent) setLoading(true);
     try {
-      const [branchList, deptList, empList, tplList, patternList, instanceList] =
+      const [branchList, deptList, empList, tplList, patternList, instanceList, designationList, leaveReqList, leaveTypeList] =
         await Promise.all([
           api.branches(),
           api.departments(),
@@ -137,6 +166,9 @@ export function RosterMatrixPage() {
           api.shiftTemplates(false),
           api.rosterPatterns().catch(() => [] as RosterPattern[]),
           api.rosterInstances({ start_date: prevDayBeforeMonth, end_date: monthEnd }),
+          api.designations().catch(() => [] as Designation[]),
+          api.leaveRequests().catch(() => [] as LeaveRequestItem[]),
+          api.leaveTypes().catch(() => [] as LeaveType[]),
         ]);
       const activeBranchList = branchList.filter((b) => b.is_active);
       const holidayLists = await Promise.all(
@@ -146,11 +178,14 @@ export function RosterMatrixPage() {
       );
       setBranches(branchList);
       setDepartments(deptList);
+      setDesignations(designationList);
       setEmployees(empList);
       setTemplates(tplList);
       setPatterns(patternList);
       setInstances(instanceList);
       setHolidays(holidayLists.flat());
+      setLeaveRequests(leaveReqList);
+      setLeaveTypes(leaveTypeList);
       setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load roster matrix");
@@ -170,6 +205,25 @@ export function RosterMatrixPage() {
   const deptMap = new Map(departments.map((d) => [d.id, d]));
   const holidayMap = new Map(holidays.map((h) => [`${h.branch_id}::${h.calendar_date}`, h]));
 
+  const leaveTypeMap = new Map(leaveTypes.map((lt) => [lt.id, lt]));
+  // Build approved leave lookup: for each approved request, iterate calendar dates
+  const approvedLeaveMap = new Map<string, { code: string; portion: string }>();
+  for (const req of leaveRequests) {
+    if (req.status !== "APPROVED") continue;
+    const effStart = req.start_date > monthStart ? req.start_date : monthStart;
+    const effEnd = req.end_date < monthEnd ? req.end_date : monthEnd;
+    let currentDate = effStart;
+    while (currentDate <= effEnd) {
+      approvedLeaveMap.set(`${req.employee_id}::${currentDate}`, {
+        code: (req.leave_type_id && leaveTypeMap.get(req.leave_type_id)?.code) || "LV",
+        portion: req.portion || "FULL",
+      });
+      const next = new Date(`${currentDate}T00:00:00Z`);
+      next.setUTCDate(next.getUTCDate() + 1);
+      currentDate = next.toISOString().slice(0, 10);
+    }
+  }
+
   const instanceMap = new Map<string, DatedShiftInstance>();
   const empScheduleType = new Map<string, "FIXED" | "ROTATING" | "UNASSIGNED">();
 
@@ -182,6 +236,72 @@ export function RosterMatrixPage() {
       } else if (!curr) {
         empScheduleType.set(inst.employee_id, "FIXED");
       }
+    }
+  }
+
+  const baseFilteredEmployees = employees.filter((emp) => {
+    if (branchFilter !== "ALL" && emp.branch_id !== branchFilter) return false;
+    if (deptFilter !== "ALL" && (emp.department_id || "") !== deptFilter) return false;
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      if (
+        !emp.full_name.toLowerCase().includes(q) &&
+        !emp.employee_code.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  });
+  const visibleEmployeeIds = new Set(baseFilteredEmployees.map((employee) => employee.id));
+
+  // Publish state follows the people currently on screen (branch, department, search).
+  const monthAssigned = instances.filter(
+    (inst) =>
+      inst.calendar_date >= monthStart &&
+      inst.calendar_date <= monthEnd &&
+      visibleEmployeeIds.has(inst.employee_id)
+  );
+  const hasAssigned = monthAssigned.length > 0;
+  const isPublished = hasAssigned ? monthAssigned.every((inst) => inst.is_published) : false;
+
+  // Latest modification audit across the month's instances (who last updated + when).
+  const monthUpdates = monthAssigned.filter(
+    (inst) => inst.modified_by_name && inst.modified_at
+  );
+  const latestUpdate = monthUpdates.reduce(
+    (latest, inst) => {
+      if (!latest) return inst;
+      if (!inst.modified_at || !latest.modified_at) return latest;
+      return inst.modified_at > latest.modified_at ? inst : latest;
+    },
+    null as DatedShiftInstance | null
+  );
+
+  // Publish audit: who published the roster and when (latest published_at wins).
+  const publishedInstance = monthAssigned
+    .filter((inst) => inst.is_published)
+    .reduce(
+      (latest, inst) => {
+        if (!latest) return inst;
+        if (!inst.published_at || !latest.published_at) return latest;
+        return inst.published_at > latest.published_at ? inst : latest;
+      },
+      null as DatedShiftInstance | null
+    );
+
+  function formatDateTime(iso: string | null): string {
+    if (!iso) return "";
+    try {
+      return new Date(iso).toLocaleString(undefined, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    } catch {
+      return iso;
     }
   }
 
@@ -248,21 +368,6 @@ export function RosterMatrixPage() {
     window.addEventListener("mouseup", handleMouseUp);
     return () => window.removeEventListener("mouseup", handleMouseUp);
   }, [dragFill, days, templates]);
-
-  const baseFilteredEmployees = employees.filter((emp) => {
-    if (branchFilter !== "ALL" && emp.branch_id !== branchFilter) return false;
-    if (deptFilter !== "ALL" && (emp.department_id || "") !== deptFilter) return false;
-    if (search.trim()) {
-      const q = search.trim().toLowerCase();
-      if (
-        !emp.full_name.toLowerCase().includes(q) &&
-        !emp.employee_code.toLowerCase().includes(q)
-      ) {
-        return false;
-      }
-    }
-    return true;
-  });
 
   const fixedCount = baseFilteredEmployees.filter(
     (e) => empScheduleType.get(e.id) === "FIXED",
@@ -368,6 +473,33 @@ export function RosterMatrixPage() {
                 ? "Published · visible to employees on ESS"
                 : "Draft · visible only to managers"}
             </span>
+            {isPublished && publishedInstance ? (
+              <span
+                style={{
+                  marginLeft: "0.5rem",
+                  fontSize: "0.72rem",
+                  color: "var(--color-success-fg)",
+                  fontWeight: 500,
+                }}
+              >
+                Published by {publishedInstance.published_by_name} on {formatDateTime(
+                  publishedInstance.published_at
+                )}
+              </span>
+            ) : null}
+            {latestUpdate ? (
+              <span
+                style={{
+                  marginLeft: "0.5rem",
+                  fontSize: "0.72rem",
+                  color: "var(--text-muted)",
+                }}
+              >
+                Last updated by {latestUpdate.modified_by_name} on {formatDateTime(
+                  latestUpdate.modified_at
+                )}
+              </span>
+            ) : null}
           </div>
         </div>
 
@@ -404,10 +536,28 @@ export function RosterMatrixPage() {
           <Button
             variant={isPublished ? "secondary" : "primary"}
             size="sm"
-            onClick={() => setIsPublished((v) => !v)}
+            onClick={togglePublish}
+            disabled={!hasAssigned || publishLoading}
           >
-            {isPublished ? "Unlock to draft" : "Publish roster"}
+            {publishLoading
+              ? isPublished
+                ? "Unpublishing..."
+                : "Publishing..."
+              : isPublished
+                ? "Unlock to draft"
+                : "Publish roster"}
           </Button>
+          {!hasAssigned ? (
+            <span
+              style={{
+                fontSize: "0.7rem",
+                color: "var(--text-muted)",
+                marginLeft: "0.5rem",
+              }}
+            >
+              Assign shifts before publishing
+            </span>
+          ) : null}
         </div>
       </div>
 
@@ -703,6 +853,10 @@ export function RosterMatrixPage() {
               <span style={{ color: "var(--text-muted)" }}>N66d Cancelled Paid</span>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
+              <Badge variant="info">LV</Badge>
+              <span style={{ color: "var(--text-muted)" }}>Approved Leave</span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
               <code style={{ color: "var(--color-primary)" }}>*</code>
               <span style={{ color: "var(--text-muted)" }}>N67 Override</span>
             </div>
@@ -856,6 +1010,10 @@ export function RosterMatrixPage() {
                       const holiday = emp.branch_id
                         ? holidayMap.get(`${emp.branch_id}::${d.dateStr}`)
                         : undefined;
+                      const approvedLeave = approvedLeaveMap.get(`${emp.id}::${d.dateStr}`);
+                      const portion = approvedLeave?.portion || "FULL";
+                      const leaveCode = approvedLeave?.code || "";
+                      const displayCode = leaveCode.length <= 5 ? leaveCode : "LV";
                       const empDept = emp.department_id ? deptMap.get(emp.department_id) : undefined;
                       const empBranch = emp.branch_id ? branchMap.get(emp.branch_id) : undefined;
                       const effectiveWeeklyOffs =
@@ -863,6 +1021,9 @@ export function RosterMatrixPage() {
                       const isConfiguredWeeklyOff = effectiveWeeklyOffs.includes(
                         pythonWeekday(d.dateStr),
                       );
+                      const showApprovedLeave =
+                        !!approvedLeave &&
+                        !(inst?.is_rest_day || inst?.status === "CANCELLED_PAID" || (isConfiguredWeeklyOff && !inst));
                       const tpl =
                         inst && inst.shift_template_id
                           ? templateMap.get(inst.shift_template_id)
@@ -911,9 +1072,11 @@ export function RosterMatrixPage() {
                                 ? "var(--color-primary-bg)"
                                 : holiday
                                   ? "rgba(245, 158, 11, 0.1)"
-                                  : d.isWeekend
-                                    ? "var(--bg-subtle)"
-                                    : undefined,
+                                  : showApprovedLeave
+                                    ? "rgba(2, 132, 199, 0.08)"
+                                    : d.isWeekend
+                                      ? "var(--bg-subtle)"
+                                      : undefined,
                             outline: isInDragRange
                               ? "2px dashed var(--color-primary)"
                               : isSelected
@@ -941,6 +1104,26 @@ export function RosterMatrixPage() {
                               }}
                             >
                               HOL
+                            </span>
+                          ) : showApprovedLeave ? (
+                            <span
+                              title={`${emp.employee_code} · ${leaveCode} · ${portion} · ${inst && !inst.is_rest_day ? compactLabel : ""}`}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                minWidth: "44px",
+                                padding: "0.24rem 0.35rem",
+                                borderRadius: "6px",
+                                fontSize: "0.72rem",
+                                fontWeight: 600,
+                                fontFamily: "var(--font-mono)",
+                                background: "var(--color-info-bg)",
+                                color: "var(--color-info-fg)",
+                                border: "1px solid var(--color-info-border)",
+                              }}
+                            >
+                              {portion === "FULL" ? (displayCode.length <= 5 ? displayCode : "LV") : "½" + leaveCode.slice(0, 3)}
                             </span>
                           ) : inst ? (
                             <span
@@ -1061,7 +1244,9 @@ export function RosterMatrixPage() {
         defaultStartDate={monthStart}
         defaultDays={days.length}
         employees={employees}
+        branches={branches}
         departments={departments}
+        designations={designations}
         templates={templates}
         patterns={patterns}
         existingInstances={instances}

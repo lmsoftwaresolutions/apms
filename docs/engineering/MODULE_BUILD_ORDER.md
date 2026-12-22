@@ -43,5 +43,5 @@ flowchart LR
 ## Notes
 
 - M02 flags and M22 editions must exist before R4, so the mobile app is built against tenant config. R3 payroll uses the same tenant config on the web. Platform console MFA is not required.
-- M06 now decides the day from the employee’s active policy hours (#87). It still grows when a release needs another effective-dated rule. Edition default templates (R2) are policy seeds, not edition code.
+- M06 decides the day from the shift. Grace lowers the present bar only for a late arrival or early exit it actually covered (#87, revised 2026-12-17). It still grows when a release needs another effective-dated rule. Edition default templates (R2) are policy seeds, not edition code.
 - Later (DEFERRED): SSO/SCIM, WhatsApp, analytics beyond muster, non-India payroll.

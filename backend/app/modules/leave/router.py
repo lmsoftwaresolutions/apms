@@ -335,7 +335,7 @@ async def review(
         day = row.start_date
         while day <= row.end_date:
             instance = await get_dated_shift_instance_by_employee_and_date(
-                session, current.tenant_id, row.employee_id, day
+                session, current.tenant_id, row.employee_id, day, published_only=True
             )
             if instance is None:
                 skipped.append(day.isoformat())

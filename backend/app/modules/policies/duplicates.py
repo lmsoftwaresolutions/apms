@@ -16,8 +16,6 @@ RULE_FIELDS = (
     "early_departure_allow_minutes",
     "early_arrival_ignore_minutes",
     "late_departure_ignore_minutes",
-    "half_day_work_duration_minutes",
-    "full_day_work_duration_minutes",
     "half_day_late_cutoff_minutes",
     "absent_late_cutoff_minutes",
     "ot_minimum_minutes",

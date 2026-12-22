@@ -99,7 +99,9 @@ async def run_cutoff_rollup(session: AsyncSession, tenant_id: UUID, now: datetim
     """Evaluate dated shifts whose post-window has closed. Returns the number evaluated."""
     start = now.astimezone(IST).date() - timedelta(days=LOOKBACK_DAYS)
     end = now.astimezone(IST).date()
-    instances = await list_dated_shift_instances(session, tenant_id, start_date=start, end_date=end)
+    instances = await list_dated_shift_instances(
+        session, tenant_id, start_date=start, end_date=end, published_only=True
+    )
     if not instances:
         return 0
     active_employee_ids = await list_active_employee_ids(

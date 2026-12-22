@@ -5,12 +5,20 @@ from uuid import UUID
 from pydantic import BaseModel, field_validator, model_validator
 
 
+class AttendanceSessionRead(BaseModel):
+    check_in: str | None = None
+    check_out: str | None = None
+
+
 class DailyAttendanceRead(BaseModel):
     id: UUID
     tenant_id: UUID
     employee_id: UUID
     calendar_date: date
     dated_shift_instance_id: UUID | None = None
+    shift_template_id: UUID | None = None
+    shift_code: str | None = None
+    shift_name: str | None = None
     status: str
     worked_duration_minutes: int
     scheduled_duration_minutes: int
@@ -22,6 +30,7 @@ class DailyAttendanceRead(BaseModel):
     anomaly_code: str | None = None
     created_at: datetime
     updated_at: datetime
+    sessions: list[AttendanceSessionRead] = []
 
 
 class AttendanceTraceRead(BaseModel):

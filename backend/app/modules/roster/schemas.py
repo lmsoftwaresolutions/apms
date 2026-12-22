@@ -87,10 +87,40 @@ class DatedShiftInstanceRead(BaseModel):
     sessions: list[dict[str, Any]]
     is_rest_day: bool
     is_adhoc_modified: bool
+    is_published: bool
+    published_at: datetime | None
+    published_by_user_id: UUID | None
+    published_by_name: str | None = None
     modified_by_user_id: UUID | None
     modification_reason: str | None
     modified_at: datetime | None
+    modified_by_name: str | None = None
     created_at: datetime
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class PublishRosterRequest(BaseModel):
+    start_date: date
+    end_date: date
+    employee_ids: list[UUID] | None = None
+    department_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _validate_date_range(self) -> "PublishRosterRequest":
+        if self.end_date < self.start_date:
+            raise ValueError("end_date must be on or after start_date")
+        if (self.end_date - self.start_date).days > 62:
+            raise ValueError("date range must not exceed 62 days")
+        return self
+
+
+class PublishRosterResponse(BaseModel):
+    updated_count: int
+    start_date: date
+    end_date: date
+    is_published: bool
+    published_at: datetime | None
+    published_by_user_id: UUID | None
+    published_by_name: str | None = None

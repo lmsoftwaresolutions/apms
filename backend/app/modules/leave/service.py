@@ -461,7 +461,12 @@ async def _build_sandwich_days(
     from app.modules.roster.repository import list_dated_shift_instances
 
     shifts = await list_dated_shift_instances(
-        session, tenant_id, employee_id=employee_id, start_date=start, end_date=end
+        session,
+        tenant_id,
+        employee_id=employee_id,
+        start_date=start,
+        end_date=end,
+        published_only=True,
     )
     rest_dates = {row.calendar_date for row in shifts if row.is_rest_day or row.status == "REST_DAY"}
     holidays = await list_holidays(session, tenant_id, employee.branch_id, start, end)

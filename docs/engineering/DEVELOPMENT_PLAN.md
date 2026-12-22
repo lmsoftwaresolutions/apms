@@ -33,7 +33,7 @@ flowchart LR
 | P1 Org and employee | Departments, designations, employees, PII vault, tenant name + logo | Done |
 | P2 Shifts and roster | Dated instances, N67, continuous duties | Done |
 | P3 Capture | Adapter SPI, append-only envelopes, CSV + ZKTeco + eTimeOffice | Done. Optional site program for a TCP 4370 terminal with no internet path (`backend/edge_agent`). Device heartbeat remains open |
-| P4 Attendance | Pairing, N65/N66, traces, single-punch review, cutoff, employee-linked policy hours (#87) | Done |
+| P4 Attendance | Pairing, N65/N66, traces, single-punch review, cutoff, shift day-length with grace that was actually used (#87, revised 2026-12-17) | Done |
 | P5 Leave and muster | Ledger, sandwich, comp-off, OT approval, muster export | Done |
 | P6 Live shift UI | Supervisor board: in, late, missing, and three consecutive absences | Built on `/anomalies` |
 

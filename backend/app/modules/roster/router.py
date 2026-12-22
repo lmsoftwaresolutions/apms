@@ -12,6 +12,8 @@ from app.modules.roster.schemas import (
     DatedShiftInstanceRead,
     MaterializeRosterRequest,
     MaterializeRosterResponse,
+    PublishRosterRequest,
+    PublishRosterResponse,
     RosterPatternCreate,
     RosterPatternRead,
 )
@@ -69,7 +71,9 @@ async def materialize(
     session: SessionDep,
     current: Annotated[CurrentUser, Depends(require_permission("roster.instance.create"))],
 ) -> MaterializeRosterResponse:
-    return await roster_service.materialize_roster(session, current.tenant_id, payload)
+    return await roster_service.materialize_roster(
+        session, current.tenant_id, payload, current_user_id=current.user.id
+    )
 
 
 @router.get(
@@ -83,9 +87,17 @@ async def list_instances(
     employee_id: Annotated[UUID | None, Query(description="Filter by employee")] = None,
     start_date: Annotated[date | None, Query(description="Filter from date")] = None,
     end_date: Annotated[date | None, Query(description="Filter to date")] = None,
+    published_only: Annotated[
+        bool, Query(description="Only return published roster instances")
+    ] = False,
 ) -> list[DatedShiftInstanceRead]:
     return await roster_service.list_instances(
-        session, current.tenant_id, employee_id, start_date, end_date
+        session,
+        current.tenant_id,
+        employee_id,
+        start_date,
+        end_date,
+        published_only=published_only,
     )
 
 
@@ -131,4 +143,34 @@ async def cancel_instance(
 ) -> DatedShiftInstanceRead:
     return await roster_service.cancel_shift_instance(
         session, current.tenant_id, instance_id, payload, current_user_id=current.user.id
+    )
+
+
+@router.post(
+    "/publish",
+    response_model=PublishRosterResponse,
+    summary="Publish existing roster instances in a date range (visible to ESS)",
+)
+async def publish_roster(
+    payload: PublishRosterRequest,
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("roster.instance.update"))],
+) -> PublishRosterResponse:
+    return await roster_service.publish_roster(
+        session, current.tenant_id, payload, current_user_id=current.user.id
+    )
+
+
+@router.post(
+    "/unpublish",
+    response_model=PublishRosterResponse,
+    summary="Unpublish existing roster instances in a date range (hidden from ESS)",
+)
+async def unpublish_roster(
+    payload: PublishRosterRequest,
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("roster.instance.update"))],
+) -> PublishRosterResponse:
+    return await roster_service.unpublish_roster(
+        session, current.tenant_id, payload, current_user_id=current.user.id
     )

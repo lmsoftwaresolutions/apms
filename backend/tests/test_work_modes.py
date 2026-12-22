@@ -75,8 +75,6 @@ async def test_wfh_auto_approval_quota(seeded_tenants: tuple[Tenant, Tenant]):
             session,
             tenant.id,
             PolicyCreate(
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=480,
                 code=f"WFH_Q_{uuid4().hex[:6].upper()}",
                 name="Quota Two",
                 wfh_monthly_auto_quota=2,
@@ -89,8 +87,6 @@ async def test_wfh_auto_approval_quota(seeded_tenants: tuple[Tenant, Tenant]):
             session,
             tenant.id,
             PolicyCreate(
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=480,
                 code=f"WFH_ZERO_{uuid4().hex[:6].upper()}",
                 name="Quota Zero Unlinked",
                 wfh_monthly_auto_quota=0,
@@ -119,6 +115,7 @@ async def test_wfh_auto_approval_quota(seeded_tenants: tuple[Tenant, Tenant]):
                     status="SCHEDULED",
                     resolution_mode="DIRECT_ASSIGNMENT",
                     sessions=[],
+                    is_published=True,
                     created_at=now,
                     updated_at=now,
                 )
@@ -344,8 +341,6 @@ async def test_wfh_mode_gated_overtime(seeded_tenants: tuple[Tenant, Tenant]):
             session,
             tenant.id,
             PolicyCreate(
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=480,
                 code=f"WFH_NO_OT_{uuid4().hex[:6].upper()}",
                 name="WFH No OT Policy",
                 late_arrival_allow_minutes=5,
@@ -359,8 +354,6 @@ async def test_wfh_mode_gated_overtime(seeded_tenants: tuple[Tenant, Tenant]):
             session,
             tenant.id,
             PolicyCreate(
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=480,
                 code=f"WFH_ALLOW_OT_{uuid4().hex[:6].upper()}",
                 name="WFH Allow OT Policy",
                 allow_wfh_overtime=True,
@@ -472,8 +465,6 @@ async def test_monthly_late_count_and_penalty(seeded_tenants: tuple[Tenant, Tena
             session,
             tenant.id,
             PolicyCreate(
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=480,
                 code=f"LATE_POL_{uuid4().hex[:6].upper()}",
                 name="2-Late Allowance Policy",
                 max_free_lates_per_month=2,
@@ -767,8 +758,6 @@ async def test_late_penalty_posts_one_leave_ledger_row(seeded_tenants: tuple[Ten
             session,
             tenant.id,
             PolicyCreate(
-                half_day_work_duration_minutes=240,
-                full_day_work_duration_minutes=480,
                 code=f"PEN_{uuid4().hex[:6].upper()}",
                 name="Late penalty",
                 max_free_lates_per_month=0,

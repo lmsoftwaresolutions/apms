@@ -25,8 +25,6 @@ def _policy_snapshot(policy: object | None) -> dict[str, Any] | None:
         "deleted_at": deleted_at.isoformat() if deleted_at is not None else None,
         "late_arrival_allow_minutes": getattr(policy, "late_arrival_allow_minutes", 0),
         "early_departure_allow_minutes": getattr(policy, "early_departure_allow_minutes", 0),
-        "half_day_work_duration_minutes": getattr(policy, "half_day_work_duration_minutes", None),
-        "full_day_work_duration_minutes": getattr(policy, "full_day_work_duration_minutes", None),
         "half_day_late_cutoff_minutes": getattr(policy, "half_day_late_cutoff_minutes", None),
         "absent_late_cutoff_minutes": getattr(policy, "absent_late_cutoff_minutes", None),
         "ot_minimum_minutes": getattr(policy, "ot_minimum_minutes", 30),
@@ -92,6 +90,13 @@ def build_explanation_trace(
                 "matched_punches_count": len(s.matched_punches),
                 "in_punch": s.in_punch.isoformat() if s.in_punch else None,
                 "out_punch": s.out_punch.isoformat() if s.out_punch else None,
+                "pairs": [
+                    {
+                        "in_punch": p_in.isoformat(),
+                        "out_punch": p_out.isoformat() if p_out else None,
+                    }
+                    for p_in, p_out in s.pairs
+                ],
                 "worked_minutes": s.worked_minutes,
                 "break_minutes_deducted": s.break_minutes,
                 "late_minutes": s.late_minutes,
