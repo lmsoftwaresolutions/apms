@@ -126,3 +126,18 @@ class LiveBoardRead(BaseModel):
     missing_count: int
     absent_3_day_count: int
     cards: list[LiveBoardCard]
+
+
+class UnassignedPunchRead(BaseModel):
+    punch_id: UUID
+    employee_id: UUID
+    employee_code: str
+    full_name: str
+    branch_name: str
+    department_name: str
+    calendar_date: date
+    punch_time: datetime
+    source: str
+    punch_direction: str | None = None
+    reason: str
+    reason_detail: str

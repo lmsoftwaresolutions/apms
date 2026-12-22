@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
@@ -25,9 +25,10 @@ from app.modules.attendance.schemas import (
     RecalculateAttendanceRequest,
     RecalculateRangeAccepted,
     RecalculateRangeRequest,
+    UnassignedPunchRead,
 )
 
-from app.modules.attendance.service import calculate_and_save_daily_attendance
+from app.modules.attendance.service import calculate_and_save_daily_attendance, list_unassigned_punches
 from app.workers.attendance_jobs import enqueue_recalculate_range
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -135,6 +136,42 @@ async def list_daily_attendance_endpoint(
         )
 
     return [build_record(r) for r in records]
+
+
+@router.get(
+    "/unassigned-punches",
+    response_model=list[UnassignedPunchRead],
+    summary="List active punches not yet claimed by any attendance evaluation",
+)
+async def list_unassigned_punches_endpoint(
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("attendance.daily.read"))],
+    start_date: Annotated[date | None, Query()] = None,
+    end_date: Annotated[date | None, Query()] = None,
+) -> list[UnassignedPunchRead]:
+    if start_date is None:
+        today_ist = datetime.now(IST).date()
+        start_date = today_ist - timedelta(days=14)
+    if end_date is None:
+        end_date = today_ist
+    if end_date < start_date:
+        raise ProblemError(
+            status=422,
+            title="Invalid date range",
+            detail="end_date must be greater than or equal to start_date",
+        )
+    if (end_date - start_date).days > 90:
+        raise ProblemError(
+            status=422,
+            title="Invalid date range",
+            detail="Date range must not exceed 90 days",
+        )
+    return await list_unassigned_punches(
+        session=session,
+        tenant_id=current.tenant_id,
+        start_date=start_date,
+        end_date=end_date,
+    )
 
 
 @router.get("/live-board", response_model=LiveBoardRead, summary="Who is in, late, missing, or absent three days")

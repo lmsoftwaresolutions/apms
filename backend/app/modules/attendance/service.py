@@ -2,12 +2,19 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any, TypedDict
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ProblemError
 from app.models.attendance import AttendanceDailyRecord, AttendanceExplanationTrace
+from app.models.branch import Branch
+from app.models.department import Department
+from app.models.employee import Employee
+from app.models.leave import Holiday
 from app.models.punch import PunchEvent
+from app.models.roster import DatedShiftInstance
 from app.modules.attendance.calendar_pay import apply_unpaid_calendar
 from app.modules.attendance.engine.contracts import SessionWindow, ShiftInstanceContract
 from app.modules.attendance.engine.pairing import (
@@ -25,8 +32,12 @@ from app.modules.attendance.repository import (
     save_attendance_record,
     save_explanation_trace,
 )
+from app.modules.attendance.schemas import UnassignedPunchRead
 from app.modules.attendance.session_cleanup import discard_objects_added_since, tracked_object_ids
 from app.modules.punches.repository import list_punches_for_employee
+
+
+IST = ZoneInfo("Asia/Kolkata")
 
 
 class RecalculateRangeSummary(TypedDict):
@@ -893,3 +904,210 @@ async def _write_post_duty_rest_days(
                 evaluated_at=now,
             ),
         )
+
+
+def _parse_utc_iso(iso_str: str) -> datetime:
+    """Parse an ISO timestamp produced by the engine (UTC) into an aware UTC datetime."""
+    dt = datetime.fromisoformat(iso_str)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+def _collect_matched_punch_timestamps(trace: AttendanceExplanationTrace) -> list[datetime]:
+    """Collect every punch UTC timestamp referenced by an explanation trace.
+
+    Covers each session's in_punch/out_punch and every pair's in_punch/out_punch.
+    """
+    matched: list[datetime] = []
+    payload = trace.trace_payload or {}
+    for session in payload.get("sessions", []) or []:
+        for key in ("in_punch", "out_punch"):
+            value = session.get(key)
+            if value:
+                matched.append(_parse_utc_iso(value))
+        for pair in session.get("pairs", []) or []:
+            for key in ("in_punch", "out_punch"):
+                value = pair.get(key)
+                if value:
+                    matched.append(_parse_utc_iso(value))
+    return matched
+
+
+def _is_punch_matched(punch_time: datetime, matched_timestamps: list[datetime]) -> bool:
+    """True when the punch (UTC) matches a traced punch within 1 second."""
+    pt = punch_time.astimezone(UTC)
+    return any(abs((pt - mt).total_seconds()) <= 1 for mt in matched_timestamps)
+
+
+def _classify_unassigned_punch(
+    instance: DatedShiftInstance | None,
+    branch: Branch | None,
+    holiday: Holiday | None,
+    evaluated: bool,
+) -> tuple[str, str]:
+    """Classify an unmatched punch into a reason and human-readable detail."""
+    if instance is None:
+        return "NO_SHIFT_SCHEDULED", "No shift scheduled for this date"
+    if not instance.is_published:
+        return "UNPUBLISHED_ROSTER", "Roster shift is not published yet"
+    if instance.is_rest_day or instance.status == "REST_DAY":
+        return "REST_DAY", "Employee is on a scheduled rest day"
+    if branch is not None and holiday is not None:
+        return "HOLIDAY", "Branch holiday"
+    if not evaluated:
+        return "PENDING_EVALUATION", "Shift scheduled; attendance not yet evaluated"
+    return (
+        "OUTSIDE_SHIFT_WINDOW",
+        "Punch fell outside the shift ingestion/OT window or inside a mid-shift gap",
+    )
+
+
+async def list_unassigned_punches(
+    session: AsyncSession,
+    tenant_id: UUID,
+    start_date: date,
+    end_date: date,
+) -> list[UnassignedPunchRead]:
+    """Return active punches in [start_date, end_date] (IST) that no attendance
+    evaluation has claimed, classified by why they remain unassigned.
+
+    The punch window is [start_date 00:00 IST, end_date 23:59:59 IST] converted to
+    UTC. Traces are loaded for [start_date - 1 day, end_date + 1 day] so overnight
+    shifts whose punches land on a neighbouring calendar date are still considered.
+    """
+    # Punch load window: [start_date 00:00 IST, end_date 23:59:59 IST] -> UTC.
+    punch_start_utc = datetime.combine(start_date, time(0, 0), tzinfo=IST).astimezone(UTC)
+    punch_end_utc = datetime.combine(end_date, time(23, 59, 59), tzinfo=IST).astimezone(UTC)
+
+    # 1. Active punches in the IST date window (newest first).
+    punch_rows = (
+        await session.execute(
+            select(PunchEvent)
+            .where(
+                PunchEvent.tenant_id == tenant_id,
+                PunchEvent.status == "ACTIVE",
+                PunchEvent.punch_time >= punch_start_utc,
+                PunchEvent.punch_time <= punch_end_utc,
+            )
+            .order_by(PunchEvent.punch_time.desc())
+        )
+    ).scalars().all()
+
+    # Trace / instance lookup range: [start_date - 1, end_date + 1].
+    trace_start = start_date - timedelta(days=1)
+    trace_end = end_date + timedelta(days=1)
+
+    # 2. Explanation traces joined with their daily records; collect matched
+    #    punch timestamps and remember which employee-dates were evaluated.
+    trace_rows = (
+        await session.execute(
+            select(AttendanceExplanationTrace, AttendanceDailyRecord)
+            .join(
+                AttendanceDailyRecord,
+                and_(
+                    AttendanceDailyRecord.tenant_id == AttendanceExplanationTrace.tenant_id,
+                    AttendanceDailyRecord.id == AttendanceExplanationTrace.attendance_record_id,
+                ),
+            )
+            .where(
+                AttendanceExplanationTrace.tenant_id == tenant_id,
+                AttendanceDailyRecord.calendar_date >= trace_start,
+                AttendanceDailyRecord.calendar_date <= trace_end,
+            )
+        )
+    ).all()
+
+    matched_by_emp: dict[UUID, list[datetime]] = {}
+    evaluated_dates: set[tuple[UUID, date]] = set()
+    for trace, _record in trace_rows:
+        evaluated_dates.add((trace.employee_id, trace.calendar_date))
+        for mt in _collect_matched_punch_timestamps(trace):
+            matched_by_emp.setdefault(trace.employee_id, []).append(mt)
+
+    # 3. Dated shift instances for the extended range (unique per employee-date).
+    instance_rows = (
+        await session.execute(
+            select(DatedShiftInstance).where(
+                DatedShiftInstance.tenant_id == tenant_id,
+                DatedShiftInstance.calendar_date >= trace_start,
+                DatedShiftInstance.calendar_date <= trace_end,
+            )
+        )
+    ).scalars().all()
+    instances_by_emp_date: dict[tuple[UUID, date], DatedShiftInstance] = {}
+    for inst in instance_rows:
+        instances_by_emp_date[(inst.employee_id, inst.calendar_date)] = inst
+
+    # 4. Branch holidays for the requested range.
+    holiday_rows = (
+        await session.execute(
+            select(Holiday).where(
+                Holiday.tenant_id == tenant_id,
+                Holiday.calendar_date >= start_date,
+                Holiday.calendar_date <= end_date,
+                Holiday.deleted_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    holidays_by_branch_date: dict[tuple[UUID, date], Holiday] = {}
+    for h in holiday_rows:
+        holidays_by_branch_date[(h.branch_id, h.calendar_date)] = h
+
+    # 5. Active employees, branches, departments.
+    employee_map: dict[UUID, Employee] = {}
+    for e in (
+        await session.execute(
+            select(Employee).where(
+                Employee.tenant_id == tenant_id,
+                Employee.is_active.is_(True),
+            )
+        )
+    ).scalars().all():
+        employee_map[e.id] = e
+
+    branch_map: dict[UUID, Branch] = {}
+    for b in (
+        await session.execute(select(Branch).where(Branch.tenant_id == tenant_id))
+    ).scalars().all():
+        branch_map[b.id] = b
+
+    department_map: dict[UUID, Department] = {}
+    for d in (
+        await session.execute(select(Department).where(Department.tenant_id == tenant_id))
+    ).scalars().all():
+        department_map[d.id] = d
+
+    results: list[UnassignedPunchRead] = []
+    for punch in punch_rows:
+        if _is_punch_matched(punch.punch_time, matched_by_emp.get(punch.employee_id, [])):
+            continue
+        emp = employee_map.get(punch.employee_id)
+        if emp is None:
+            continue
+        calendar_date = punch.punch_time.astimezone(IST).date()
+        instance = instances_by_emp_date.get((emp.id, calendar_date))
+        branch = branch_map.get(emp.branch_id)
+        department = department_map.get(emp.department_id) if emp.department_id else None
+        holiday = holidays_by_branch_date.get((branch.id, calendar_date)) if branch else None
+        is_evaluated = (emp.id, calendar_date) in evaluated_dates
+        reason, reason_detail = _classify_unassigned_punch(instance, branch, holiday, is_evaluated)
+        results.append(
+            UnassignedPunchRead(
+                punch_id=punch.id,
+                employee_id=emp.id,
+                employee_code=emp.employee_code,
+                full_name=emp.full_name,
+                branch_name=branch.name if branch else "",
+                department_name=department.name if department else "",
+                calendar_date=calendar_date,
+                punch_time=punch.punch_time.astimezone(UTC),
+                source=punch.source,
+                punch_direction=punch.punch_direction,
+                reason=reason,
+                reason_detail=reason_detail,
+            )
+        )
+
+    results.sort(key=lambda r: r.punch_time, reverse=True)
+    return results

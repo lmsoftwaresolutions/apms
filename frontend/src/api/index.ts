@@ -383,6 +383,21 @@ export type LiveBoard = {
   cards: LiveBoardCard[];
 };
 
+export type UnassignedPunch = {
+  punch_id: string;
+  employee_id: string;
+  employee_code: string;
+  full_name: string;
+  branch_name: string;
+  department_name: string;
+  calendar_date: string;
+  punch_time: string;
+  source: string;
+  punch_direction: string | null;
+  reason: string;
+  reason_detail: string;
+};
+
 export type DeviceFleetRow = {
   device_identifier: string;
   source: string;
@@ -1272,6 +1287,13 @@ export const api = {
   deleteDeviceUserMap: (id: string) =>
     request<void>(`/api/v1/punches/device-users/${id}`, { method: "DELETE" }),
   liveBoard: () => request<LiveBoard>("/api/v1/attendance/live-board"),
+  unassignedPunches: (params?: { start_date?: string; end_date?: string }) => {
+    const query = new URLSearchParams();
+    if (params?.start_date) query.set("start_date", params.start_date);
+    if (params?.end_date) query.set("end_date", params.end_date);
+    const qs = query.toString();
+    return request<UnassignedPunch[]>(`/api/v1/attendance/unassigned-punches${qs ? `?${qs}` : ""}`);
+  },
   deviceFleet: () => request<DeviceFleetRow[]>("/api/v1/devices/fleet"),
   dailyAttendance: (params?: { employee_id?: string; start_date?: string; end_date?: string }) => {
     const query = new URLSearchParams();
