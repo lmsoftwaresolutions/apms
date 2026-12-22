@@ -149,9 +149,9 @@ async def list_unassigned_punches_endpoint(
     start_date: Annotated[date | None, Query()] = None,
     end_date: Annotated[date | None, Query()] = None,
 ) -> list[UnassignedPunchRead]:
+    today_ist = datetime.now(IST).date()
     if start_date is None:
-        today_ist = datetime.now(IST).date()
-        start_date = today_ist - timedelta(days=14)
+        start_date = today_ist - timedelta(days=365)
     if end_date is None:
         end_date = today_ist
     if end_date < start_date:
@@ -160,11 +160,11 @@ async def list_unassigned_punches_endpoint(
             title="Invalid date range",
             detail="end_date must be greater than or equal to start_date",
         )
-    if (end_date - start_date).days > 90:
+    if (end_date - start_date).days > 365:
         raise ProblemError(
             status=422,
             title="Invalid date range",
-            detail="Date range must not exceed 90 days",
+            detail="Date range must not exceed 365 days",
         )
     return await list_unassigned_punches(
         session=session,

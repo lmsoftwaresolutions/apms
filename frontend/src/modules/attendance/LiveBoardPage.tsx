@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   CalendarClock,
   Clock,
   Download,
-  ExternalLink,
   FileText,
   RefreshCw,
   Search,
@@ -63,7 +61,6 @@ function csvEscape(value: string): string {
 }
 
 export function LiveBoardPage() {
-  const navigate = useNavigate();
   const { can } = useAuth();
   const canRecalculate = can("attendance.daily.recalculate");
   const canUpdateRoster = can("roster.instance.update");
@@ -73,7 +70,8 @@ export function LiveBoardPage() {
   const [activeTab, setActiveTab] = useState<"live" | "anomalies" | "unassigned">("live");
   const [board, setBoard] = useState<LiveBoard | null>(null);
   const [bucket, setBucket] = useState<string>("MISSING");
-  const [lookbackDays, setLookbackDays] = useState<number>(14);
+  const [startDate, setStartDate] = useState<string>("");
+  const [endDate, setEndDate] = useState<string>("");
   const [dailyRecords, setDailyRecords] = useState<DailyAttendanceRecord[]>([]);
   const [unassignedPunches, setUnassignedPunches] = useState<UnassignedPunch[]>([]);
   const [unassignedReasonFilter, setUnassignedReasonFilter] = useState<string>("ALL");
@@ -113,12 +111,14 @@ export function LiveBoardPage() {
         setLoading(true);
       }
       try {
-        const end = isoDateDaysAgo(0);
-        const start = isoDateDaysAgo(lookbackDays);
+        const params = {
+          start_date: startDate || undefined,
+          end_date: endDate || undefined,
+        };
         const [nextBoard, nextDaily, nextUnassigned, nextEmps, nextBranches, nextDepts, nextTpls] = await Promise.all([
           api.liveBoard(),
-          api.dailyAttendance({ start_date: start, end_date: end }).catch(() => [] as DailyAttendanceRecord[]),
-          api.unassignedPunches({ start_date: start, end_date: end }).catch(() => [] as UnassignedPunch[]),
+          api.dailyAttendance(params).catch(() => [] as DailyAttendanceRecord[]),
+          api.unassignedPunches(params).catch(() => [] as UnassignedPunch[]),
           api.employeesList({ is_active: true }).catch(() => [] as Employee[]),
           api.branches().catch(() => [] as Branch[]),
           api.departments().catch(() => [] as Department[]),
@@ -142,7 +142,7 @@ export function LiveBoardPage() {
         setRefreshing(false);
       }
     },
-    [lookbackDays],
+    [startDate, endDate],
   );
 
   useEffect(() => {
@@ -402,8 +402,8 @@ export function LiveBoardPage() {
       activeTab === "live"
         ? `live-board-${bucket.toLowerCase()}.csv`
         : activeTab === "unassigned"
-          ? `unassigned-punches-${lookbackDays}d.csv`
-          : `attendance-anomalies-${lookbackDays}d.csv`;
+          ? `unassigned-punches${startDate || endDate ? `-${startDate || "start"}-to-${endDate || "today"}` : "-all"}.csv`
+          : `attendance-anomalies${startDate || endDate ? `-${startDate || "start"}-to-${endDate || "today"}` : "-all"}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -710,16 +710,39 @@ export function LiveBoardPage() {
         </select>
 
         {(activeTab === "anomalies" || activeTab === "unassigned") && (
-          <select
-            className="select"
-            value={String(lookbackDays)}
-            onChange={(e) => setLookbackDays(Number(e.target.value))}
-            style={{ width: "auto", minWidth: "140px" }}
-          >
-            <option value="7">Last 7 days</option>
-            <option value="14">Last 14 days</option>
-            <option value="30">Last 30 days</option>
-          </select>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+            <input
+              type="date"
+              className="input"
+              aria-label="Start date"
+              value={startDate}
+              max={endDate || undefined}
+              onChange={(e) => setStartDate(e.target.value)}
+              style={{ width: "auto" }}
+            />
+            <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>to</span>
+            <input
+              type="date"
+              className="input"
+              aria-label="End date"
+              value={endDate}
+              min={startDate || undefined}
+              onChange={(e) => setEndDate(e.target.value)}
+              style={{ width: "auto" }}
+            />
+            {(startDate || endDate) && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setStartDate("");
+                  setEndDate("");
+                }}
+              >
+                Clear
+              </Button>
+            )}
+          </div>
         )}
 
         {activeTab === "unassigned" && (
@@ -787,7 +810,6 @@ export function LiveBoardPage() {
                   <th>Branch</th>
                   <th>Department</th>
                   <th>Why</th>
-                  <th style={{ textAlign: "right" }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -795,7 +817,6 @@ export function LiveBoardPage() {
                   <BoardRow
                     key={`${card.bucket}-${card.employee_id}`}
                     card={card}
-                    onViewAttendance={() => navigate("/attendance")}
                   />
                 ))}
               </tbody>
@@ -807,7 +828,11 @@ export function LiveBoardPage() {
           <EmptyState
             icon={<Clock size={28} />}
             title="No unassigned punches found"
-            description={`All active punches in the last ${lookbackDays} days were matched to a scheduled shift.`}
+            description={
+              startDate || endDate
+                ? `All active punches from ${startDate || "start"} to ${endDate || "today"} were matched to a scheduled shift.`
+                : "All active punches were matched to a scheduled shift."
+            }
           />
         ) : (
           <div className="table-container">
@@ -930,14 +955,6 @@ export function LiveBoardPage() {
                             Recalculate
                           </Button>
                         )}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => navigate("/roster")}
-                          title="Open Roster Matrix"
-                        >
-                          <ExternalLink size={13} />
-                        </Button>
                       </div>
                     </td>
                   </tr>
@@ -950,7 +967,11 @@ export function LiveBoardPage() {
         <EmptyState
           icon={<AlertTriangle size={28} />}
           title="No attendance anomalies found"
-          description={`No NEEDS_REVIEW, single-punch, or flagged records found in the last ${lookbackDays} days.`}
+          description={
+            startDate || endDate
+              ? `No NEEDS_REVIEW, single-punch, or flagged records found from ${startDate || "start"} to ${endDate || "today"}.`
+              : "No NEEDS_REVIEW, single-punch, or flagged records found."
+          }
         />
       ) : (
         <div className="table-container">
@@ -1065,14 +1086,6 @@ export function LiveBoardPage() {
                           <FileText size={13} style={{ marginRight: "0.3rem" }} />
                           Trace
                         </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => navigate("/requests")}
-                          title="Open Leaves & Regularization"
-                        >
-                          <ExternalLink size={13} />
-                        </Button>
                       </div>
                     </td>
                   </tr>
@@ -1116,10 +1129,8 @@ export function LiveBoardPage() {
 
 function BoardRow({
   card,
-  onViewAttendance,
 }: {
   card: LiveBoardCard;
-  onViewAttendance: () => void;
 }) {
   const initials = card.full_name
     .split(" ")
@@ -1164,11 +1175,6 @@ function BoardRow({
         <Badge variant={TONE[card.bucket] ?? "info"} size="sm">
           {card.detail}
         </Badge>
-      </td>
-      <td style={{ textAlign: "right" }}>
-        <Button variant="ghost" size="sm" onClick={onViewAttendance} title="Open Attendance">
-          <ExternalLink size={14} />
-        </Button>
       </td>
     </tr>
   );

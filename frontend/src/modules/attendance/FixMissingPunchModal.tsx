@@ -6,7 +6,7 @@ import { Button } from "../../components/common/Button";
 import { Field } from "../../components/common/Field";
 import { Modal } from "../../components/common/Modal";
 import { Spinner } from "../../components/common/Spinner";
-import { buildIstTimestamp, formatIstHHMM } from "./anomalyResolution";
+import { buildIstTimestamp, formatIstHHMM, shiftIsoDate } from "./anomalyResolution";
 
 export interface FixMissingPunchModalProps {
   record: DailyAttendanceRecord | null;
@@ -23,6 +23,13 @@ type TraceSessionLite = {
   out_punch?: string | null;
 };
 
+function formatIstDate(iso?: string | null): string {
+  if (!iso) return "";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return "";
+  return dt.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
 export function FixMissingPunchModal({
   record,
   employee,
@@ -32,6 +39,7 @@ export function FixMissingPunchModal({
 }: FixMissingPunchModalProps) {
   const [requestType, setRequestType] = useState<"MISSED_OUT" | "MISSED_IN">("MISSED_OUT");
   const [missingTime, setMissingTime] = useState("18:00");
+  const [isNextDay, setIsNextDay] = useState(false);
   const [existingPunchLabel, setExistingPunchLabel] = useState<string>("Loading...");
   const [reason, setReason] = useState("Missing punch resolved by supervisor");
   const [loadingTrace, setLoadingTrace] = useState(false);
@@ -43,6 +51,7 @@ export function FixMissingPunchModal({
     let cancelled = false;
     setLoadingTrace(true);
     setError("");
+    setIsNextDay(false);
     setReason("Missing punch resolved by supervisor");
 
     api
@@ -53,24 +62,31 @@ export function FixMissingPunchModal({
           ? (res.trace_payload.sessions as TraceSessionLite[])
           : [];
         const s = sessions.find((item) => item.in_punch && !item.out_punch) ?? sessions[0];
+        const schedEndDate = formatIstDate(s?.scheduled_end);
+        const endsNextDay = Boolean(schedEndDate && schedEndDate > record.calendar_date);
+
         if (s?.in_punch && !s?.out_punch) {
           setRequestType("MISSED_OUT");
-          setExistingPunchLabel(`IN at ${formatIstHHMM(s.in_punch)} IST`);
+          setExistingPunchLabel(`IN at ${formatIstDate(s.in_punch)} ${formatIstHHMM(s.in_punch)} IST`);
           setMissingTime(s.scheduled_end ? formatIstHHMM(s.scheduled_end) : "18:00");
+          setIsNextDay(endsNextDay);
         } else if (s?.out_punch && !s?.in_punch) {
           setRequestType("MISSED_IN");
-          setExistingPunchLabel(`OUT at ${formatIstHHMM(s.out_punch)} IST`);
+          setExistingPunchLabel(`OUT at ${formatIstDate(s.out_punch)} ${formatIstHHMM(s.out_punch)} IST`);
           setMissingTime(s.scheduled_start ? formatIstHHMM(s.scheduled_start) : "09:00");
+          setIsNextDay(false);
         } else {
           setRequestType("MISSED_OUT");
           setExistingPunchLabel("Single / unpaired punch");
           setMissingTime(s?.scheduled_end ? formatIstHHMM(s.scheduled_end) : "18:00");
+          setIsNextDay(endsNextDay);
         }
       })
       .catch(() => {
         if (!cancelled) {
           setExistingPunchLabel("Unable to load existing punch");
           setMissingTime("18:00");
+          setIsNextDay(false);
         }
       })
       .finally(() => {
@@ -84,13 +100,15 @@ export function FixMissingPunchModal({
 
   if (!record) return null;
 
+  const targetDate = isNextDay ? shiftIsoDate(record.calendar_date, 1) : record.calendar_date;
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!record) return;
     setSaving(true);
     setError("");
 
-    const ts = buildIstTimestamp(record.calendar_date, missingTime);
+    const ts = buildIstTimestamp(targetDate, missingTime);
     try {
       const created = await api.createRegularization({
         employee_id: record.employee_id,
@@ -174,14 +192,22 @@ export function FixMissingPunchModal({
           <select
             className="select"
             value={requestType}
-            onChange={(e) => setRequestType(e.target.value as "MISSED_OUT" | "MISSED_IN")}
+            onChange={(e) => {
+              const next = e.target.value as "MISSED_OUT" | "MISSED_IN";
+              setRequestType(next);
+              if (next === "MISSED_IN") setIsNextDay(false);
+            }}
           >
             <option value="MISSED_OUT">Missing OUT Punch</option>
             <option value="MISSED_IN">Missing IN Punch</option>
           </select>
         </Field>
 
-        <Field label={requestType === "MISSED_OUT" ? "Actual OUT Time (IST)" : "Actual IN Time (IST)"} required>
+        <Field
+          label={requestType === "MISSED_OUT" ? "Actual OUT Time (IST)" : "Actual IN Time (IST)"}
+          required
+          help={`Will record punch at ${targetDate} ${missingTime || "--:--"} IST`}
+        >
           <input
             type="time"
             className="input"
@@ -190,6 +216,19 @@ export function FixMissingPunchModal({
             required
           />
         </Field>
+
+        {requestType === "MISSED_OUT" && (
+          <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.82rem", cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={isNextDay}
+              onChange={(e) => setIsNextDay(e.target.checked)}
+            />
+            <span>
+              Next day (<strong>{shiftIsoDate(record.calendar_date, 1)}</strong>) — for overnight shifts ending after midnight
+            </span>
+          </label>
+        )}
 
         <Field label="Reason" required>
           <input
@@ -206,4 +245,3 @@ export function FixMissingPunchModal({
     </Modal>
   );
 }
-
