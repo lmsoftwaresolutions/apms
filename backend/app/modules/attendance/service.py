@@ -4,7 +4,7 @@ from typing import Any, TypedDict
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, select
+from sqlalchemy import String, and_, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ProblemError
@@ -32,7 +32,12 @@ from app.modules.attendance.repository import (
     save_attendance_record,
     save_explanation_trace,
 )
-from app.modules.attendance.schemas import UnassignedPunchRead
+from app.modules.attendance.schemas import (
+    DailyAttendanceRead,
+    PaginatedAnomaliesRead,
+    PaginatedUnassignedPunchesRead,
+    UnassignedPunchRead,
+)
 from app.modules.attendance.session_cleanup import discard_objects_added_since, tracked_object_ids
 from app.modules.punches.repository import list_punches_for_employee
 
@@ -914,19 +919,13 @@ def _parse_utc_iso(iso_str: str) -> datetime:
     return dt.astimezone(UTC)
 
 
-def _collect_matched_punch_timestamps(trace: AttendanceExplanationTrace) -> tuple[list[datetime], list[tuple[datetime, datetime]]]:
-    """Collect every punch UTC timestamp referenced by an explanation trace.
-
-    Returns:
-        - matched: list of punch UTC timestamps from sessions and pairs.
-        - session_spans: list of (in_dt, out_dt) tuples from sessions where both in_punch
-          and out_punch are present (excludes split-shift gaps because each session has
-          its own in_punch..out_punch span).
-    """
+def _collect_matched_from_sessions(
+    sessions: list[dict[str, Any]] | None,
+) -> tuple[list[datetime], list[tuple[datetime, datetime]]]:
+    """Collect matched punch UTC timestamps and (in_dt, out_dt) spans from trace sessions."""
     matched: list[datetime] = []
     session_spans: list[tuple[datetime, datetime]] = []
-    payload = trace.trace_payload or {}
-    for session in payload.get("sessions", []) or []:
+    for session in sessions or []:
         for key in ("in_punch", "out_punch"):
             value = session.get(key)
             if value:
@@ -936,15 +935,10 @@ def _collect_matched_punch_timestamps(trace: AttendanceExplanationTrace) -> tupl
                 value = pair.get(key)
                 if value:
                     matched.append(_parse_utc_iso(value))
-        # Collect session spans where both in_punch and out_punch are present.
-        # Each session has its own in_punch..out_punch span; we exclude gaps between
-        # sessions (split-shift gaps) because those are handled by separate sessions.
         in_val = session.get("in_punch")
         out_val = session.get("out_punch")
         if in_val and out_val:
-            session_spans.append(
-                (_parse_utc_iso(in_val), _parse_utc_iso(out_val))
-            )
+            session_spans.append((_parse_utc_iso(in_val), _parse_utc_iso(out_val)))
     return matched, session_spans
 
 
@@ -1028,11 +1022,15 @@ async def list_unassigned_punches(
     trace_start = start_date - timedelta(days=1)
     trace_end = end_date + timedelta(days=1)
 
-    # 2. Explanation traces joined with their daily records; collect matched
-    #    punch timestamps and remember which employee-dates were evaluated.
+    # 2. Project only employee_id, calendar_date, and trace_payload['sessions']
+    #    instead of loading full JSONB policy/explanation blobs.
     trace_rows = (
         await session.execute(
-            select(AttendanceExplanationTrace, AttendanceDailyRecord)
+            select(
+                AttendanceExplanationTrace.employee_id,
+                AttendanceExplanationTrace.calendar_date,
+                AttendanceExplanationTrace.trace_payload["sessions"].label("sessions"),
+            )
             .join(
                 AttendanceDailyRecord,
                 and_(
@@ -1051,13 +1049,13 @@ async def list_unassigned_punches(
     matched_by_emp: dict[UUID, list[datetime]] = {}
     session_spans_by_emp: dict[UUID, list[tuple[datetime, datetime]]] = {}
     evaluated_dates: set[tuple[UUID, date]] = set()
-    for trace, _record in trace_rows:
-        evaluated_dates.add((trace.employee_id, trace.calendar_date))
-        timestamps, session_spans = _collect_matched_punch_timestamps(trace)
+    for emp_id, cal_date, sessions in trace_rows:
+        evaluated_dates.add((emp_id, cal_date))
+        timestamps, session_spans = _collect_matched_from_sessions(sessions)
         for mt in timestamps:
-            matched_by_emp.setdefault(trace.employee_id, []).append(mt)
+            matched_by_emp.setdefault(emp_id, []).append(mt)
         for sp in session_spans:
-            session_spans_by_emp.setdefault(trace.employee_id, []).append(sp)
+            session_spans_by_emp.setdefault(emp_id, []).append(sp)
 
     # 3. Dated shift instances for the extended range (unique per employee-date).
     instance_rows = (
@@ -1149,3 +1147,244 @@ async def list_unassigned_punches(
 
     results.sort(key=lambda r: r.punch_time, reverse=True)
     return results
+
+
+async def list_anomalies_paged(
+    session: AsyncSession,
+    tenant_id: UUID,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    search: str | None = None,
+    branch_name: str | None = None,
+    department_name: str | None = None,
+    category: str = "ALL",
+    page: int = 1,
+    page_size: int = 25,
+) -> PaginatedAnomaliesRead:
+    """Server-side paginated query for daily attendance anomalies."""
+    base_conditions = [
+        AttendanceDailyRecord.tenant_id == tenant_id,
+        or_(
+            AttendanceDailyRecord.status == "NEEDS_REVIEW",
+            AttendanceDailyRecord.is_single_punch.is_(True),
+            and_(
+                AttendanceDailyRecord.anomaly_code.is_not(None),
+                AttendanceDailyRecord.anomaly_code != "",
+            ),
+        ),
+    ]
+    if start_date is not None:
+        base_conditions.append(AttendanceDailyRecord.calendar_date >= start_date)
+    if end_date is not None:
+        base_conditions.append(AttendanceDailyRecord.calendar_date <= end_date)
+
+    # Optional org filter via Employee -> Branch / Department (always enforced)
+    if branch_name or department_name:
+        org_stmt = select(Employee.id).where(Employee.tenant_id == tenant_id)
+        if branch_name:
+            org_stmt = org_stmt.join(
+                Branch,
+                and_(Branch.tenant_id == Employee.tenant_id, Branch.id == Employee.branch_id),
+            ).where(Branch.name == branch_name)
+        if department_name:
+            org_stmt = org_stmt.join(
+                Department,
+                and_(Department.tenant_id == Employee.tenant_id, Department.id == Employee.department_id),
+            ).where(Department.name == department_name)
+        org_emp_ids = list((await session.execute(org_stmt)).scalars().all())
+        if not org_emp_ids:
+            return PaginatedAnomaliesRead(
+                items=[],
+                total=0,
+                all_count=0,
+                needs_review_count=0,
+                single_punch_count=0,
+                late_penalty_count=0,
+                page=page,
+                page_size=page_size,
+            )
+        base_conditions.append(AttendanceDailyRecord.employee_id.in_(org_emp_ids))
+
+    # Optional text search across employee name/code, anomaly_code, or calendar_date
+    if search and search.strip():
+        q = f"%{search.strip()}%"
+        search_emp_ids = list(
+            (
+                await session.execute(
+                    select(Employee.id).where(
+                        Employee.tenant_id == tenant_id,
+                        or_(
+                            Employee.full_name.ilike(q),
+                            Employee.employee_code.ilike(q),
+                        ),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        search_clauses: list[Any] = [
+            AttendanceDailyRecord.anomaly_code.ilike(q),
+            cast(AttendanceDailyRecord.calendar_date, String).ilike(q),
+        ]
+        if search_emp_ids:
+            search_clauses.append(AttendanceDailyRecord.employee_id.in_(search_emp_ids))
+        base_conditions.append(or_(*search_clauses))
+
+    is_needs_review = AttendanceDailyRecord.status == "NEEDS_REVIEW"
+    is_single = or_(
+        AttendanceDailyRecord.is_single_punch.is_(True),
+        AttendanceDailyRecord.anomaly_code == "SINGLE_PUNCH",
+    )
+    is_late_penalty = AttendanceDailyRecord.anomaly_code.like("LATE_PENALTY%")
+
+    counts_row = (
+        await session.execute(
+            select(
+                func.count().label("all_count"),
+                func.coalesce(func.sum(case((is_needs_review, 1), else_=0)), 0).label("needs_review_count"),
+                func.coalesce(func.sum(case((is_single, 1), else_=0)), 0).label("single_punch_count"),
+                func.coalesce(func.sum(case((is_late_penalty, 1), else_=0)), 0).label("late_penalty_count"),
+            ).where(*base_conditions)
+        )
+    ).one()
+
+    all_count = int(counts_row.all_count or 0)
+    needs_review_count = int(counts_row.needs_review_count or 0)
+    single_punch_count = int(counts_row.single_punch_count or 0)
+    late_penalty_count = int(counts_row.late_penalty_count or 0)
+
+    cat_conditions = list(base_conditions)
+    if category == "NEEDS_REVIEW":
+        cat_conditions.append(is_needs_review)
+        total = needs_review_count
+    elif category == "SINGLE_PUNCH":
+        cat_conditions.append(is_single)
+        total = single_punch_count
+    elif category == "LATE_PENALTY":
+        cat_conditions.append(is_late_penalty)
+        total = late_penalty_count
+    else:
+        total = all_count
+
+    offset = max(0, (page - 1) * page_size)
+    rows = (
+        await session.execute(
+            select(AttendanceDailyRecord)
+            .where(*cat_conditions)
+            .order_by(AttendanceDailyRecord.calendar_date.desc(), AttendanceDailyRecord.updated_at.desc())
+            .offset(offset)
+            .limit(page_size)
+        )
+    ).scalars().all()
+
+    items = [
+        DailyAttendanceRead(
+            id=r.id,
+            tenant_id=r.tenant_id,
+            employee_id=r.employee_id,
+            calendar_date=r.calendar_date,
+            dated_shift_instance_id=r.dated_shift_instance_id,
+            shift_template_id=None,
+            shift_code=None,
+            shift_name=None,
+            status=r.status,
+            worked_duration_minutes=r.worked_duration_minutes,
+            scheduled_duration_minutes=r.scheduled_duration_minutes,
+            worked_ratio=float(r.worked_ratio),
+            late_minutes=r.late_minutes,
+            early_departure_minutes=r.early_departure_minutes,
+            overtime_minutes=r.overtime_minutes,
+            is_single_punch=r.is_single_punch,
+            anomaly_code=r.anomaly_code,
+            created_at=r.created_at,
+            updated_at=r.updated_at,
+            sessions=[],
+        )
+        for r in rows
+    ]
+
+    return PaginatedAnomaliesRead(
+        items=items,
+        total=total,
+        all_count=all_count,
+        needs_review_count=needs_review_count,
+        single_punch_count=single_punch_count,
+        late_penalty_count=late_penalty_count,
+        page=page,
+        page_size=page_size,
+    )
+
+
+async def list_unassigned_punches_paged(
+    session: AsyncSession,
+    tenant_id: UUID,
+    *,
+    start_date: date,
+    end_date: date,
+    search: str | None = None,
+    branch_name: str | None = None,
+    department_name: str | None = None,
+    category: str = "ALL",
+    actionable_only: bool = False,
+    page: int = 1,
+    page_size: int = 25,
+) -> PaginatedUnassignedPunchesRead:
+    """Server-side paginated unassigned punches with category counts."""
+    all_items = await list_unassigned_punches(
+        session=session,
+        tenant_id=tenant_id,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    q = (search or "").strip().lower()
+    base_filtered: list[UnassignedPunchRead] = []
+    for p in all_items:
+        if actionable_only and p.reason == "PENDING_EVALUATION":
+            continue
+        if branch_name and p.branch_name != branch_name:
+            continue
+        if department_name and p.department_name != department_name:
+            continue
+        if (
+            q
+            and q not in p.full_name.lower()
+            and q not in p.employee_code.lower()
+            and q not in p.reason_detail.lower()
+            and q not in p.calendar_date.isoformat()
+        ):
+            continue
+        base_filtered.append(p)
+
+    no_shift_count = 0
+    outside_window_count = 0
+    rest_or_holiday_count = 0
+    for p in base_filtered:
+        if p.reason in {"NO_SHIFT_SCHEDULED", "UNPUBLISHED_ROSTER"}:
+            no_shift_count += 1
+        elif p.reason == "OUTSIDE_SHIFT_WINDOW":
+            outside_window_count += 1
+        elif p.reason in {"REST_DAY", "HOLIDAY"}:
+            rest_or_holiday_count += 1
+
+    if category == "NO_SHIFT":
+        cat_filtered = [p for p in base_filtered if p.reason in {"NO_SHIFT_SCHEDULED", "UNPUBLISHED_ROSTER"}]
+    elif category == "OUTSIDE_SHIFT_WINDOW":
+        cat_filtered = [p for p in base_filtered if p.reason == "OUTSIDE_SHIFT_WINDOW"]
+    elif category == "REST_OR_HOLIDAY":
+        cat_filtered = [p for p in base_filtered if p.reason in {"REST_DAY", "HOLIDAY"}]
+    else:
+        cat_filtered = base_filtered
+
+    offset = max(0, (page - 1) * page_size)
+    return PaginatedUnassignedPunchesRead(
+        items=cat_filtered[offset : offset + page_size],
+        total=len(cat_filtered),
+        all_count=len(base_filtered),
+        no_shift_count=no_shift_count,
+        outside_window_count=outside_window_count,
+        rest_or_holiday_count=rest_or_holiday_count,
+        page=page,
+        page_size=page_size,
+    )

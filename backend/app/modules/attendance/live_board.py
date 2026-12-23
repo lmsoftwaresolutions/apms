@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, time, tzinfo
 
+from app.core.time import IST
+
 ABSENT_STREAK_DAYS = 3
 
 
@@ -184,4 +186,5 @@ def _absent_streak(
 
 
 def _clock(value: datetime) -> str:
-    return value.strftime("%H:%M")
+    local = value.astimezone(IST) if value.tzinfo is not None else value
+    return local.strftime("%H:%M")

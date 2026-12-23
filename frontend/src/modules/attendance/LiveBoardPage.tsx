@@ -20,6 +20,8 @@ import {
   Employee,
   LiveBoard,
   LiveBoardCard,
+  PaginatedAnomalies,
+  PaginatedUnassignedPunches,
   ShiftTemplate,
   UnassignedPunch,
 } from "../../api";
@@ -47,11 +49,7 @@ const TONE: Record<string, "danger" | "warning" | "info" | "success"> = {
   IN: "success",
 };
 
-function isoDateDaysAgo(days: number): string {
-  const dt = new Date();
-  dt.setDate(dt.getDate() - days);
-  return dt.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-}
+const PAGE_SIZE = 25;
 
 function csvEscape(value: string): string {
   if (/[",\n\r]/.test(value)) {
@@ -72,92 +70,219 @@ export function LiveBoardPage() {
   const [bucket, setBucket] = useState<string>("MISSING");
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
-  const [dailyRecords, setDailyRecords] = useState<DailyAttendanceRecord[]>([]);
-  const [unassignedPunches, setUnassignedPunches] = useState<UnassignedPunch[]>([]);
+
+  // Server-paginated tab states
+  const [anomalyData, setAnomalyData] = useState<PaginatedAnomalies | null>(null);
+  const [unassignedData, setUnassignedData] = useState<PaginatedUnassignedPunches | null>(null);
   const [unassignedReasonFilter, setUnassignedReasonFilter] = useState<string>("ALL");
   const [actionableOnly, setActionableOnly] = useState(false);
   const [selectedUnassignedIds, setSelectedUnassignedIds] = useState<Set<string>>(new Set());
   const [selectedAnomalyIds, setSelectedAnomalyIds] = useState<Set<string>>(new Set());
   const [bulkRecalculating, setBulkRecalculating] = useState(false);
-  const [recalcKey, setRecalcKey] = useState<string | null>(null);
-  const [templates, setTemplates] = useState<ShiftTemplate[]>([]);
-  const [employees, setEmployees] = useState<Employee[]>([]);
+
+  // Lazy-loaded org metadata
+  const [templates, setTemplates] = useState<ShiftTemplate[] | null>(null);
+  const [employees, setEmployees] = useState<Employee[] | null>(null);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
 
-  const [loading, setLoading] = useState(true);
+  const [loadingLive, setLoadingLive] = useState(true);
+  const [loadingAnomalies, setLoadingAnomalies] = useState(false);
+  const [loadingUnassigned, setLoadingUnassigned] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
   const [flash, setFlash] = useState("");
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(false);
 
-  // Filters
+  // Filters & Pagination
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [branchFilter, setBranchFilter] = useState("ALL");
   const [deptFilter, setDeptFilter] = useState("ALL");
   const [anomalyFilter, setAnomalyFilter] = useState<"ALL" | "NEEDS_REVIEW" | "SINGLE_PUNCH" | "LATE_PENALTY">("ALL");
+  const [anomalyPage, setAnomalyPage] = useState(1);
+  const [unassignedPage, setUnassignedPage] = useState(1);
 
   // Resolution Modals
   const [traceRecord, setTraceRecord] = useState<DailyAttendanceRecord | null>(null);
   const [switchShiftPunch, setSwitchShiftPunch] = useState<UnassignedPunch | null>(null);
   const [fixPunchRecord, setFixPunchRecord] = useState<DailyAttendanceRecord | null>(null);
 
-  const loadData = useCallback(
+  // Debounce search input for server-side queries
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  // Reset to page 1 when filters change
+  useEffect(() => {
+    setAnomalyPage(1);
+    setUnassignedPage(1);
+  }, [debouncedSearch, branchFilter, deptFilter, anomalyFilter, unassignedReasonFilter, actionableOnly, startDate, endDate]);
+
+  // Load branch & department dropdown options once on mount
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      api.branches().catch(() => [] as Branch[]),
+      api.departments().catch(() => [] as Department[]),
+    ]).then(([nextBranches, nextDepts]) => {
+      if (cancelled) return;
+      setBranches(nextBranches);
+      setDepartments(nextDepts);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const ensureEmployees = useCallback(async () => {
+    if (employees !== null) return;
+    const list = await api.employeesList().catch(() => [] as Employee[]);
+    setEmployees(list);
+  }, [employees]);
+
+  const ensureTemplates = useCallback(async () => {
+    if (templates !== null) return;
+    const list = await api.shiftTemplates(false).catch(() => [] as ShiftTemplate[]);
+    setTemplates(list);
+  }, [templates]);
+
+  const loadLiveBoard = useCallback(async (silent = false) => {
+    if (!silent) setLoadingLive(true);
+    try {
+      const nextBoard = await api.liveBoard();
+      setBoard(nextBoard);
+      setLastUpdated(new Date());
+      setError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The live board could not be loaded.");
+    } finally {
+      setLoadingLive(false);
+    }
+  }, []);
+
+  const loadAnomaliesPage = useCallback(
     async (silent = false) => {
-      if (silent) {
-        setRefreshing(true);
-      } else {
-        setLoading(true);
-      }
+      if (!silent) setLoadingAnomalies(true);
       try {
-        const params = {
-          start_date: startDate || undefined,
-          end_date: endDate || undefined,
-        };
-        const [nextBoard, nextDaily, nextUnassigned, nextEmps, nextBranches, nextDepts, nextTpls] = await Promise.all([
-          api.liveBoard(),
-          api.dailyAttendance(params).catch(() => [] as DailyAttendanceRecord[]),
-          api.unassignedPunches(params).catch(() => [] as UnassignedPunch[]),
-          api.employeesList({ is_active: true }).catch(() => [] as Employee[]),
-          api.branches().catch(() => [] as Branch[]),
-          api.departments().catch(() => [] as Department[]),
-          api.shiftTemplates(false).catch(() => [] as ShiftTemplate[]),
+        const [data] = await Promise.all([
+          api.attendanceAnomalies({
+            start_date: startDate || undefined,
+            end_date: endDate || undefined,
+            search: debouncedSearch || undefined,
+            branch_name: branchFilter !== "ALL" ? branchFilter : undefined,
+            department_name: deptFilter !== "ALL" ? deptFilter : undefined,
+            category: anomalyFilter,
+            page: anomalyPage,
+            page_size: PAGE_SIZE,
+          }),
+          ensureEmployees(),
         ]);
-        setBoard(nextBoard);
-        setDailyRecords(nextDaily);
-        setUnassignedPunches(nextUnassigned);
-        setEmployees(nextEmps);
-        setBranches(nextBranches);
-        setDepartments(nextDepts);
-        setTemplates(nextTpls);
-        setSelectedUnassignedIds(new Set());
+        const maxPage = Math.max(1, Math.ceil(data.total / PAGE_SIZE));
+        if (anomalyPage > maxPage) {
+          setAnomalyPage(maxPage);
+          return;
+        }
+        setAnomalyData(data);
         setSelectedAnomalyIds(new Set());
         setLastUpdated(new Date());
         setError("");
       } catch (err) {
-        setError(err instanceof Error ? err.message : "The live board could not be loaded.");
+        setError(err instanceof Error ? err.message : "Failed to load attendance anomalies.");
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        setLoadingAnomalies(false);
       }
     },
-    [startDate, endDate],
+    [startDate, endDate, debouncedSearch, branchFilter, deptFilter, anomalyFilter, anomalyPage, ensureEmployees],
   );
 
+  const loadUnassignedPage = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoadingUnassigned(true);
+      try {
+        const [data] = await Promise.all([
+          api.unassignedPunchesPaged({
+            start_date: startDate || undefined,
+            end_date: endDate || undefined,
+            search: debouncedSearch || undefined,
+            branch_name: branchFilter !== "ALL" ? branchFilter : undefined,
+            department_name: deptFilter !== "ALL" ? deptFilter : undefined,
+            category: unassignedReasonFilter,
+            actionable_only: actionableOnly,
+            page: unassignedPage,
+            page_size: PAGE_SIZE,
+          }),
+          ensureTemplates(),
+        ]);
+        const maxPage = Math.max(1, Math.ceil(data.total / PAGE_SIZE));
+        if (unassignedPage > maxPage) {
+          setUnassignedPage(maxPage);
+          return;
+        }
+        setUnassignedData(data);
+        setSelectedUnassignedIds(new Set());
+        setLastUpdated(new Date());
+        setError("");
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to load unassigned punches.");
+      } finally {
+        setLoadingUnassigned(false);
+      }
+    },
+    [
+      startDate,
+      endDate,
+      debouncedSearch,
+      branchFilter,
+      deptFilter,
+      unassignedReasonFilter,
+      actionableOnly,
+      unassignedPage,
+      ensureTemplates,
+    ],
+  );
+
+  // Lazy load only the active tab
   useEffect(() => {
-    void loadData(false);
-  }, [loadData]);
+    if (activeTab === "live") {
+      void loadLiveBoard(false);
+    } else if (activeTab === "anomalies") {
+      void loadAnomaliesPage(false);
+    } else {
+      void loadUnassignedPage(false);
+    }
+  }, [activeTab, loadLiveBoard, loadAnomaliesPage, loadUnassignedPage]);
+
+  const refreshActiveTab = useCallback(
+    async (silent = true) => {
+      if (silent) setRefreshing(true);
+      try {
+        if (activeTab === "live") {
+          await loadLiveBoard(silent);
+        } else if (activeTab === "anomalies") {
+          await loadAnomaliesPage(silent);
+        } else {
+          await loadUnassignedPage(silent);
+        }
+      } finally {
+        if (silent) setRefreshing(false);
+      }
+    },
+    [activeTab, loadLiveBoard, loadAnomaliesPage, loadUnassignedPage],
+  );
 
   useEffect(() => {
     if (!autoRefresh) return;
     const timer = window.setInterval(() => {
-      void loadData(true);
+      void refreshActiveTab(true);
     }, 30_000);
     return () => window.clearInterval(timer);
-  }, [autoRefresh, loadData]);
+  }, [autoRefresh, refreshActiveTab]);
 
-  const empMap = useMemo(() => new Map(employees.map((e) => [e.id, e])), [employees]);
+  const empMap = useMemo(() => new Map((employees ?? []).map((e) => [e.id, e])), [employees]);
   const branchMap = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
   const deptMap = useMemo(() => new Map(departments.map((d) => [d.id, d])), [departments]);
 
@@ -201,116 +326,17 @@ export function LiveBoardPage() {
     });
   }, [board, bucket, branchFilter, deptFilter, search]);
 
-  const anomalyRecords = useMemo(() => {
-    return dailyRecords
-      .filter(
-        (r) =>
-          r.status === "NEEDS_REVIEW" ||
-          r.is_single_punch ||
-          (r.anomaly_code !== null && r.anomaly_code !== ""),
-      )
-      .sort((a, b) => b.calendar_date.localeCompare(a.calendar_date));
-  }, [dailyRecords]);
+  const anomalyItems = anomalyData?.items ?? [];
+  const totalAnomalyPages = Math.max(1, Math.ceil((anomalyData?.total ?? 0) / PAGE_SIZE));
 
-  const filteredAnomalies = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return anomalyRecords.filter((rec) => {
-      const emp = empMap.get(rec.employee_id);
-      const bName = emp?.branch_id ? branchMap.get(emp.branch_id)?.name ?? "" : "";
-      const dName = emp?.department_id ? deptMap.get(emp.department_id)?.name ?? "" : "";
-
-      if (branchFilter !== "ALL" && bName !== branchFilter) return false;
-      if (deptFilter !== "ALL" && dName !== deptFilter) return false;
-      if (anomalyFilter === "NEEDS_REVIEW" && rec.status !== "NEEDS_REVIEW") return false;
-      if (anomalyFilter === "SINGLE_PUNCH" && !rec.is_single_punch && rec.anomaly_code !== "SINGLE_PUNCH") {
-        return false;
-      }
-      if (anomalyFilter === "LATE_PENALTY" && !(rec.anomaly_code ?? "").startsWith("LATE_PENALTY")) {
-        return false;
-      }
-
-      if (q) {
-        const name = emp?.full_name.toLowerCase() ?? "";
-        const code = emp?.employee_code.toLowerCase() ?? "";
-        const anom = (rec.anomaly_code ?? "").toLowerCase();
-        if (!name.includes(q) && !code.includes(q) && !anom.includes(q) && !rec.calendar_date.includes(q)) {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [anomalyRecords, empMap, branchMap, deptMap, branchFilter, deptFilter, anomalyFilter, search]);
-
-  const anomalyCounts = useMemo(() => {
-    let needsReview = 0;
-    let singlePunch = 0;
-    let latePenalty = 0;
-    for (const r of anomalyRecords) {
-      if (r.status === "NEEDS_REVIEW") needsReview += 1;
-      if (r.is_single_punch || r.anomaly_code === "SINGLE_PUNCH") singlePunch += 1;
-      if ((r.anomaly_code ?? "").startsWith("LATE_PENALTY")) latePenalty += 1;
-    }
-    return { total: anomalyRecords.length, needsReview, singlePunch, latePenalty };
-  }, [anomalyRecords]);
-
-  const filteredUnassigned = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return unassignedPunches.filter((p) => {
-      if (actionableOnly && p.reason === "PENDING_EVALUATION") return false;
-      if (branchFilter !== "ALL" && p.branch_name !== branchFilter) return false;
-      if (deptFilter !== "ALL" && (p.department_name || "") !== deptFilter) return false;
-      if (unassignedReasonFilter === "NO_SHIFT") {
-        if (p.reason !== "NO_SHIFT_SCHEDULED" && p.reason !== "UNPUBLISHED_ROSTER") return false;
-      } else if (unassignedReasonFilter === "REST_OR_HOLIDAY") {
-        if (p.reason !== "REST_DAY" && p.reason !== "HOLIDAY") return false;
-      } else if (unassignedReasonFilter !== "ALL" && p.reason !== unassignedReasonFilter) {
-        return false;
-      }
-      if (
-        q &&
-        !p.full_name.toLowerCase().includes(q) &&
-        !p.employee_code.toLowerCase().includes(q) &&
-        !p.reason_detail.toLowerCase().includes(q) &&
-        !p.calendar_date.includes(q)
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [unassignedPunches, actionableOnly, branchFilter, deptFilter, unassignedReasonFilter, search]);
-
-  const unassignedCounts = useMemo(() => {
-    let noShift = 0;
-    let outsideWindow = 0;
-    let restOrHoliday = 0;
-    for (const p of unassignedPunches) {
-      if (p.reason === "NO_SHIFT_SCHEDULED" || p.reason === "UNPUBLISHED_ROSTER") noShift += 1;
-      else if (p.reason === "OUTSIDE_SHIFT_WINDOW") outsideWindow += 1;
-      else if (p.reason === "REST_DAY" || p.reason === "HOLIDAY") restOrHoliday += 1;
-    }
-    return { total: unassignedPunches.length, noShift, outsideWindow, restOrHoliday };
-  }, [unassignedPunches]);
-
-  async function handleRecalculatePunch(p: UnassignedPunch) {
-    setRecalcKey(p.punch_id);
-    setError("");
-    setFlash("");
-    try {
-      await api.recalculateAttendance(p.employee_id, p.calendar_date);
-      setFlash(`Recalculated ${p.full_name} for ${p.calendar_date}.`);
-      await loadData(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Recalculation failed");
-    } finally {
-      setRecalcKey(null);
-    }
-  }
+  const unassignedItems = unassignedData?.items ?? [];
+  const totalUnassignedPages = Math.max(1, Math.ceil((unassignedData?.total ?? 0) / PAGE_SIZE));
 
   async function handleBulkRecalculate() {
     if (!canRecalculate) return;
     const targets = new Map<string, { employee_id: string; calendar_date: string }>();
     if (activeTab === "unassigned") {
-      for (const p of filteredUnassigned) {
+      for (const p of unassignedItems) {
         if (selectedUnassignedIds.has(p.punch_id)) {
           targets.set(`${p.employee_id}::${p.calendar_date}`, {
             employee_id: p.employee_id,
@@ -319,7 +345,7 @@ export function LiveBoardPage() {
         }
       }
     } else if (activeTab === "anomalies") {
-      for (const r of filteredAnomalies) {
+      for (const r of anomalyItems) {
         if (selectedAnomalyIds.has(r.id)) {
           targets.set(`${r.employee_id}::${r.calendar_date}`, {
             employee_id: r.employee_id,
@@ -349,63 +375,103 @@ export function LiveBoardPage() {
         ? `Recalculated ${ok} employee-day(s).`
         : `Recalculated ${ok} employee-day(s); ${failed} failed (e.g. unscheduled).`,
     );
-    await loadData(true);
+    await refreshActiveTab(true);
   }
 
-  function handleExportCsv() {
-    const rows: string[][] = [];
-    if (activeTab === "live") {
-      rows.push(["Bucket", "Employee Code", "Employee Name", "Branch", "Department", "Detail"]);
-      for (const c of filteredLiveCards) {
-        rows.push([c.bucket, c.employee_code, c.full_name, c.branch_name, c.department_name, c.detail]);
+  async function handleExportCsv() {
+    setExporting(true);
+    try {
+      const rows: string[][] = [];
+      if (activeTab === "live") {
+        rows.push(["Bucket", "Employee Code", "Employee Name", "Branch", "Department", "Detail"]);
+        for (const c of filteredLiveCards) {
+          rows.push([c.bucket, c.employee_code, c.full_name, c.branch_name, c.department_name, c.detail]);
+        }
+      } else if (activeTab === "unassigned") {
+        const allUnassigned: UnassignedPunch[] = [];
+        let nextPage = 1;
+        while (true) {
+          const res = await api.unassignedPunchesPaged({
+            start_date: startDate || undefined,
+            end_date: endDate || undefined,
+            search: debouncedSearch || undefined,
+            branch_name: branchFilter !== "ALL" ? branchFilter : undefined,
+            department_name: deptFilter !== "ALL" ? deptFilter : undefined,
+            category: unassignedReasonFilter,
+            actionable_only: actionableOnly,
+            page: nextPage,
+            page_size: 100,
+          });
+          allUnassigned.push(...res.items);
+          if (res.items.length < 100 || allUnassigned.length >= res.total) break;
+          nextPage += 1;
+        }
+        rows.push(["Date", "Punch Time", "Employee Code", "Employee Name", "Branch", "Department", "Source", "Reason", "Detail"]);
+        for (const p of allUnassigned) {
+          rows.push([
+            p.calendar_date,
+            p.punch_time,
+            p.employee_code,
+            p.full_name,
+            p.branch_name,
+            p.department_name,
+            p.source,
+            p.reason,
+            p.reason_detail,
+          ]);
+        }
+      } else {
+        const allAnomalies: DailyAttendanceRecord[] = [];
+        let nextPage = 1;
+        while (true) {
+          const res = await api.attendanceAnomalies({
+            start_date: startDate || undefined,
+            end_date: endDate || undefined,
+            search: debouncedSearch || undefined,
+            branch_name: branchFilter !== "ALL" ? branchFilter : undefined,
+            department_name: deptFilter !== "ALL" ? deptFilter : undefined,
+            category: anomalyFilter,
+            page: nextPage,
+            page_size: 100,
+          });
+          allAnomalies.push(...res.items);
+          if (res.items.length < 100 || allAnomalies.length >= res.total) break;
+          nextPage += 1;
+        }
+        rows.push(["Date", "Employee Code", "Employee Name", "Branch", "Department", "Status", "Anomaly Code", "Worked (m)", "Scheduled (m)"]);
+        for (const r of allAnomalies) {
+          const emp = empMap.get(r.employee_id);
+          const bName = emp?.branch_id ? branchMap.get(emp.branch_id)?.name ?? "" : "";
+          const dName = emp?.department_id ? deptMap.get(emp.department_id)?.name ?? "" : "";
+          rows.push([
+            r.calendar_date,
+            emp?.employee_code ?? "",
+            emp?.full_name ?? r.employee_id,
+            bName,
+            dName,
+            r.status,
+            r.anomaly_code ?? (r.is_single_punch ? "SINGLE_PUNCH" : ""),
+            String(r.worked_duration_minutes),
+            String(r.scheduled_duration_minutes),
+          ]);
+        }
       }
-    } else if (activeTab === "unassigned") {
-      rows.push(["Date", "Punch Time", "Employee Code", "Employee Name", "Branch", "Department", "Source", "Reason", "Detail"]);
-      for (const p of filteredUnassigned) {
-        rows.push([
-          p.calendar_date,
-          p.punch_time,
-          p.employee_code,
-          p.full_name,
-          p.branch_name,
-          p.department_name,
-          p.source,
-          p.reason,
-          p.reason_detail,
-        ]);
-      }
-    } else {
-      rows.push(["Date", "Employee Code", "Employee Name", "Branch", "Department", "Status", "Anomaly Code", "Worked (m)", "Scheduled (m)"]);
-      for (const r of filteredAnomalies) {
-        const emp = empMap.get(r.employee_id);
-        const bName = emp?.branch_id ? branchMap.get(emp.branch_id)?.name ?? "" : "";
-        const dName = emp?.department_id ? deptMap.get(emp.department_id)?.name ?? "" : "";
-        rows.push([
-          r.calendar_date,
-          emp?.employee_code ?? "",
-          emp?.full_name ?? r.employee_id,
-          bName,
-          dName,
-          r.status,
-          r.anomaly_code ?? (r.is_single_punch ? "SINGLE_PUNCH" : ""),
-          String(r.worked_duration_minutes),
-          String(r.scheduled_duration_minutes),
-        ]);
-      }
+      const csv = rows.map((r) => r.map(csvEscape).join(",")).join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download =
+        activeTab === "live"
+          ? `live-board-${bucket.toLowerCase()}.csv`
+          : activeTab === "unassigned"
+            ? `unassigned-punches${startDate || endDate ? `-${startDate || "start"}-to-${endDate || "today"}` : "-all"}.csv`
+            : `attendance-anomalies${startDate || endDate ? `-${startDate || "start"}-to-${endDate || "today"}` : "-all"}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setExporting(false);
     }
-    const csv = rows.map((r) => r.map(csvEscape).join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download =
-      activeTab === "live"
-        ? `live-board-${bucket.toLowerCase()}.csv`
-        : activeTab === "unassigned"
-          ? `unassigned-punches${startDate || endDate ? `-${startDate || "start"}-to-${endDate || "today"}` : "-all"}.csv`
-          : `attendance-anomalies${startDate || endDate ? `-${startDate || "start"}-to-${endDate || "today"}` : "-all"}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
   }
 
   return (
@@ -445,13 +511,20 @@ export function LiveBoardPage() {
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => void loadData(true)}
-            disabled={loading || refreshing}
+            onClick={() => void refreshActiveTab(true)}
+            disabled={
+              refreshing ||
+              (activeTab === "live"
+                ? loadingLive
+                : activeTab === "anomalies"
+                  ? loadingAnomalies
+                  : loadingUnassigned)
+            }
           >
             <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} style={{ marginRight: "0.35rem" }} />
             Refresh
           </Button>
-          <Button variant="secondary" size="sm" onClick={handleExportCsv}>
+          <Button variant="secondary" size="sm" loading={exporting} onClick={() => void handleExportCsv()}>
             <Download size={14} style={{ marginRight: "0.35rem" }} />
             Export CSV
           </Button>
@@ -500,9 +573,9 @@ export function LiveBoardPage() {
           }}
         >
           Attendance Anomalies
-          {anomalyCounts.total > 0 && (
+          {anomalyData && anomalyData.all_count > 0 && (
             <Badge variant="warning" size="sm">
-              {anomalyCounts.total}
+              {anomalyData.all_count}
             </Badge>
           )}
         </button>
@@ -524,9 +597,9 @@ export function LiveBoardPage() {
           }}
         >
           Unassigned Punches
-          {unassignedCounts.total > 0 && (
+          {unassignedData && unassignedData.all_count > 0 && (
             <Badge variant="danger" size="sm">
-              {unassignedCounts.total}
+              {unassignedData.all_count}
             </Badge>
           )}
         </button>
@@ -584,10 +657,10 @@ export function LiveBoardPage() {
           }}
         >
           {[
-            { id: "ALL", label: "All Anomalies", value: anomalyCounts.total, accent: "var(--color-primary)" },
-            { id: "NEEDS_REVIEW", label: "Needs Review", value: anomalyCounts.needsReview, accent: "var(--color-warning)" },
-            { id: "SINGLE_PUNCH", label: "Single Punch", value: anomalyCounts.singlePunch, accent: "var(--color-danger)" },
-            { id: "LATE_PENALTY", label: "Late Penalty", value: anomalyCounts.latePenalty, accent: "var(--color-info)" },
+            { id: "ALL", label: "All Anomalies", value: anomalyData?.all_count ?? "–", accent: "var(--color-primary)" },
+            { id: "NEEDS_REVIEW", label: "Needs Review", value: anomalyData?.needs_review_count ?? "–", accent: "var(--color-warning)" },
+            { id: "SINGLE_PUNCH", label: "Single Punch", value: anomalyData?.single_punch_count ?? "–", accent: "var(--color-danger)" },
+            { id: "LATE_PENALTY", label: "Late Penalty", value: anomalyData?.late_penalty_count ?? "–", accent: "var(--color-info)" },
           ].map((item) => (
             <button
               key={item.id}
@@ -621,10 +694,10 @@ export function LiveBoardPage() {
           }}
         >
           {[
-            { id: "ALL", label: "All Unassigned", value: unassignedCounts.total, accent: "var(--color-primary)" },
-            { id: "NO_SHIFT", label: "No Shift Scheduled", value: unassignedCounts.noShift, accent: "var(--color-danger)" },
-            { id: "OUTSIDE_SHIFT_WINDOW", label: "Outside Window", value: unassignedCounts.outsideWindow, accent: "var(--color-warning)" },
-            { id: "REST_OR_HOLIDAY", label: "Rest / Holiday", value: unassignedCounts.restOrHoliday, accent: "var(--color-info)" },
+            { id: "ALL", label: "All Unassigned", value: unassignedData?.all_count ?? "–", accent: "var(--color-primary)" },
+            { id: "NO_SHIFT", label: "No Shift Scheduled", value: unassignedData?.no_shift_count ?? "–", accent: "var(--color-danger)" },
+            { id: "OUTSIDE_SHIFT_WINDOW", label: "Outside Window", value: unassignedData?.outside_window_count ?? "–", accent: "var(--color-warning)" },
+            { id: "REST_OR_HOLIDAY", label: "Rest / Holiday", value: unassignedData?.rest_or_holiday_count ?? "–", accent: "var(--color-info)" },
           ].map((item) => (
             <button
               key={item.id}
@@ -786,16 +859,16 @@ export function LiveBoardPage() {
       {/* Table Content */}
       {error ? (
         <div className="alert alert-error">{error}</div>
-      ) : loading ? (
-        <div className="table-container">
-          <table className="data-table">
-            <tbody>
-              <LoadingRow cols={5} />
-            </tbody>
-          </table>
-        </div>
       ) : activeTab === "live" ? (
-        filteredLiveCards.length === 0 ? (
+        loadingLive ? (
+          <div className="table-container">
+            <table className="data-table">
+              <tbody>
+                <LoadingRow cols={4} />
+              </tbody>
+            </table>
+          </div>
+        ) : filteredLiveCards.length === 0 ? (
           <EmptyState
             icon={<Users size={28} />}
             title="Nobody in this list"
@@ -824,7 +897,15 @@ export function LiveBoardPage() {
           </div>
         )
       ) : activeTab === "unassigned" ? (
-        filteredUnassigned.length === 0 ? (
+        loadingUnassigned ? (
+          <div className="table-container">
+            <table className="data-table">
+              <tbody>
+                <LoadingRow cols={6} />
+              </tbody>
+            </table>
+          </div>
+        ) : unassignedItems.length === 0 ? (
           <EmptyState
             icon={<Clock size={28} />}
             title="No unassigned punches found"
@@ -835,135 +916,140 @@ export function LiveBoardPage() {
             }
           />
         ) : (
-          <div className="table-container">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  {canRecalculate && (
-                    <th style={{ width: 34 }}>
-                      <input
-                        type="checkbox"
-                        aria-label="Select all unassigned punches"
-                        checked={
-                          filteredUnassigned.length > 0 &&
-                          filteredUnassigned.every((p) => selectedUnassignedIds.has(p.punch_id))
-                        }
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedUnassignedIds(new Set(filteredUnassigned.map((p) => p.punch_id)));
-                          } else {
-                            setSelectedUnassignedIds(new Set());
-                          }
-                        }}
-                      />
-                    </th>
-                  )}
-                  <th>Punch Time (IST)</th>
-                  <th>Employee</th>
-                  <th>Branch / Dept</th>
-                  <th>Source</th>
-                  <th>Reason</th>
-                  <th style={{ textAlign: "right" }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredUnassigned.map((p) => (
-                  <tr key={p.punch_id}>
+          <>
+            <div className="table-container">
+              <table className="data-table">
+                <thead>
+                  <tr>
                     {canRecalculate && (
-                      <td>
+                      <th style={{ width: 34 }}>
                         <input
                           type="checkbox"
-                          checked={selectedUnassignedIds.has(p.punch_id)}
+                          aria-label="Select page unassigned punches"
+                          checked={
+                            unassignedItems.length > 0 &&
+                            unassignedItems.every((p) => selectedUnassignedIds.has(p.punch_id))
+                          }
                           onChange={(e) => {
                             setSelectedUnassignedIds((prev) => {
                               const next = new Set(prev);
-                              if (e.target.checked) next.add(p.punch_id);
-                              else next.delete(p.punch_id);
+                              for (const p of unassignedItems) {
+                                if (e.target.checked) next.add(p.punch_id);
+                                else next.delete(p.punch_id);
+                              }
                               return next;
                             });
                           }}
                         />
-                      </td>
+                      </th>
                     )}
-                    <td style={{ fontFamily: "var(--font-mono)", fontSize: "0.82rem", whiteSpace: "nowrap" }}>
-                      <div>{p.calendar_date}</div>
-                      <div style={{ color: "var(--text-muted)", fontSize: "0.76rem" }}>
-                        {new Date(p.punch_time).toLocaleTimeString("en-IN", {
-                          timeZone: "Asia/Kolkata",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                          hour12: false,
-                        })}
-                      </div>
-                    </td>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{p.full_name}</div>
-                      <div style={{ color: "var(--text-muted)", fontSize: "0.8rem", fontFamily: "var(--font-mono)" }}>
-                        {p.employee_code}
-                      </div>
-                    </td>
-                    <td>
-                      <div>{p.branch_name || "–"}</div>
-                      <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>{p.department_name || "–"}</div>
-                    </td>
-                    <td>
-                      <Badge variant="neutral" size="sm">
-                        {p.source}
-                      </Badge>
-                    </td>
-                    <td>
-                      <Badge
-                        variant={
-                          p.reason === "NO_SHIFT_SCHEDULED" || p.reason === "UNPUBLISHED_ROSTER"
-                            ? "danger"
-                            : p.reason === "OUTSIDE_SHIFT_WINDOW"
-                              ? "warning"
-                              : "info"
-                        }
-                        size="sm"
-                      >
-                        {p.reason.replace(/_/g, " ")}
-                      </Badge>
-                      <div style={{ fontSize: "0.76rem", color: "var(--text-muted)", marginTop: "0.2rem" }}>
-                        {p.reason_detail}
-                      </div>
-                    </td>
-                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                      <div style={{ display: "inline-flex", gap: "0.4rem" }}>
-                        {canUpdateRoster && canRecalculate && p.reason !== "PENDING_EVALUATION" && (
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            onClick={() => setSwitchShiftPunch(p)}
-                          >
-                            <CalendarClock size={13} style={{ marginRight: "0.3rem" }} />
-                            Switch Shift
-                          </Button>
-                        )}
-                        {canRecalculate && (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => void handleRecalculatePunch(p)}
-                            disabled={recalcKey === p.punch_id}
-                          >
-                            <RefreshCw
-                              size={13}
-                              className={recalcKey === p.punch_id ? "animate-spin" : ""}
-                              style={{ marginRight: "0.3rem" }}
-                            />
-                            Recalculate
-                          </Button>
-                        )}
-                      </div>
-                    </td>
+                    <th>Punch Time (IST)</th>
+                    <th>Employee</th>
+                    <th>Branch / Dept</th>
+                    <th>Source</th>
+                    <th>Reason</th>
+                    <th style={{ textAlign: "right" }}>Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {unassignedItems.map((p) => (
+                    <tr key={p.punch_id}>
+                      {canRecalculate && (
+                        <td>
+                          <input
+                            type="checkbox"
+                            checked={selectedUnassignedIds.has(p.punch_id)}
+                            onChange={(e) => {
+                              setSelectedUnassignedIds((prev) => {
+                                const next = new Set(prev);
+                                if (e.target.checked) next.add(p.punch_id);
+                                else next.delete(p.punch_id);
+                                return next;
+                              });
+                            }}
+                          />
+                        </td>
+                      )}
+                      <td style={{ fontFamily: "var(--font-mono)", fontSize: "0.82rem", whiteSpace: "nowrap" }}>
+                        <div>{p.calendar_date}</div>
+                        <div style={{ color: "var(--text-muted)", fontSize: "0.76rem" }}>
+                          {new Date(p.punch_time).toLocaleTimeString("en-IN", {
+                            timeZone: "Asia/Kolkata",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            hour12: false,
+                          })}
+                        </div>
+                      </td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{p.full_name}</div>
+                        <div style={{ color: "var(--text-muted)", fontSize: "0.8rem", fontFamily: "var(--font-mono)" }}>
+                          {p.employee_code}
+                        </div>
+                      </td>
+                      <td>
+                        <div>{p.branch_name || "–"}</div>
+                        <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>{p.department_name || "–"}</div>
+                      </td>
+                      <td>
+                        <Badge variant="neutral" size="sm">
+                          {p.source}
+                        </Badge>
+                      </td>
+                      <td>
+                        <Badge
+                          variant={
+                            p.reason === "NO_SHIFT_SCHEDULED" || p.reason === "UNPUBLISHED_ROSTER"
+                              ? "danger"
+                              : p.reason === "OUTSIDE_SHIFT_WINDOW"
+                                ? "warning"
+                                : "info"
+                          }
+                          size="sm"
+                        >
+                          {p.reason.replace(/_/g, " ")}
+                        </Badge>
+                        <div style={{ fontSize: "0.76rem", color: "var(--text-muted)", marginTop: "0.2rem" }}>
+                          {p.reason_detail}
+                        </div>
+                      </td>
+                      <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                        <div style={{ display: "inline-flex", gap: "0.4rem" }}>
+                          {canUpdateRoster && canRecalculate && p.reason !== "PENDING_EVALUATION" && (
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={() => setSwitchShiftPunch(p)}
+                            >
+                              <CalendarClock size={13} style={{ marginRight: "0.3rem" }} />
+                              Switch Shift
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <PaginationBar
+              page={unassignedData?.page ?? unassignedPage}
+              totalPages={totalUnassignedPages}
+              totalItems={unassignedData?.total ?? 0}
+              pageSize={PAGE_SIZE}
+              onPageChange={setUnassignedPage}
+            />
+          </>
         )
-      ) : filteredAnomalies.length === 0 ? (
+      ) : loadingAnomalies ? (
+        <div className="table-container">
+          <table className="data-table">
+            <tbody>
+              <LoadingRow cols={6} />
+            </tbody>
+          </table>
+        </div>
+      ) : anomalyItems.length === 0 ? (
         <EmptyState
           icon={<AlertTriangle size={28} />}
           title="No attendance anomalies found"
@@ -974,126 +1060,138 @@ export function LiveBoardPage() {
           }
         />
       ) : (
-        <div className="table-container">
-          <table className="data-table">
-            <thead>
-              <tr>
-                {canRecalculate && (
-                  <th style={{ width: 34 }}>
-                    <input
-                      type="checkbox"
-                      aria-label="Select all attendance anomalies"
-                      checked={
-                        filteredAnomalies.length > 0 &&
-                        filteredAnomalies.every((r) => selectedAnomalyIds.has(r.id))
-                      }
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          setSelectedAnomalyIds(new Set(filteredAnomalies.map((r) => r.id)));
-                        } else {
-                          setSelectedAnomalyIds(new Set());
+        <>
+          <div className="table-container">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  {canRecalculate && (
+                    <th style={{ width: 34 }}>
+                      <input
+                        type="checkbox"
+                        aria-label="Select page attendance anomalies"
+                        checked={
+                          anomalyItems.length > 0 &&
+                          anomalyItems.every((r) => selectedAnomalyIds.has(r.id))
                         }
-                      }}
-                    />
-                  </th>
-                )}
-                <th>Date</th>
-                <th>Employee</th>
-                <th>Branch / Dept</th>
-                <th>Status / Anomaly</th>
-                <th>Worked / Sched</th>
-                <th style={{ textAlign: "right" }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredAnomalies.map((rec) => {
-                const emp = empMap.get(rec.employee_id);
-                const bName = emp?.branch_id ? branchMap.get(emp.branch_id)?.name : "";
-                const dName = emp?.department_id ? deptMap.get(emp.department_id)?.name : "";
-                const isSinglePunch = rec.is_single_punch || rec.status === "NEEDS_REVIEW";
-                return (
-                  <tr key={rec.id}>
-                    {canRecalculate && (
-                      <td>
-                        <input
-                          type="checkbox"
-                          checked={selectedAnomalyIds.has(rec.id)}
-                          onChange={(e) => {
-                            setSelectedAnomalyIds((prev) => {
-                              const next = new Set(prev);
-                              if (e.target.checked) next.add(rec.id);
-                              else next.delete(rec.id);
-                              return next;
-                            });
-                          }}
-                        />
+                        onChange={(e) => {
+                          setSelectedAnomalyIds((prev) => {
+                            const next = new Set(prev);
+                            for (const r of anomalyItems) {
+                              if (e.target.checked) next.add(r.id);
+                              else next.delete(r.id);
+                            }
+                            return next;
+                          });
+                        }}
+                      />
+                    </th>
+                  )}
+                  <th>Date</th>
+                  <th>Employee</th>
+                  <th>Branch / Dept</th>
+                  <th>Status / Anomaly</th>
+                  <th>Worked / Sched</th>
+                  <th style={{ textAlign: "right" }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {anomalyItems.map((rec) => {
+                  const emp = empMap.get(rec.employee_id);
+                  const bName = emp?.branch_id ? branchMap.get(emp.branch_id)?.name : "";
+                  const dName = emp?.department_id ? deptMap.get(emp.department_id)?.name : "";
+                  const isSinglePunch = rec.is_single_punch || rec.status === "NEEDS_REVIEW";
+                  return (
+                    <tr key={rec.id}>
+                      {canRecalculate && (
+                        <td>
+                          <input
+                            type="checkbox"
+                            checked={selectedAnomalyIds.has(rec.id)}
+                            onChange={(e) => {
+                              setSelectedAnomalyIds((prev) => {
+                                const next = new Set(prev);
+                                if (e.target.checked) next.add(rec.id);
+                                else next.delete(rec.id);
+                                return next;
+                              });
+                            }}
+                          />
+                        </td>
+                      )}
+                      <td style={{ fontFamily: "var(--font-mono)", fontSize: "0.82rem", whiteSpace: "nowrap" }}>
+                        {rec.calendar_date}
                       </td>
-                    )}
-                    <td style={{ fontFamily: "var(--font-mono)", fontSize: "0.82rem", whiteSpace: "nowrap" }}>
-                      {rec.calendar_date}
-                    </td>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{emp?.full_name || "Employee"}</div>
-                      <div style={{ color: "var(--text-muted)", fontSize: "0.8rem", fontFamily: "var(--font-mono)" }}>
-                        {emp?.employee_code || rec.employee_id.slice(0, 8)}
-                      </div>
-                    </td>
-                    <td>
-                      <div>{bName || "–"}</div>
-                      <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>{dName || "–"}</div>
-                    </td>
-                    <td>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
-                        <Badge
-                          variant={
-                            rec.status === "NEEDS_REVIEW"
-                              ? "warning"
-                              : rec.status === "ABSENT"
-                                ? "danger"
-                                : "info"
-                          }
-                          size="sm"
-                        >
-                          {rec.status}
-                        </Badge>
-                        {(rec.anomaly_code || rec.is_single_punch) && (
-                          <Badge variant="danger" size="sm">
-                            {rec.anomaly_code || "SINGLE_PUNCH"}
-                          </Badge>
-                        )}
-                      </div>
-                    </td>
-                    <td style={{ fontSize: "0.84rem" }}>
-                      {formatDuration(rec.worked_duration_minutes)} / {formatDuration(rec.scheduled_duration_minutes)}
-                    </td>
-                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                      <div style={{ display: "inline-flex", gap: "0.4rem" }}>
-                        {isSinglePunch && canRegularize && (
-                          <Button
-                            variant="primary"
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{emp?.full_name || "Employee"}</div>
+                        <div style={{ color: "var(--text-muted)", fontSize: "0.8rem", fontFamily: "var(--font-mono)" }}>
+                          {emp?.employee_code || rec.employee_id.slice(0, 8)}
+                        </div>
+                      </td>
+                      <td>
+                        <div>{bName || "–"}</div>
+                        <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>{dName || "–"}</div>
+                      </td>
+                      <td>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
+                          <Badge
+                            variant={
+                              rec.status === "NEEDS_REVIEW"
+                                ? "warning"
+                                : rec.status === "ABSENT"
+                                  ? "danger"
+                                  : "info"
+                            }
                             size="sm"
-                            onClick={() => setFixPunchRecord(rec)}
                           >
-                            <Wrench size={13} style={{ marginRight: "0.3rem" }} />
-                            Fix Punch
+                            {rec.status}
+                          </Badge>
+                          {(rec.anomaly_code || rec.is_single_punch) && (
+                            <Badge variant="danger" size="sm">
+                              {rec.anomaly_code || "SINGLE_PUNCH"}
+                            </Badge>
+                          )}
+                        </div>
+                      </td>
+                      <td style={{ fontSize: "0.84rem" }}>
+                        {formatDuration(rec.worked_duration_minutes)} / {formatDuration(rec.scheduled_duration_minutes)}
+                      </td>
+                      <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                        <div style={{ display: "inline-flex", gap: "0.4rem" }}>
+                          {isSinglePunch && canRegularize && (
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={() => setFixPunchRecord(rec)}
+                            >
+                              <Wrench size={13} style={{ marginRight: "0.3rem" }} />
+                              Fix Punch
+                            </Button>
+                          )}
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setTraceRecord(rec)}
+                          >
+                            <FileText size={13} style={{ marginRight: "0.3rem" }} />
+                            Trace
                           </Button>
-                        )}
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => setTraceRecord(rec)}
-                        >
-                          <FileText size={13} style={{ marginRight: "0.3rem" }} />
-                          Trace
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <PaginationBar
+            page={anomalyData?.page ?? anomalyPage}
+            totalPages={totalAnomalyPages}
+            totalItems={anomalyData?.total ?? 0}
+            pageSize={PAGE_SIZE}
+            onPageChange={setAnomalyPage}
+          />
+        </>
       )}
 
       <TraceInspectorModal
@@ -1105,11 +1203,11 @@ export function LiveBoardPage() {
 
       <SwitchShiftModal
         punch={switchShiftPunch}
-        templates={templates}
+        templates={templates ?? []}
         onClose={() => setSwitchShiftPunch(null)}
         onResolved={async () => {
           setFlash("Shift updated and attendance recalculated.");
-          await loadData(true);
+          await loadUnassignedPage(true);
         }}
       />
 
@@ -1120,18 +1218,14 @@ export function LiveBoardPage() {
         onClose={() => setFixPunchRecord(null)}
         onResolved={async () => {
           setFlash("Missing punch regularized and attendance recalculated.");
-          await loadData(true);
+          await loadAnomaliesPage(true);
         }}
       />
     </div>
   );
 }
 
-function BoardRow({
-  card,
-}: {
-  card: LiveBoardCard;
-}) {
+function BoardRow({ card }: { card: LiveBoardCard }) {
   const initials = card.full_name
     .split(" ")
     .filter(Boolean)
@@ -1177,5 +1271,63 @@ function BoardRow({
         </Badge>
       </td>
     </tr>
+  );
+}
+
+function PaginationBar({
+  page,
+  totalPages,
+  totalItems,
+  pageSize,
+  onPageChange,
+}: {
+  page: number;
+  totalPages: number;
+  totalItems: number;
+  pageSize: number;
+  onPageChange: (next: number) => void;
+}) {
+  if (totalItems === 0) return null;
+  const startItem = (page - 1) * pageSize + 1;
+  const endItem = Math.min(totalItems, page * pageSize);
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "center",
+        flexWrap: "wrap",
+        gap: "0.75rem",
+        padding: "0.65rem 0.25rem",
+        fontSize: "0.82rem",
+        color: "var(--text-secondary)",
+      }}
+    >
+      <span>
+        Showing <strong>{startItem}–{endItem}</strong> of <strong>{totalItems}</strong>
+      </span>
+      <div style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem" }}>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={page <= 1}
+          onClick={() => onPageChange(page - 1)}
+        >
+          Previous
+        </Button>
+        <span style={{ padding: "0 0.35rem", fontWeight: 600 }}>
+          Page {page} of {totalPages}
+        </span>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={page >= totalPages}
+          onClick={() => onPageChange(page + 1)}
+        >
+          Next
+        </Button>
+      </div>
+    </div>
   );
 }

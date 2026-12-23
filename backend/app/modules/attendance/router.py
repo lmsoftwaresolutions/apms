@@ -22,13 +22,20 @@ from app.modules.attendance.schemas import (
     AttendanceTraceRead,
     DailyAttendanceRead,
     LiveBoardRead,
+    PaginatedAnomaliesRead,
+    PaginatedUnassignedPunchesRead,
     RecalculateAttendanceRequest,
     RecalculateRangeAccepted,
     RecalculateRangeRequest,
     UnassignedPunchRead,
 )
 
-from app.modules.attendance.service import calculate_and_save_daily_attendance, list_unassigned_punches
+from app.modules.attendance.service import (
+    calculate_and_save_daily_attendance,
+    list_anomalies_paged,
+    list_unassigned_punches,
+    list_unassigned_punches_paged,
+)
 from app.workers.attendance_jobs import enqueue_recalculate_range
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -60,6 +67,7 @@ async def list_daily_attendance_endpoint(
     employee_id: Annotated[UUID | None, Query()] = None,
     start_date: Annotated[date | None, Query()] = None,
     end_date: Annotated[date | None, Query()] = None,
+    anomalies_only: Annotated[bool, Query()] = False,
 ) -> list[DailyAttendanceRead]:
     records = await list_attendance_records(
         session=session,
@@ -67,19 +75,24 @@ async def list_daily_attendance_endpoint(
         employee_id=employee_id,
         start_date=start_date,
         end_date=end_date,
+        anomalies_only=anomalies_only,
     )
-    record_ids = [r.id for r in records]
-    traces_by_record = await list_traces_by_record_ids(
-        session=session,
-        tenant_id=current.tenant_id,
-        record_ids=record_ids,
-    )
-    instance_ids = [r.dated_shift_instance_id for r in records if r.dated_shift_instance_id]
-    shift_map = await list_shift_instances_for_records(
-        session=session,
-        tenant_id=current.tenant_id,
-        instance_ids=instance_ids,
-    )
+    if anomalies_only:
+        traces_by_record = {}
+        shift_map = {}
+    else:
+        record_ids = [r.id for r in records]
+        traces_by_record = await list_traces_by_record_ids(
+            session=session,
+            tenant_id=current.tenant_id,
+            record_ids=record_ids,
+        )
+        instance_ids = [r.dated_shift_instance_id for r in records if r.dated_shift_instance_id]
+        shift_map = await list_shift_instances_for_records(
+            session=session,
+            tenant_id=current.tenant_id,
+            instance_ids=instance_ids,
+        )
 
     def sessions_for_record(record_id: UUID) -> list[AttendanceSessionRead]:
         trace = traces_by_record.get(record_id)
@@ -136,6 +149,87 @@ async def list_daily_attendance_endpoint(
         )
 
     return [build_record(r) for r in records]
+
+
+@router.get(
+    "/anomalies",
+    response_model=PaginatedAnomaliesRead,
+    summary="List paginated daily attendance anomalies for tenant",
+)
+async def list_anomalies_endpoint(
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("attendance.daily.read"))],
+    start_date: Annotated[date | None, Query()] = None,
+    end_date: Annotated[date | None, Query()] = None,
+    search: Annotated[str | None, Query()] = None,
+    branch_name: Annotated[str | None, Query()] = None,
+    department_name: Annotated[str | None, Query()] = None,
+    category: Annotated[str, Query()] = "ALL",
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> PaginatedAnomaliesRead:
+    return await list_anomalies_paged(
+        session=session,
+        tenant_id=current.tenant_id,
+        start_date=start_date,
+        end_date=end_date,
+        search=search,
+        branch_name=branch_name,
+        department_name=department_name,
+        category=category,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get(
+    "/unassigned-punches/paged",
+    response_model=PaginatedUnassignedPunchesRead,
+    summary="List paginated active punches not yet claimed by any attendance evaluation",
+)
+async def list_unassigned_punches_paged_endpoint(
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("attendance.daily.read"))],
+    start_date: Annotated[date | None, Query()] = None,
+    end_date: Annotated[date | None, Query()] = None,
+    search: Annotated[str | None, Query()] = None,
+    branch_name: Annotated[str | None, Query()] = None,
+    department_name: Annotated[str | None, Query()] = None,
+    category: Annotated[str, Query()] = "ALL",
+    actionable_only: Annotated[bool, Query()] = False,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> PaginatedUnassignedPunchesRead:
+    today_ist = datetime.now(IST).date()
+    if start_date is None:
+        start_date = today_ist - timedelta(days=365)
+    if end_date is None:
+        end_date = today_ist
+    if end_date < start_date:
+        raise ProblemError(
+            status=422,
+            title="Invalid date range",
+            detail="end_date must be greater than or equal to start_date",
+        )
+    if (end_date - start_date).days > 365:
+        raise ProblemError(
+            status=422,
+            title="Invalid date range",
+            detail="Date range must not exceed 365 days",
+        )
+    return await list_unassigned_punches_paged(
+        session=session,
+        tenant_id=current.tenant_id,
+        start_date=start_date,
+        end_date=end_date,
+        search=search,
+        branch_name=branch_name,
+        department_name=department_name,
+        category=category,
+        actionable_only=actionable_only,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.get(

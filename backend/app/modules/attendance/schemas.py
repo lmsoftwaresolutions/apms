@@ -141,3 +141,25 @@ class UnassignedPunchRead(BaseModel):
     punch_direction: str | None = None
     reason: str
     reason_detail: str
+
+
+class PaginatedAnomaliesRead(BaseModel):
+    items: list[DailyAttendanceRead]
+    total: int
+    all_count: int
+    needs_review_count: int
+    single_punch_count: int
+    late_penalty_count: int
+    page: int
+    page_size: int
+
+
+class PaginatedUnassignedPunchesRead(BaseModel):
+    items: list[UnassignedPunchRead]
+    total: int
+    all_count: int
+    no_shift_count: int
+    outside_window_count: int
+    rest_or_holiday_count: int
+    page: int
+    page_size: int
