@@ -420,6 +420,30 @@ export type PaginatedUnassignedPunches = {
   page_size: number;
 };
 
+export type EmployeeSummaryItem = {
+  employee_id: string;
+  employee_code: string;
+  full_name: string;
+  is_active: boolean;
+  branch_id: string;
+  department_name: string | null;
+  designation_name: string | null;
+  days: number;
+  present: number;
+  half_day: number;
+  absent: number;
+  anomalies: number;
+  worked_minutes: number;
+  overtime_minutes: number;
+};
+
+export type PaginatedEmployeeSummary = {
+  items: EmployeeSummaryItem[];
+  total: number;
+  page: number;
+  page_size: number;
+};
+
 export type DeviceFleetRow = {
   device_identifier: string;
   source: string;
@@ -1363,6 +1387,27 @@ export const api = {
     if (params?.page_size) query.set("page_size", String(params.page_size));
     const qs = query.toString();
     return request<PaginatedAnomalies>(`/api/v1/attendance/anomalies${qs ? `?${qs}` : ""}`);
+  },
+  employeeSummary: (params: {
+    start_date: string;
+    end_date: string;
+    branch_id?: string;
+    department_id?: string;
+    search?: string;
+    employee_status?: "active" | "all" | "inactive";
+    page?: number;
+    page_size?: number;
+  }) => {
+    const query = new URLSearchParams();
+    query.set("start_date", params.start_date);
+    query.set("end_date", params.end_date);
+    if (params.branch_id) query.set("branch_id", params.branch_id);
+    if (params.department_id) query.set("department_id", params.department_id);
+    if (params.search) query.set("search", params.search);
+    if (params.employee_status) query.set("employee_status", params.employee_status);
+    if (params.page) query.set("page", String(params.page));
+    if (params.page_size) query.set("page_size", String(params.page_size));
+    return request<PaginatedEmployeeSummary>(`/api/v1/attendance/summary?${query.toString()}`);
   },
   deviceFleet: () => request<DeviceFleetRow[]>("/api/v1/devices/fleet"),
   dailyAttendance: (params?: {

@@ -163,3 +163,27 @@ class PaginatedUnassignedPunchesRead(BaseModel):
     rest_or_holiday_count: int
     page: int
     page_size: int
+
+
+class EmployeeSummaryItemRead(BaseModel):
+    employee_id: UUID
+    employee_code: str
+    full_name: str
+    is_active: bool
+    branch_id: UUID
+    department_name: str | None = None
+    designation_name: str | None = None
+    days: int
+    present: int
+    half_day: int
+    absent: int
+    anomalies: int
+    worked_minutes: int
+    overtime_minutes: int
+
+
+class PaginatedEmployeeSummaryRead(BaseModel):
+    items: list[EmployeeSummaryItemRead]
+    total: int
+    page: int
+    page_size: int

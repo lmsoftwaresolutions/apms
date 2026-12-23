@@ -11,6 +11,7 @@ from app.core.errors import ProblemError
 from app.models.attendance import AttendanceDailyRecord, AttendanceExplanationTrace
 from app.models.branch import Branch
 from app.models.department import Department
+from app.models.designation import Designation
 from app.models.employee import Employee
 from app.models.leave import Holiday
 from app.models.punch import PunchEvent
@@ -34,7 +35,9 @@ from app.modules.attendance.repository import (
 )
 from app.modules.attendance.schemas import (
     DailyAttendanceRead,
+    EmployeeSummaryItemRead,
     PaginatedAnomaliesRead,
+    PaginatedEmployeeSummaryRead,
     PaginatedUnassignedPunchesRead,
     UnassignedPunchRead,
 )
@@ -1385,6 +1388,166 @@ async def list_unassigned_punches_paged(
         no_shift_count=no_shift_count,
         outside_window_count=outside_window_count,
         rest_or_holiday_count=rest_or_holiday_count,
+        page=page,
+        page_size=page_size,
+    )
+
+
+async def list_employee_summary_paged(
+    session: AsyncSession,
+    tenant_id: UUID,
+    *,
+    start_date: date,
+    end_date: date,
+    branch_id: UUID | None = None,
+    department_id: UUID | None = None,
+    search: str | None = None,
+    employee_status: str = "active",
+    page: int = 1,
+    page_size: int = 25,
+) -> PaginatedEmployeeSummaryRead:
+    """Server-side paginated per-employee attendance summary for a date range.
+
+    Starts from Employee (LEFT OUTER JOIN AttendanceDailyRecord) so employees
+    with zero scheduled/evaluated days in the range still appear with 0 counts.
+    """
+    emp_conditions = [Employee.tenant_id == tenant_id]
+    if employee_status == "active":
+        emp_conditions.append(Employee.is_active.is_(True))
+    elif employee_status == "inactive":
+        emp_conditions.append(Employee.is_active.is_(False))
+    if branch_id is not None:
+        emp_conditions.append(Employee.branch_id == branch_id)
+    if department_id is not None:
+        emp_conditions.append(Employee.department_id == department_id)
+    if search and search.strip():
+        q = f"%{search.strip()}%"
+        emp_conditions.append(
+            or_(
+                Employee.full_name.ilike(q),
+                Employee.employee_code.ilike(q),
+            )
+        )
+
+    total = int(
+        (
+            await session.execute(
+                select(func.count()).select_from(Employee).where(*emp_conditions)
+            )
+        ).scalar_one()
+        or 0
+    )
+    if total == 0:
+        return PaginatedEmployeeSummaryRead(
+            items=[],
+            total=0,
+            page=page,
+            page_size=page_size,
+        )
+
+    is_anomaly_expr = or_(
+        AttendanceDailyRecord.status == "NEEDS_REVIEW",
+        AttendanceDailyRecord.is_single_punch.is_(True),
+        and_(
+            AttendanceDailyRecord.anomaly_code.is_not(None),
+            AttendanceDailyRecord.anomaly_code != "",
+        ),
+    )
+
+    offset = max(0, (page - 1) * page_size)
+    rows = (
+        await session.execute(
+            select(
+                Employee.id.label("employee_id"),
+                Employee.employee_code,
+                Employee.full_name,
+                Employee.is_active,
+                Employee.branch_id,
+                Department.name.label("department_name"),
+                Designation.name.label("designation_name"),
+                func.count(AttendanceDailyRecord.id).label("days"),
+                func.coalesce(
+                    func.sum(case((AttendanceDailyRecord.status == "PRESENT", 1), else_=0)),
+                    0,
+                ).label("present"),
+                func.coalesce(
+                    func.sum(case((AttendanceDailyRecord.status == "HALF_DAY", 1), else_=0)),
+                    0,
+                ).label("half_day"),
+                func.coalesce(
+                    func.sum(case((AttendanceDailyRecord.status == "ABSENT", 1), else_=0)),
+                    0,
+                ).label("absent"),
+                func.coalesce(
+                    func.sum(case((is_anomaly_expr, 1), else_=0)),
+                    0,
+                ).label("anomalies"),
+                func.coalesce(func.sum(AttendanceDailyRecord.worked_duration_minutes), 0).label(
+                    "worked_minutes"
+                ),
+                func.coalesce(func.sum(AttendanceDailyRecord.overtime_minutes), 0).label(
+                    "overtime_minutes"
+                ),
+            )
+            .select_from(Employee)
+            .outerjoin(
+                AttendanceDailyRecord,
+                and_(
+                    AttendanceDailyRecord.tenant_id == Employee.tenant_id,
+                    AttendanceDailyRecord.employee_id == Employee.id,
+                    AttendanceDailyRecord.calendar_date >= start_date,
+                    AttendanceDailyRecord.calendar_date <= end_date,
+                ),
+            )
+            .outerjoin(
+                Department,
+                and_(
+                    Department.tenant_id == Employee.tenant_id,
+                    Department.id == Employee.department_id,
+                ),
+            )
+            .outerjoin(
+                Designation,
+                and_(
+                    Designation.tenant_id == Employee.tenant_id,
+                    Designation.id == Employee.designation_id,
+                ),
+            )
+            .where(*emp_conditions)
+            .group_by(Employee.id, Department.name, Designation.name)
+            .order_by(
+                Employee.is_active.desc(),
+                func.count(AttendanceDailyRecord.id).desc(),
+                Employee.full_name.asc(),
+            )
+            .offset(offset)
+            .limit(page_size)
+        )
+    ).all()
+
+    items = [
+        EmployeeSummaryItemRead(
+            employee_id=r.employee_id,
+            employee_code=r.employee_code,
+            full_name=r.full_name,
+            is_active=r.is_active,
+            branch_id=r.branch_id,
+            department_name=r.department_name,
+            designation_name=r.designation_name,
+            days=int(r.days or 0),
+            present=int(r.present or 0),
+            half_day=int(r.half_day or 0),
+            absent=int(r.absent or 0),
+            anomalies=int(r.anomalies or 0),
+            worked_minutes=int(r.worked_minutes or 0),
+            overtime_minutes=int(r.overtime_minutes or 0),
+        )
+        for r in rows
+    ]
+
+    return PaginatedEmployeeSummaryRead(
+        items=items,
+        total=total,
         page=page,
         page_size=page_size,
     )

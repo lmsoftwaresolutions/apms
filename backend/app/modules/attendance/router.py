@@ -1,5 +1,5 @@
 from datetime import UTC, date, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -23,6 +23,7 @@ from app.modules.attendance.schemas import (
     DailyAttendanceRead,
     LiveBoardRead,
     PaginatedAnomaliesRead,
+    PaginatedEmployeeSummaryRead,
     PaginatedUnassignedPunchesRead,
     RecalculateAttendanceRequest,
     RecalculateRangeAccepted,
@@ -33,6 +34,7 @@ from app.modules.attendance.schemas import (
 from app.modules.attendance.service import (
     calculate_and_save_daily_attendance,
     list_anomalies_paged,
+    list_employee_summary_paged,
     list_unassigned_punches,
     list_unassigned_punches_paged,
 )
@@ -177,6 +179,43 @@ async def list_anomalies_endpoint(
         branch_name=branch_name,
         department_name=department_name,
         category=category,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get(
+    "/summary",
+    response_model=PaginatedEmployeeSummaryRead,
+    summary="List paginated per-employee attendance summary for tenant",
+)
+async def list_employee_summary_endpoint(
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("attendance.daily.read"))],
+    start_date: Annotated[date, Query()],
+    end_date: Annotated[date, Query()],
+    branch_id: Annotated[UUID | None, Query()] = None,
+    department_id: Annotated[UUID | None, Query()] = None,
+    search: Annotated[str | None, Query()] = None,
+    employee_status: Annotated[Literal["active", "all", "inactive"], Query()] = "active",
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> PaginatedEmployeeSummaryRead:
+    if end_date < start_date:
+        raise ProblemError(
+            status=422,
+            title="Invalid date range",
+            detail="end_date must be greater than or equal to start_date",
+        )
+    return await list_employee_summary_paged(
+        session=session,
+        tenant_id=current.tenant_id,
+        start_date=start_date,
+        end_date=end_date,
+        branch_id=branch_id,
+        department_id=department_id,
+        search=search,
+        employee_status=employee_status,
         page=page,
         page_size=page_size,
     )

@@ -29,7 +29,6 @@ import {
 import { RollupFilters } from "./RollupFilters";
 import { RollupTable } from "./RollupTable";
 import { EmployeeSummaryTab } from "./EmployeeSummaryTab";
-import { ExceptionsTab } from "./ExceptionsTab";
 import { TraceInspectorModal } from "./TraceInspectorModal";
 import { RecalculateModal } from "./RecalculateModal";
 import {
@@ -72,7 +71,8 @@ export function DailyAttendancePage() {
   });
 
   // View tabs
-  const [activeTab, setActiveTab] = useState<"daily" | "summary" | "exceptions">("daily");
+  const [activeTab, setActiveTab] = useState<"daily" | "summary">("daily");
+  const [summaryCount, setSummaryCount] = useState<number | null>(null);
 
   // Keep kpiSelectedKey in sync when filter.status or filter.exceptionOnly changes
   useEffect(() => {
@@ -409,21 +409,12 @@ export function DailyAttendancePage() {
         >
           <Users size={16} />
           <span>Employee Summary</span>
-          <span className="view-tab-count">{employees.length}</span>
-        </button>
-        <button
-          type="button"
-          className={`view-tab ${activeTab === "exceptions" ? "active" : ""}`}
-          onClick={() => setActiveTab("exceptions")}
-        >
-          <AlertTriangle size={16} />
-          <span>Exceptions</span>
-          <span className="view-tab-count">{filteredRecords.filter((r) => Boolean(r.is_single_punch || r.anomaly_code || r.status === "NEEDS_REVIEW")).length}</span>
+          {summaryCount !== null && <span className="view-tab-count">{summaryCount}</span>}
         </button>
       </div>
 
       {/* Tab Content */}
-      {/* Daily Rollup KPI cards & filters apply to Daily Rollup and Exceptions, NOT Employee Summary */}
+      {/* Daily Rollup KPI cards & filters apply to Daily Rollup, NOT Employee Summary */}
       {activeTab === "daily" && (
         <>
           <RollupKpiCards
@@ -536,20 +527,9 @@ export function DailyAttendancePage() {
 
       {activeTab === "summary" && (
         <EmployeeSummaryTab
-          employees={employees}
           departments={departments}
           branches={branches}
-        />
-      )}
-
-      {activeTab === "exceptions" && (
-        <ExceptionsTab
-          records={filteredRecords}
-          employees={employees}
-          departments={departments}
-          loading={loading}
-          onTrace={(rec) => setTraceRecord(rec)}
-          canTrace={canTrace}
+          onTotalChange={setSummaryCount}
         />
       )}
 
