@@ -1,9 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CalendarCheck,
   CheckCircle2,
-  FileText,
   Play,
   RefreshCw,
   Users,
@@ -15,42 +14,39 @@ import {
   Department,
   Designation,
   Employee,
+  PaginatedDailyAttendance,
   RecalculateRangeResult,
   ShiftTemplate,
 } from "../../api";
-import { Badge } from "../../components/common/Badge";
 import { Button } from "../../components/common/Button";
-import { EmptyState } from "../../components/common/EmptyState";
 import { useAuth } from "../../context/AuthContext";
-import {
-  RollupKpiCards,
-  RollupKpiCardsProps,
-} from "./RollupKpiCards";
+import { RollupKpiCards } from "./RollupKpiCards";
 import { RollupFilters } from "./RollupFilters";
 import { RollupTable } from "./RollupTable";
 import { EmployeeSummaryTab } from "./EmployeeSummaryTab";
 import { TraceInspectorModal } from "./TraceInspectorModal";
 import { RecalculateModal } from "./RecalculateModal";
 import {
-  computeKpiCounts,
   DEFAULT_FILTER_STATE,
   FilterState,
   istToday,
+  KpiCounts,
 } from "./rollupUtils";
 
-function statusBadgeVariant(status: string): "success" | "warning" | "danger" | "info" | "neutral" {
-  if (status === "PRESENT") return "success";
-  if (status === "HALF_DAY" || status === "NEEDS_REVIEW") return "warning";
-  if (status === "ABSENT" || status === "UNPAID_HOLIDAY" || status === "UNPAID_WEEKLY_OFF") return "danger";
-  if (status === "REST_DAY") return "info";
-  return "neutral";
+const PAGE_SIZE = 25;
+
+function formatLastCalculated(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
 }
 
 export function DailyAttendancePage() {
   const { can } = useAuth();
   const today = istToday();
 
-  const [records, setRecords] = useState<DailyAttendanceRecord[]>([]);
+  const [dailyData, setDailyData] = useState<PaginatedDailyAttendance | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -61,6 +57,7 @@ export function DailyAttendancePage() {
   const [cutoffBanner, setCutoffBanner] = useState("");
   const [runningCutoff, setRunningCutoff] = useState(false);
   const [recalcBanner, setRecalcBanner] = useState("");
+  const [activeRecalcJob, setActiveRecalcJob] = useState<{ jobId: string; span: string } | null>(null);
   const [lastCalculated, setLastCalculated] = useState<string | null>(null);
 
   // Filters (default to today's records only)
@@ -69,10 +66,36 @@ export function DailyAttendancePage() {
     startDate: today,
     endDate: today,
   });
+  const [debouncedSearch, setDebouncedSearch] = useState("");
 
   // View tabs
   const [activeTab, setActiveTab] = useState<"daily" | "summary">("daily");
+  const [dateMode, setDateMode] = useState<"single" | "range">("single");
   const [summaryCount, setSummaryCount] = useState<number | null>(null);
+  const [summaryRefreshKey, setSummaryRefreshKey] = useState(0);
+
+  // KPI card selection state
+  const [kpiSelectedKey, setKpiSelectedKey] = useState<
+    "PRESENT" | "HALF_DAY" | "ABSENT" | "ANOMALY" | "ALL"
+  >("ALL");
+
+  // Modals
+  const [traceRecord, setTraceRecord] = useState<DailyAttendanceRecord | null>(null);
+  const [isRecalcOpen, setIsRecalcOpen] = useState(false);
+
+  const handleSummaryLastCalculated = useCallback(
+    (ts: string | null) => setLastCalculated(formatLastCalculated(ts)),
+    [],
+  );
+
+  // Server-side pagination state
+  const [page, setPage] = useState(1);
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(filter.search), 250);
+    return () => window.clearTimeout(timer);
+  }, [filter.search]);
 
   // Keep kpiSelectedKey in sync when filter.status or filter.exceptionOnly changes
   useEffect(() => {
@@ -85,103 +108,118 @@ export function DailyAttendancePage() {
     }
   }, [filter.status, filter.exceptionOnly]);
 
-  // KPI card selection state
-  const [kpiSelectedKey, setKpiSelectedKey] = useState<
-    "PRESENT" | "HALF_DAY" | "ABSENT" | "ANOMALY" | "ALL"
-  >("ALL");
+  // Reset page to 1 whenever any filter changes
+  useEffect(() => {
+    setPage(1);
+  }, [
+    filter.startDate,
+    filter.endDate,
+    filter.status,
+    filter.department,
+    filter.branch,
+    filter.shift,
+    filter.designation,
+    filter.exceptionOnly,
+    debouncedSearch,
+  ]);
 
-  // Modals
-  const [traceRecord, setTraceRecord] = useState<DailyAttendanceRecord | null>(null);
-  const [isRecalcOpen, setIsRecalcOpen] = useState(false);
+  // Load org metadata once on mount
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      api.employeesList().catch(() => [] as Employee[]),
+      api.departments().catch(() => [] as Department[]),
+      api.branches().catch(() => [] as Branch[]),
+      api.designations().catch(() => [] as Designation[]),
+      api.shiftTemplates().catch(() => [] as ShiftTemplate[]),
+    ]).then(([empList, deptList, branchList, desigList, shiftList]) => {
+      if (cancelled) return;
+      setEmployees(empList);
+      setDepartments(deptList);
+      setBranches(branchList);
+      setDesignations(desigList);
+      setShifts(shiftList);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  // Pagination state
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
-
-  async function loadData() {
+  const loadDailyPage = useCallback(async () => {
+    const reqId = ++requestSeqRef.current;
     if (filter.startDate > filter.endDate) {
-      setRecords([]);
+      setDailyData(null);
       setError("Start date must be on or before the end date.");
       setLoading(false);
       return;
     }
     setLoading(true);
     try {
-      const [recList, empList, deptList, branchList, desigList, shiftList] = await Promise.all([
-        api.dailyAttendance({
-          start_date: filter.startDate,
-          end_date: filter.endDate,
-        }),
-        employees.length > 0 ? Promise.resolve(employees) : api.employeesList(),
-        departments.length > 0 ? Promise.resolve(departments) : api.departments(),
-        branches.length > 0 ? Promise.resolve(branches) : api.branches(),
-        designations.length > 0 ? Promise.resolve(designations) : api.designations(),
-        shifts.length > 0 ? Promise.resolve(shifts) : api.shiftTemplates(),
-      ]);
-      setRecords(recList);
-      if (employees.length === 0) setEmployees(empList);
-      if (departments.length === 0) setDepartments(deptList);
-      if (branches.length === 0) setBranches(branchList);
-      if (designations.length === 0) setDesignations(desigList);
-      if (shifts.length === 0) setShifts(shiftList);
-      setLastCalculated(new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }));
+      const res = await api.dailyAttendancePaged({
+        start_date: filter.startDate,
+        end_date: filter.endDate,
+        branch_id: filter.branch !== "ALL" ? filter.branch : undefined,
+        department_id: filter.department !== "ALL" ? filter.department : undefined,
+        designation_id: filter.designation !== "ALL" ? filter.designation : undefined,
+        shift_template_id: filter.shift !== "ALL" ? filter.shift : undefined,
+        search: debouncedSearch.trim() || undefined,
+        status: filter.status !== "ALL" ? filter.status : undefined,
+        exception_only: filter.exceptionOnly,
+        page,
+        page_size: PAGE_SIZE,
+      });
+      if (reqId !== requestSeqRef.current) return;
+      const maxPage = Math.max(1, Math.ceil(res.total / PAGE_SIZE));
+      if (page > maxPage) {
+        setPage(maxPage);
+        return;
+      }
+      setDailyData(res);
+      setLastCalculated(formatLastCalculated(res.last_calculated_at));
       setError("");
     } catch (err) {
+      if (reqId !== requestSeqRef.current) return;
       setError(err instanceof Error ? err.message : "Failed to load daily attendance");
     } finally {
-      setLoading(false);
+      if (reqId === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }
+  }, [
+    filter.startDate,
+    filter.endDate,
+    filter.branch,
+    filter.department,
+    filter.designation,
+    filter.shift,
+    filter.status,
+    filter.exceptionOnly,
+    debouncedSearch,
+    page,
+  ]);
 
   useEffect(() => {
-    void loadData();
-  }, [filter.startDate, filter.endDate]);
-
-  // Reset page to 1 whenever filteredRecords length or filters change
-  useEffect(() => {
-    setPage(1);
-  }, [filter.startDate, filter.endDate, filter.status, filter.department, filter.branch, filter.designation, filter.exceptionOnly, filter.search]);
+    if (activeTab === "daily") {
+      void loadDailyPage();
+    }
+  }, [activeTab, loadDailyPage]);
 
   const employeeMap = new Map(employees.map((e) => [e.id, e]));
   const deptMap = new Map(departments.map((d) => [d.id, d]));
 
-  // baseFilteredRecords: filtered by search, department, branch, designation only
-  // (NOT status or exceptionOnly) — used for KPI counts so clicking a KPI card
-  // does NOT change "All Records" or zero out other KPI counts.
-  const baseFilteredRecords = records.filter((rec) => {
-    const emp = employeeMap.get(rec.employee_id);
-    if (filter.department !== "ALL" && (emp?.department_id || "") !== filter.department) return false;
-    if (filter.branch !== "ALL" && (emp?.branch_id || "") !== filter.branch) return false;
-    if (filter.designation !== "ALL" && (emp?.designation_id || "") !== filter.designation) return false;
-    if (filter.shift !== "ALL" && (rec.shift_template_id || "") !== filter.shift) return false;
-    if (filter.search.trim()) {
-      const q = filter.search.trim().toLowerCase();
-      const name = emp?.full_name.toLowerCase() || "";
-      const code = emp?.employee_code.toLowerCase() || "";
-      const dept = emp?.department_id ? deptMap.get(emp.department_id)?.name.toLowerCase() : "";
-      if (!name.includes(q) && !code.includes(q) && !dept?.includes(q)) return false;
-    }
-    return true;
-  });
+  const records = dailyData?.items ?? [];
+  const total = dailyData?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const startItem = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const endItem = Math.min(total, page * PAGE_SIZE);
 
-  // filteredRecords: further filtered by status and exceptionOnly
-  const filteredRecords = baseFilteredRecords.filter((rec) => {
-    const emp = employeeMap.get(rec.employee_id);
-    if (filter.status !== "ALL" && rec.status !== filter.status) return false;
-    if (filter.exceptionOnly) {
-      const isAnom =
-        Boolean(rec.is_single_punch || rec.anomaly_code || rec.status === "NEEDS_REVIEW");
-      if (!isAnom) return false;
-    }
-    return true;
-  });
-
-  const pageInfo =
-    filteredRecords.length > 0
-      ? `Showing ${(page - 1) * pageSize + 1} to ${Math.min(page * pageSize, filteredRecords.length)} of ${filteredRecords.length} (Page ${page} of ${Math.ceil(filteredRecords.length / pageSize)})`
-      : `Showing 0 of ${filteredRecords.length} records`;
-
-  const counts = computeKpiCounts(baseFilteredRecords);
+  const counts: KpiCounts = {
+    present: dailyData?.counts.present ?? 0,
+    halfDay: dailyData?.counts.half_day ?? 0,
+    absent: dailyData?.counts.absent ?? 0,
+    anomaly: dailyData?.counts.anomaly ?? 0,
+    total: dailyData?.counts.total ?? 0,
+  };
 
   const activeFilterCount =
     (filter.search.trim() ? 1 : 0) +
@@ -204,7 +242,11 @@ export function DailyAttendancePage() {
     try {
       const res = await api.runAttendanceCutoff();
       setCutoffBanner(`Cutoff rollup complete: ${res.evaluated} closed shift instance(s) evaluated.`);
-      await loadData();
+      if (activeTab === "daily") {
+        await loadDailyPage();
+      } else {
+        setSummaryRefreshKey((k) => k + 1);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to run cutoff rollup");
     } finally {
@@ -215,7 +257,7 @@ export function DailyAttendancePage() {
   async function handleQuickRecalculate(rec: DailyAttendanceRecord) {
     try {
       await api.recalculateAttendance(rec.employee_id, rec.calendar_date);
-      await loadData();
+      await loadDailyPage();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to recalculate record");
     }
@@ -226,49 +268,118 @@ export function DailyAttendancePage() {
       result.start_date === result.end_date
         ? result.start_date
         : `${result.start_date} to ${result.end_date}`;
-    setRecalcBanner(
-      `Recalculation queued for ${span}. Press Refresh after the worker finishes to load the new days.`,
-    );
+    setError("");
+    setActiveRecalcJob({ jobId: result.job_id, span });
+    setRecalcBanner(`Recalculating ${span}… Waiting for worker to finish.`);
   }
 
-  const handleExportCsv = () => {
-    const filename = `attendance_rollup_${filter.startDate}_${filter.endDate}.csv`;
-    const csvLines = [
-      "calendar_date,employee_id,employee_code,full_name,department,status,worked_duration_minutes,scheduled_duration_minutes,late_minutes,early_departure_minutes,overtime_minutes,is_single_punch,anomaly_code",
-      ...filteredRecords.map((rec) => {
-        const emp = employeeMap.get(rec.employee_id);
-        const dept = emp?.department_id ? deptMap.get(emp.department_id)?.name : "";
-        const esc = (v: unknown) => {
-          const s = String(v ?? "");
-          return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-        };
-        return [
-          esc(rec.calendar_date),
-          esc(rec.employee_id),
-          esc(emp?.employee_code || ""),
-          esc(emp?.full_name || ""),
-          esc(dept),
-          esc(rec.status),
-          esc(rec.worked_duration_minutes),
-          esc(rec.scheduled_duration_minutes),
-          esc(rec.late_minutes),
-          esc(rec.early_departure_minutes),
-          esc(rec.overtime_minutes),
-          esc(rec.is_single_punch),
-          esc(rec.anomaly_code || ""),
-        ].join(",");
-      }),
-    ].join("\n");
-    const blob = new Blob([csvLines], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    link.style.visibility = "hidden";
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+  useEffect(() => {
+    if (!activeRecalcJob) return;
+    let cancelled = false;
+    const { jobId, span } = activeRecalcJob;
+
+    const poll = async () => {
+      try {
+        const res = await api.recalculateAttendanceRangeStatus(jobId);
+        if (cancelled) return;
+        if (res.status === "SUCCESS") {
+          setActiveRecalcJob(null);
+          const countNote =
+            res.evaluated !== null && res.evaluated !== undefined
+              ? ` (${res.evaluated} day(s) evaluated)`
+              : "";
+          setRecalcBanner(`Recalculation complete for ${span}${countNote}.`);
+          if (activeTab === "daily") {
+            await loadDailyPage();
+          } else {
+            setSummaryRefreshKey((k) => k + 1);
+          }
+        } else if (res.status === "FAILURE") {
+          setActiveRecalcJob(null);
+          setRecalcBanner("");
+          setError(res.error || "Recalculation failed.");
+        }
+      } catch {
+        // Keep polling on transient network errors
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeRecalcJob, activeTab, loadDailyPage]);
+
+  const handleExportCsv = async () => {
+    if (filter.startDate > filter.endDate) {
+      setError("Start date must be on or before the end date.");
+      return;
+    }
+    try {
+      const filename = `attendance_rollup_${filter.startDate}_${filter.endDate}.csv`;
+      const allItems: DailyAttendanceRecord[] = [];
+      let nextPage = 1;
+      while (true) {
+        const res = await api.dailyAttendancePaged({
+          start_date: filter.startDate,
+          end_date: filter.endDate,
+          branch_id: filter.branch !== "ALL" ? filter.branch : undefined,
+          department_id: filter.department !== "ALL" ? filter.department : undefined,
+          designation_id: filter.designation !== "ALL" ? filter.designation : undefined,
+          shift_template_id: filter.shift !== "ALL" ? filter.shift : undefined,
+          search: debouncedSearch.trim() || undefined,
+          status: filter.status !== "ALL" ? filter.status : undefined,
+          exception_only: filter.exceptionOnly,
+          page: nextPage,
+          page_size: 100,
+        });
+        allItems.push(...res.items);
+        if (res.items.length < 100 || allItems.length >= res.total) break;
+        nextPage += 1;
+      }
+
+      const esc = (v: unknown) => {
+        const s = String(v ?? "");
+        return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const csvLines = [
+        "calendar_date,employee_id,employee_code,full_name,department,status,worked_duration_minutes,scheduled_duration_minutes,late_minutes,early_departure_minutes,overtime_minutes,is_single_punch,anomaly_code",
+        ...allItems.map((rec) => {
+          const emp = employeeMap.get(rec.employee_id);
+          const dept = emp?.department_id ? deptMap.get(emp.department_id)?.name : "";
+          return [
+            esc(rec.calendar_date),
+            esc(rec.employee_id),
+            esc(emp?.employee_code || ""),
+            esc(emp?.full_name || ""),
+            esc(dept),
+            esc(rec.status),
+            esc(rec.worked_duration_minutes),
+            esc(rec.scheduled_duration_minutes),
+            esc(rec.late_minutes),
+            esc(rec.early_departure_minutes),
+            esc(rec.overtime_minutes),
+            esc(rec.is_single_punch),
+            esc(rec.anomaly_code || ""),
+          ].join(",");
+        }),
+      ].join("\n");
+      const blob = new Blob([csvLines], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.style.visibility = "hidden";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to export CSV");
+    }
   };
 
   return (
@@ -290,7 +401,13 @@ export function DailyAttendancePage() {
               variant="secondary"
               size="sm"
               icon={<RefreshCw size={15} />}
-              onClick={() => void loadData()}
+              onClick={() => {
+                if (activeTab === "daily") {
+                  void loadDailyPage();
+                } else {
+                  setSummaryRefreshKey((k) => k + 1);
+                }
+              }}
             >
               Refresh
             </Button>
@@ -316,6 +433,8 @@ export function DailyAttendancePage() {
             ) : null}
           </div>
         </div>
+
+        {/* Last Calculated Banner */}
         <div className="rollup-meta">
           <div className="meta-item">
             <span style={{ fontWeight: 600 }}>Last calculated:</span>
@@ -323,10 +442,10 @@ export function DailyAttendancePage() {
           </div>
           <span
             className={`status-badge ${
-              runningCutoff ? "status-badge--processing" : "status-badge--ok"
+              runningCutoff || activeRecalcJob ? "status-badge--processing" : "status-badge--ok"
             }`}
           >
-            {runningCutoff ? "Processing" : "Processing complete"}
+            {runningCutoff || activeRecalcJob ? "Processing" : "Processing complete"}
           </span>
         </div>
       </div>
@@ -400,7 +519,7 @@ export function DailyAttendancePage() {
         >
           <CalendarCheck size={16} />
           <span>Daily Rollup</span>
-          <span className="view-tab-count">{filteredRecords.length}</span>
+          <span className="view-tab-count">{total}</span>
         </button>
         <button
           type="button"
@@ -430,13 +549,14 @@ export function DailyAttendancePage() {
               setKpiSelectedKey(key);
             }}
             selectedKey={kpiSelectedKey}
-            onRefresh={() => void loadData()}
+            onRefresh={() => void loadDailyPage()}
             refreshing={runningCutoff}
           />
           <RollupFilters
             filter={filter}
             onFilterChange={setFilter}
             onClearAll={() => {
+              setDateMode("single");
               setFilter({ ...DEFAULT_FILTER_STATE, startDate: today, endDate: today });
               setKpiSelectedKey("ALL");
             }}
@@ -445,83 +565,60 @@ export function DailyAttendancePage() {
             designations={designations}
             shifts={shifts}
             activeFilterCount={activeFilterCount}
+            mode={dateMode}
+            onModeChange={setDateMode}
           />
-        </>
-      )}
-
-      {activeTab === "daily" && (
-        <>
           <RollupTable
-            records={filteredRecords.slice((page - 1) * pageSize, page * pageSize)}
+            records={records}
             employees={employees}
             departments={departments}
             loading={loading}
-            onExportCsv={handleExportCsv}
+            onExportCsv={() => void handleExportCsv()}
             onTrace={(rec) => setTraceRecord(rec)}
             onRecalculate={handleQuickRecalculate}
             onOpenRecalculate={() => setIsRecalcOpen(true)}
             canTrace={canTrace}
             canRecalculate={canRecalculate}
           />
-          <div className="pagination">
-            <span className="pagination-info">
-              {pageInfo}
-            </span>
-            <div className="pagination-controls">
-              <select
-                className="input page-size-select"
-                value={pageSize}
-                onChange={(e) => setPageSize(Number(e.target.value))}
-              >
-                <option value="25">25 / page</option>
-                <option value="50">50 / page</option>
-                <option value="100">100 / page</option>
-              </select>
-            </div>
-            <div className="pagination-nav">
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={page <= 1}
-                onClick={() => setPage(page - 1)}
-              >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  width={14}
-                  height={14}
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+          {total > 0 && (
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "0.75rem",
+                padding: "0.65rem 0.25rem",
+                fontSize: "0.82rem",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <span>
+                Showing <strong>{startItem}–{endItem}</strong> of <strong>{total}</strong>
+              </span>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem" }}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => p - 1)}
                 >
-                  <path d="M15 18l-6-6-6 6" />
-                </svg>
-              </Button>
-              <span className="pagination-page">Page {page}</span>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={page >= Math.ceil(filteredRecords.length / pageSize) || filteredRecords.length === 0}
-                onClick={() => setPage(page + 1)}
-              >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  width={14}
-                  height={14}
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+                  Previous
+                </Button>
+                <span style={{ padding: "0 0.35rem", fontWeight: 600 }}>
+                  Page {page} of {totalPages}
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => p + 1)}
                 >
-                  <path d="M9 18l6-6 6 6" />
-                </svg>
-              </Button>
+                  Next
+                </Button>
+              </div>
             </div>
-          </div>
+          )}
         </>
       )}
 
@@ -529,7 +626,9 @@ export function DailyAttendancePage() {
         <EmployeeSummaryTab
           departments={departments}
           branches={branches}
+          refreshKey={summaryRefreshKey}
           onTotalChange={setSummaryCount}
+          onLastCalculatedChange={handleSummaryLastCalculated}
         />
       )}
 

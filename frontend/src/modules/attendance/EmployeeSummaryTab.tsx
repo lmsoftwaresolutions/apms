@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Download, User } from "lucide-react";
 import { Badge } from "../../components/common/Badge";
 import { Button } from "../../components/common/Button";
@@ -16,7 +16,9 @@ import { EmployeeSummary, exportSummariesToCsv, istToday } from "./rollupUtils";
 export interface EmployeeSummaryTabProps {
   departments: Department[];
   branches: Branch[];
+  refreshKey?: number;
   onTotalChange?: (total: number) => void;
+  onLastCalculatedChange?: (ts: string | null) => void;
 }
 
 const PAGE_SIZE = 25;
@@ -55,7 +57,9 @@ function toExportSummary(item: EmployeeSummaryItem): EmployeeSummary {
 export function EmployeeSummaryTab({
   departments,
   branches,
+  refreshKey = 0,
   onTotalChange,
+  onLastCalculatedChange,
 }: EmployeeSummaryTabProps) {
   const defaultMonth = istToday().slice(0, 7); // current IST month, YYYY-MM
   const [month, setMonth] = useState(defaultMonth);
@@ -73,6 +77,12 @@ export function EmployeeSummaryTab({
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
 
+  const onTotalChangeRef = useRef(onTotalChange);
+  onTotalChangeRef.current = onTotalChange;
+  const onLastCalculatedChangeRef = useRef(onLastCalculatedChange);
+  onLastCalculatedChangeRef.current = onLastCalculatedChange;
+  const requestSeqRef = useRef(0);
+
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(searchQuery), 250);
     return () => window.clearTimeout(timer);
@@ -83,9 +93,10 @@ export function EmployeeSummaryTab({
   }, [startDate, endDate, branch, department, employeeStatus, debouncedSearch]);
 
   const fetchSummary = useCallback(async () => {
+    const reqId = ++requestSeqRef.current;
     if (startDate > endDate) {
       setData(null);
-      onTotalChange?.(0);
+      onTotalChangeRef.current?.(0);
       setError("Start date must be on or before the end date.");
       return;
     }
@@ -102,20 +113,25 @@ export function EmployeeSummaryTab({
         page,
         page_size: PAGE_SIZE,
       });
+      if (reqId !== requestSeqRef.current) return;
       const maxPage = Math.max(1, Math.ceil(res.total / PAGE_SIZE));
       if (page > maxPage) {
         setPage(maxPage);
         return;
       }
       setData(res);
-      onTotalChange?.(res.total);
+      onTotalChangeRef.current?.(res.total);
+      onLastCalculatedChangeRef.current?.(res.last_calculated_at ?? null);
     } catch (err) {
+      if (reqId !== requestSeqRef.current) return;
       setError(err instanceof Error ? err.message : "Failed to load employee summary");
       setData(null);
     } finally {
-      setLoading(false);
+      if (reqId === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [startDate, endDate, branch, department, employeeStatus, debouncedSearch, page, onTotalChange]);
+  }, [startDate, endDate, branch, department, employeeStatus, debouncedSearch, page, refreshKey]);
 
   useEffect(() => {
     void fetchSummary();
@@ -130,7 +146,12 @@ export function EmployeeSummaryTab({
   }
 
   async function handleExportCsv() {
+    if (startDate > endDate) {
+      setError("Start date must be on or before the end date.");
+      return;
+    }
     setExporting(true);
+    setError("");
     try {
       const allItems: EmployeeSummary[] = [];
       let nextPage = 1;
@@ -152,6 +173,8 @@ export function EmployeeSummaryTab({
         nextPage += 1;
       }
       exportSummariesToCsv(allItems, `employee_summary_${startDate}_${endDate}.csv`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to export CSV");
     } finally {
       setExporting(false);
     }

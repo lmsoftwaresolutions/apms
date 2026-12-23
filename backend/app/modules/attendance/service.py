@@ -29,14 +29,19 @@ from app.modules.attendance.engine.rollup import evaluate_daily_rollup
 from app.modules.attendance.engine.trace import build_explanation_trace
 from app.modules.attendance.repository import (
     find_attendance_record,
+    list_shift_instances_for_records,
+    list_traces_by_record_ids,
     lock_employee_attendance_day,
     save_attendance_record,
     save_explanation_trace,
 )
 from app.modules.attendance.schemas import (
+    AttendanceSessionRead,
     DailyAttendanceRead,
+    DailyRollupCountsRead,
     EmployeeSummaryItemRead,
     PaginatedAnomaliesRead,
+    PaginatedDailyAttendanceRead,
     PaginatedEmployeeSummaryRead,
     PaginatedUnassignedPunchesRead,
     UnassignedPunchRead,
@@ -1429,6 +1434,14 @@ async def list_employee_summary_paged(
             )
         )
 
+    last_calculated_at = (
+        await session.execute(
+            select(func.max(AttendanceDailyRecord.updated_at)).where(
+                AttendanceDailyRecord.tenant_id == tenant_id
+            )
+        )
+    ).scalar_one_or_none()
+
     total = int(
         (
             await session.execute(
@@ -1443,6 +1456,7 @@ async def list_employee_summary_paged(
             total=0,
             page=page,
             page_size=page_size,
+            last_calculated_at=last_calculated_at,
         )
 
     is_anomaly_expr = or_(
@@ -1550,4 +1564,265 @@ async def list_employee_summary_paged(
         total=total,
         page=page,
         page_size=page_size,
+        last_calculated_at=last_calculated_at,
+    )
+
+
+def _format_ist_hhmm(iso_str: str | None) -> str | None:
+    if not iso_str:
+        return None
+    try:
+        dt = datetime.fromisoformat(iso_str)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return dt.astimezone(IST).strftime("%H:%M")
+    except (ValueError, TypeError):
+        return None
+
+
+def _sessions_from_trace(trace: AttendanceExplanationTrace | None) -> list[AttendanceSessionRead]:
+    if trace is None:
+        return []
+    session_traces = trace.trace_payload.get("sessions", []) or []
+    sessions: list[AttendanceSessionRead] = []
+    for s in session_traces:
+        pairs = s.get("pairs")
+        if isinstance(pairs, list) and len(pairs) > 0:
+            for p in pairs:
+                sessions.append(
+                    AttendanceSessionRead(
+                        check_in=_format_ist_hhmm(p.get("in_punch")),
+                        check_out=_format_ist_hhmm(p.get("out_punch")),
+                    )
+                )
+        else:
+            sessions.append(
+                AttendanceSessionRead(
+                    check_in=_format_ist_hhmm(s.get("in_punch")),
+                    check_out=_format_ist_hhmm(s.get("out_punch")),
+                )
+            )
+    return sessions
+
+
+async def list_daily_attendance_paged(
+    session: AsyncSession,
+    tenant_id: UUID,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    branch_id: UUID | None = None,
+    department_id: UUID | None = None,
+    designation_id: UUID | None = None,
+    shift_template_id: UUID | None = None,
+    search: str | None = None,
+    status: str | None = None,
+    exception_only: bool = False,
+    page: int = 1,
+    page_size: int = 25,
+) -> PaginatedDailyAttendanceRead:
+    """Server-side paginated daily attendance rollup with KPI counts and current-page traces/shifts."""
+    base_conditions = [AttendanceDailyRecord.tenant_id == tenant_id]
+    if start_date is not None:
+        base_conditions.append(AttendanceDailyRecord.calendar_date >= start_date)
+    if end_date is not None:
+        base_conditions.append(AttendanceDailyRecord.calendar_date <= end_date)
+
+    empty_counts = DailyRollupCountsRead(present=0, half_day=0, absent=0, anomaly=0, total=0)
+    last_calculated_at = (
+        await session.execute(
+            select(func.max(AttendanceDailyRecord.updated_at)).where(
+                AttendanceDailyRecord.tenant_id == tenant_id
+            )
+        )
+    ).scalar_one_or_none()
+
+    if branch_id or department_id or designation_id or (search and search.strip()):
+        emp_stmt = select(Employee.id).where(Employee.tenant_id == tenant_id)
+        if branch_id is not None:
+            emp_stmt = emp_stmt.where(Employee.branch_id == branch_id)
+        if department_id is not None:
+            emp_stmt = emp_stmt.where(Employee.department_id == department_id)
+        if designation_id is not None:
+            emp_stmt = emp_stmt.where(Employee.designation_id == designation_id)
+        if search and search.strip():
+            q = f"%{search.strip()}%"
+            emp_stmt = emp_stmt.outerjoin(
+                Department,
+                and_(
+                    Department.tenant_id == Employee.tenant_id,
+                    Department.id == Employee.department_id,
+                ),
+            ).where(
+                or_(
+                    Employee.full_name.ilike(q),
+                    Employee.employee_code.ilike(q),
+                    Department.name.ilike(q),
+                )
+            )
+        matching_emp_ids = list((await session.execute(emp_stmt)).scalars().all())
+        if not matching_emp_ids:
+            return PaginatedDailyAttendanceRead(
+                items=[],
+                total=0,
+                counts=empty_counts,
+                page=page,
+                page_size=page_size,
+                last_calculated_at=last_calculated_at,
+            )
+        base_conditions.append(AttendanceDailyRecord.employee_id.in_(matching_emp_ids))
+
+    if shift_template_id is not None:
+        inst_stmt = select(DatedShiftInstance.id).where(
+            DatedShiftInstance.tenant_id == tenant_id,
+            DatedShiftInstance.shift_template_id == shift_template_id,
+        )
+        if start_date is not None:
+            inst_stmt = inst_stmt.where(DatedShiftInstance.calendar_date >= start_date)
+        if end_date is not None:
+            inst_stmt = inst_stmt.where(DatedShiftInstance.calendar_date <= end_date)
+        matching_inst_ids = list((await session.execute(inst_stmt)).scalars().all())
+        if not matching_inst_ids:
+            return PaginatedDailyAttendanceRead(
+                items=[],
+                total=0,
+                counts=empty_counts,
+                page=page,
+                page_size=page_size,
+                last_calculated_at=last_calculated_at,
+            )
+        base_conditions.append(AttendanceDailyRecord.dated_shift_instance_id.in_(matching_inst_ids))
+
+    is_anomaly_expr = or_(
+        AttendanceDailyRecord.status == "NEEDS_REVIEW",
+        AttendanceDailyRecord.is_single_punch.is_(True),
+        and_(
+            AttendanceDailyRecord.anomaly_code.is_not(None),
+            AttendanceDailyRecord.anomaly_code != "",
+        ),
+    )
+
+    counts_row = (
+        await session.execute(
+            select(
+                func.count().label("total"),
+                func.coalesce(
+                    func.sum(case((AttendanceDailyRecord.status == "PRESENT", 1), else_=0)),
+                    0,
+                ).label("present"),
+                func.coalesce(
+                    func.sum(case((AttendanceDailyRecord.status == "HALF_DAY", 1), else_=0)),
+                    0,
+                ).label("half_day"),
+                func.coalesce(
+                    func.sum(case((AttendanceDailyRecord.status == "ABSENT", 1), else_=0)),
+                    0,
+                ).label("absent"),
+                func.coalesce(func.sum(case((is_anomaly_expr, 1), else_=0)), 0).label("anomaly"),
+            ).where(*base_conditions)
+        )
+    ).one()
+
+    counts = DailyRollupCountsRead(
+        present=int(counts_row.present or 0),
+        half_day=int(counts_row.half_day or 0),
+        absent=int(counts_row.absent or 0),
+        anomaly=int(counts_row.anomaly or 0),
+        total=int(counts_row.total or 0),
+    )
+
+    table_conditions = list(base_conditions)
+    has_table_filter = False
+    if status and status != "ALL":
+        table_conditions.append(AttendanceDailyRecord.status == status)
+        has_table_filter = True
+    if exception_only:
+        table_conditions.append(is_anomaly_expr)
+        has_table_filter = True
+
+    if has_table_filter:
+        total = int(
+            (
+                await session.execute(
+                    select(func.count()).select_from(AttendanceDailyRecord).where(*table_conditions)
+                )
+            ).scalar_one()
+            or 0
+        )
+    else:
+        total = counts.total
+
+    if total == 0:
+        return PaginatedDailyAttendanceRead(
+            items=[],
+            total=0,
+            counts=counts,
+            page=page,
+            page_size=page_size,
+            last_calculated_at=last_calculated_at,
+        )
+
+    offset = max(0, (page - 1) * page_size)
+    rows = (
+        await session.execute(
+            select(AttendanceDailyRecord)
+            .where(*table_conditions)
+            .order_by(AttendanceDailyRecord.calendar_date.desc(), AttendanceDailyRecord.updated_at.desc())
+            .offset(offset)
+            .limit(page_size)
+        )
+    ).scalars().all()
+
+    record_ids = [r.id for r in rows]
+    traces_by_record = await list_traces_by_record_ids(
+        session=session,
+        tenant_id=tenant_id,
+        record_ids=record_ids,
+    )
+    instance_ids = [r.dated_shift_instance_id for r in rows if r.dated_shift_instance_id]
+    shift_map = await list_shift_instances_for_records(
+        session=session,
+        tenant_id=tenant_id,
+        instance_ids=instance_ids,
+    )
+
+    items: list[DailyAttendanceRead] = []
+    for r in rows:
+        shift_template_id_val = shift_code = shift_name = None
+        if r.dated_shift_instance_id:
+            info = shift_map.get(r.dated_shift_instance_id)
+            if info:
+                shift_template_id_val, shift_code, shift_name = info
+        items.append(
+            DailyAttendanceRead(
+                id=r.id,
+                tenant_id=r.tenant_id,
+                employee_id=r.employee_id,
+                calendar_date=r.calendar_date,
+                dated_shift_instance_id=r.dated_shift_instance_id,
+                shift_template_id=shift_template_id_val,
+                shift_code=shift_code,
+                shift_name=shift_name,
+                status=r.status,
+                worked_duration_minutes=r.worked_duration_minutes,
+                scheduled_duration_minutes=r.scheduled_duration_minutes,
+                worked_ratio=float(r.worked_ratio),
+                late_minutes=r.late_minutes,
+                early_departure_minutes=r.early_departure_minutes,
+                overtime_minutes=r.overtime_minutes,
+                is_single_punch=r.is_single_punch,
+                anomaly_code=r.anomaly_code,
+                created_at=r.created_at,
+                updated_at=r.updated_at,
+                sessions=_sessions_from_trace(traces_by_record.get(r.id)),
+            )
+        )
+
+    return PaginatedDailyAttendanceRead(
+        items=items,
+        total=total,
+        counts=counts,
+        page=page,
+        page_size=page_size,
+        last_calculated_at=last_calculated_at,
     )

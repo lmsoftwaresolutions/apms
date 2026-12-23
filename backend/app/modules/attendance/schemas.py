@@ -109,6 +109,14 @@ class RecalculateRangeAccepted(BaseModel):
     end_date: date
 
 
+class RecalculateRangeJobStatusRead(BaseModel):
+    job_id: str
+    status: str
+    evaluated: int | None = None
+    errors: int | None = None
+    error: str | None = None
+
+
 class LiveBoardCard(BaseModel):
     employee_id: UUID
     employee_code: str
@@ -187,3 +195,21 @@ class PaginatedEmployeeSummaryRead(BaseModel):
     total: int
     page: int
     page_size: int
+    last_calculated_at: datetime | None = None
+
+
+class DailyRollupCountsRead(BaseModel):
+    present: int
+    half_day: int
+    absent: int
+    anomaly: int
+    total: int
+
+
+class PaginatedDailyAttendanceRead(BaseModel):
+    items: list[DailyAttendanceRead]
+    total: int
+    counts: DailyRollupCountsRead
+    page: int
+    page_size: int
+    last_calculated_at: datetime | None = None

@@ -101,19 +101,31 @@ async def run_recalculate_range(
     }
 
 
+def _broker_errors() -> tuple[type[BaseException], ...]:
+    from kombu.exceptions import KombuError
+
+    errors: list[type[BaseException]] = [KombuError, OSError, ConnectionError, RuntimeError]
+    try:
+        from redis.exceptions import RedisError
+
+        errors.append(RedisError)
+    except ImportError:
+        pass
+    return tuple(errors)
+
+
 def enqueue_recalc_days(days: list[tuple[str, str, str]]) -> None:
     """Send stored punch days to the worker. A broker outage is logged, not raised."""
     if not days:
         return
-    from kombu.exceptions import OperationalError
-
+    broker_errors = _broker_errors()
     by_tenant: dict[str, list[list[str]]] = {}
     for tenant_id, employee_id, calendar_date in days:
         by_tenant.setdefault(tenant_id, []).append([employee_id, calendar_date])
     for tenant_id, pairs in by_tenant.items():
         try:
             _send_task("attendance.recalculate_days", [tenant_id, pairs])
-        except (OperationalError, OSError, ConnectionError):
+        except broker_errors:
             logger.exception("attendance recalculation was not queued for tenant %s", tenant_id)
 
 
@@ -128,8 +140,7 @@ def enqueue_recalculate_range(
 ) -> str:
     from uuid import uuid4
 
-    from kombu.exceptions import OperationalError
-
+    broker_errors = _broker_errors()
     job_id = str(uuid4())
 
     def _ids(values: list[UUID] | None) -> list[str] | None:
@@ -151,10 +162,37 @@ def enqueue_recalculate_range(
             ],
             task_id=job_id,
         )
-    except (OperationalError, OSError, ConnectionError) as exc:
+    except broker_errors as exc:
         raise ProblemError(
             503,
             "Recalculation queue unavailable",
             "The attendance job could not be queued. Try again when the worker broker is reachable.",
         ) from exc
     return job_id
+
+
+def get_recalculate_range_status(job_id: str) -> tuple[str, int | None, int | None, str | None]:
+    from app.workers.celery_app import celery_app
+
+    broker_errors = _broker_errors()
+    try:
+        async_result = celery_app.AsyncResult(job_id)  # type: ignore[attr-defined]
+        state = str(async_result.state or "PENDING")
+        result = async_result.result
+    except broker_errors as exc:
+        raise ProblemError(
+            503,
+            "Recalculation status unavailable",
+            "Could not reach the worker result store.",
+        ) from exc
+    evaluated: int | None = None
+    errors: int | None = None
+    error: str | None = None
+    if state == "SUCCESS" and isinstance(result, dict):
+        raw_eval = result.get("evaluated")
+        raw_err = result.get("errors")
+        evaluated = int(raw_eval) if isinstance(raw_eval, int) else None
+        errors = int(raw_err) if isinstance(raw_err, int) else None
+    elif state == "FAILURE":
+        error = str(result) if result else "Recalculation failed"
+    return state, evaluated, errors, error

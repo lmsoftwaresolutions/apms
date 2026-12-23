@@ -15,7 +15,7 @@ from app.core.config import settings
 
 CUTOFF_EVERY_SECONDS = 900.0
 
-celery_app = Celery("apms", broker=settings.redis_url)
+celery_app = Celery("apms", broker=settings.redis_url, backend=settings.redis_url)
 celery_app.conf.update(
     task_serializer="json",
     accept_content=["json"],
@@ -23,6 +23,8 @@ celery_app.conf.update(
     timezone="Asia/Kolkata",
     enable_utc=True,
     task_ignore_result=True,
+    result_expires=3600,
+    result_backend_transport_options={"retry_policy": {"max_retries": 0}},
     task_acks_late=True,
     worker_prefetch_multiplier=1,
     beat_schedule={
@@ -68,7 +70,7 @@ def recalculate_days_task(tenant_id: str, days: list[list[str]]) -> dict[str, in
     return asyncio.run(_run())
 
 
-@celery_app.task(name="attendance.recalculate_range")
+@celery_app.task(name="attendance.recalculate_range", ignore_result=False)
 def recalculate_range_task(
     tenant_id: str,
     start_date: str,
