@@ -13,6 +13,8 @@ export interface RollupFiltersProps {
   designations: Designation[];
   shifts: ShiftTemplate[];
   activeFilterCount: number;
+  mode?: "single" | "range";
+  onModeChange?: (mode: "single" | "range") => void;
 }
 
 type RollupMode = "single" | "range";
@@ -46,9 +48,18 @@ export function RollupFilters({
   designations,
   shifts,
   activeFilterCount,
+  mode: controlledMode,
+  onModeChange,
 }: RollupFiltersProps) {
   const [additionalOpen, setAdditionalOpen] = useState(false);
-  const [mode, setMode] = useState<RollupMode>("single");
+  const [internalMode, setInternalMode] = useState<RollupMode>(() =>
+    filter.startDate !== filter.endDate ? "range" : "single",
+  );
+  const mode = controlledMode ?? internalMode;
+  const setMode = (next: RollupMode) => {
+    setInternalMode(next);
+    onModeChange?.(next);
+  };
 
   const today = istToday();
 
@@ -97,7 +108,12 @@ export function RollupFilters({
           <button
             type="button"
             className={`rollup-mode-btn ${isActiveMode("single") ? "active" : ""}`}
-            onClick={() => setMode("single")}
+            onClick={() => {
+              setMode("single");
+              if (filter.startDate !== filter.endDate) {
+                setSingleDay(filter.startDate);
+              }
+            }}
             aria-pressed={isActiveMode("single")}
           >
             <Calendar size={14} style={{ marginRight: "0.3rem" }} />
@@ -124,6 +140,7 @@ export function RollupFilters({
               type="button"
               className="clear-all-btn"
               onClick={() => {
+                setMode("single");
                 onFilterChange(DEFAULT_FILTER_STATE);
                 onClearAll();
               }}
@@ -224,7 +241,7 @@ export function RollupFilters({
           <select
             className="select"
             value={filter.status}
-            onChange={(e) => handleChange({ status: e.target.value })}
+            onChange={(e) => handleChange({ status: e.target.value, exceptionOnly: false })}
           >
             {STATUS_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>

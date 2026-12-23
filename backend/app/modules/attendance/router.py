@@ -1,5 +1,5 @@
 from datetime import UTC, date, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -23,9 +23,12 @@ from app.modules.attendance.schemas import (
     DailyAttendanceRead,
     LiveBoardRead,
     PaginatedAnomaliesRead,
+    PaginatedDailyAttendanceRead,
+    PaginatedEmployeeSummaryRead,
     PaginatedUnassignedPunchesRead,
     RecalculateAttendanceRequest,
     RecalculateRangeAccepted,
+    RecalculateRangeJobStatusRead,
     RecalculateRangeRequest,
     UnassignedPunchRead,
 )
@@ -33,10 +36,12 @@ from app.modules.attendance.schemas import (
 from app.modules.attendance.service import (
     calculate_and_save_daily_attendance,
     list_anomalies_paged,
+    list_daily_attendance_paged,
+    list_employee_summary_paged,
     list_unassigned_punches,
     list_unassigned_punches_paged,
 )
-from app.workers.attendance_jobs import enqueue_recalculate_range
+from app.workers.attendance_jobs import enqueue_recalculate_range, get_recalculate_range_status
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -152,6 +157,49 @@ async def list_daily_attendance_endpoint(
 
 
 @router.get(
+    "/daily/paged",
+    response_model=PaginatedDailyAttendanceRead,
+    summary="List paginated daily attendance records for tenant with KPI counts",
+)
+async def list_daily_attendance_paged_endpoint(
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("attendance.daily.read"))],
+    start_date: Annotated[date | None, Query()] = None,
+    end_date: Annotated[date | None, Query()] = None,
+    branch_id: Annotated[UUID | None, Query()] = None,
+    department_id: Annotated[UUID | None, Query()] = None,
+    designation_id: Annotated[UUID | None, Query()] = None,
+    shift_template_id: Annotated[UUID | None, Query()] = None,
+    search: Annotated[str | None, Query()] = None,
+    status: Annotated[str | None, Query()] = None,
+    exception_only: Annotated[bool, Query()] = False,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> PaginatedDailyAttendanceRead:
+    if start_date is not None and end_date is not None and end_date < start_date:
+        raise ProblemError(
+            status=422,
+            title="Invalid date range",
+            detail="end_date must be greater than or equal to start_date",
+        )
+    return await list_daily_attendance_paged(
+        session=session,
+        tenant_id=current.tenant_id,
+        start_date=start_date,
+        end_date=end_date,
+        branch_id=branch_id,
+        department_id=department_id,
+        designation_id=designation_id,
+        shift_template_id=shift_template_id,
+        search=search,
+        status=status,
+        exception_only=exception_only,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get(
     "/anomalies",
     response_model=PaginatedAnomaliesRead,
     summary="List paginated daily attendance anomalies for tenant",
@@ -177,6 +225,43 @@ async def list_anomalies_endpoint(
         branch_name=branch_name,
         department_name=department_name,
         category=category,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get(
+    "/summary",
+    response_model=PaginatedEmployeeSummaryRead,
+    summary="List paginated per-employee attendance summary for tenant",
+)
+async def list_employee_summary_endpoint(
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("attendance.daily.read"))],
+    start_date: Annotated[date, Query()],
+    end_date: Annotated[date, Query()],
+    branch_id: Annotated[UUID | None, Query()] = None,
+    department_id: Annotated[UUID | None, Query()] = None,
+    search: Annotated[str | None, Query()] = None,
+    employee_status: Annotated[Literal["active", "all", "inactive"], Query()] = "active",
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> PaginatedEmployeeSummaryRead:
+    if end_date < start_date:
+        raise ProblemError(
+            status=422,
+            title="Invalid date range",
+            detail="end_date must be greater than or equal to start_date",
+        )
+    return await list_employee_summary_paged(
+        session=session,
+        tenant_id=current.tenant_id,
+        start_date=start_date,
+        end_date=end_date,
+        branch_id=branch_id,
+        department_id=department_id,
+        search=search,
+        employee_status=employee_status,
         page=page,
         page_size=page_size,
     )
@@ -406,4 +491,27 @@ async def recalculate_attendance_range_endpoint(
         status="queued",
         start_date=body.start_date,
         end_date=body.end_date,
+    )
+
+
+@router.get(
+    "/recalculate-range/{job_id}",
+    response_model=RecalculateRangeJobStatusRead,
+    summary="Check status of a queued attendance recalculation job",
+)
+async def get_recalculate_range_status_endpoint(
+    job_id: str,
+    current: Annotated[
+        CurrentUser,
+        Depends(require_permission("attendance.daily.recalculate", "attendance.daily.read")),
+    ],
+) -> RecalculateRangeJobStatusRead:
+    _ = current
+    state, evaluated, errors, error = get_recalculate_range_status(job_id)
+    return RecalculateRangeJobStatusRead(
+        job_id=job_id,
+        status=state,
+        evaluated=evaluated,
+        errors=errors,
+        error=error,
     )
