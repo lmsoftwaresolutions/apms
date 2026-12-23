@@ -1,6 +1,6 @@
 """Floor board rules that do not need a database."""
 
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from app.modules.attendance.live_board import (
@@ -145,3 +145,20 @@ def test_the_installer_keeps_the_token_out_of_the_unit() -> None:
     assert heartbeat_url("https://apms.example/api/v1/punches/ingest") == (
         "https://apms.example/api/v1/devices/heartbeat"
     )
+
+
+def test_utc_punch_formats_in_ist() -> None:
+    utc_punch = datetime(2026, 12, 16, 3, 43, tzinfo=UTC)  # 09:13 IST
+    cards = classify_live_board(
+        [_person()],
+        [WorkShift("e1", TODAY, START)],
+        [PunchMark("e1", utc_punch, "IN")],
+        [],
+        set(),
+        NOW,
+        TODAY,
+    )
+    in_card = next(c for c in cards if c.bucket == "IN")
+    assert in_card.detail == "Last punch 09:13 IN"
+    late_card = next(c for c in cards if c.bucket == "LATE")
+    assert "09:13" in late_card.detail

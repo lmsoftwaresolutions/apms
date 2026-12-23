@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from datetime import date
 from uuid import UUID
 
-from sqlalchemy import and_, func, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.attendance import AttendanceDailyRecord, AttendanceExplanationTrace
@@ -195,6 +195,7 @@ async def list_attendance_records(
     employee_id: UUID | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
+    anomalies_only: bool = False,
 ) -> Sequence[AttendanceDailyRecord]:
     stmt = select(AttendanceDailyRecord).where(AttendanceDailyRecord.tenant_id == tenant_id)
     if employee_id is not None:
@@ -203,6 +204,17 @@ async def list_attendance_records(
         stmt = stmt.where(AttendanceDailyRecord.calendar_date >= start_date)
     if end_date is not None:
         stmt = stmt.where(AttendanceDailyRecord.calendar_date <= end_date)
+    if anomalies_only:
+        stmt = stmt.where(
+            or_(
+                AttendanceDailyRecord.status == "NEEDS_REVIEW",
+                AttendanceDailyRecord.is_single_punch.is_(True),
+                and_(
+                    AttendanceDailyRecord.anomaly_code.is_not(None),
+                    AttendanceDailyRecord.anomaly_code != "",
+                ),
+            )
+        )
     stmt = stmt.order_by(AttendanceDailyRecord.calendar_date.desc())
     result = await session.execute(stmt)
     return result.scalars().all()

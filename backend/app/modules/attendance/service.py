@@ -2,12 +2,19 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any, TypedDict
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
+from sqlalchemy import String, and_, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ProblemError
 from app.models.attendance import AttendanceDailyRecord, AttendanceExplanationTrace
+from app.models.branch import Branch
+from app.models.department import Department
+from app.models.employee import Employee
+from app.models.leave import Holiday
 from app.models.punch import PunchEvent
+from app.models.roster import DatedShiftInstance
 from app.modules.attendance.calendar_pay import apply_unpaid_calendar
 from app.modules.attendance.engine.contracts import SessionWindow, ShiftInstanceContract
 from app.modules.attendance.engine.pairing import (
@@ -25,8 +32,17 @@ from app.modules.attendance.repository import (
     save_attendance_record,
     save_explanation_trace,
 )
+from app.modules.attendance.schemas import (
+    DailyAttendanceRead,
+    PaginatedAnomaliesRead,
+    PaginatedUnassignedPunchesRead,
+    UnassignedPunchRead,
+)
 from app.modules.attendance.session_cleanup import discard_objects_added_since, tracked_object_ids
 from app.modules.punches.repository import list_punches_for_employee
+
+
+IST = ZoneInfo("Asia/Kolkata")
 
 
 class RecalculateRangeSummary(TypedDict):
@@ -893,3 +909,482 @@ async def _write_post_duty_rest_days(
                 evaluated_at=now,
             ),
         )
+
+
+def _parse_utc_iso(iso_str: str) -> datetime:
+    """Parse an ISO timestamp produced by the engine (UTC) into an aware UTC datetime."""
+    dt = datetime.fromisoformat(iso_str)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+def _collect_matched_from_sessions(
+    sessions: list[dict[str, Any]] | None,
+) -> tuple[list[datetime], list[tuple[datetime, datetime]]]:
+    """Collect matched punch UTC timestamps and (in_dt, out_dt) spans from trace sessions."""
+    matched: list[datetime] = []
+    session_spans: list[tuple[datetime, datetime]] = []
+    for session in sessions or []:
+        for key in ("in_punch", "out_punch"):
+            value = session.get(key)
+            if value:
+                matched.append(_parse_utc_iso(value))
+        for pair in session.get("pairs", []) or []:
+            for key in ("in_punch", "out_punch"):
+                value = pair.get(key)
+                if value:
+                    matched.append(_parse_utc_iso(value))
+        in_val = session.get("in_punch")
+        out_val = session.get("out_punch")
+        if in_val and out_val:
+            session_spans.append((_parse_utc_iso(in_val), _parse_utc_iso(out_val)))
+    return matched, session_spans
+
+
+def _is_punch_matched(
+    punch_time: datetime,
+    matched_timestamps: list[datetime],
+    session_spans: list[tuple[datetime, datetime]] | None = None,
+) -> bool:
+    """True when the punch (UTC) matches a traced punch within 1 second.
+
+    Also treats a punch as matched if it falls within any of that employee's
+    session [in_dt - 1s, out_dt + 1s] spans.
+    """
+    pt = punch_time.astimezone(UTC)
+    # Match against traced timestamps within 1 second.
+    if any(abs((pt - mt).total_seconds()) <= 1 for mt in matched_timestamps):
+        return True
+    # Match against session spans: punch within [in_dt - 1s, out_dt + 1s].
+    if session_spans is not None:
+        for in_dt, out_dt in session_spans:
+            if in_dt - timedelta(seconds=1) <= pt <= out_dt + timedelta(seconds=1):
+                return True
+    return False
+
+
+def _classify_unassigned_punch(
+    instance: DatedShiftInstance | None,
+    branch: Branch | None,
+    holiday: Holiday | None,
+    evaluated: bool,
+) -> tuple[str, str]:
+    """Classify an unmatched punch into a reason and human-readable detail."""
+    if instance is None:
+        return "NO_SHIFT_SCHEDULED", "No shift scheduled for this date"
+    if not instance.is_published:
+        return "UNPUBLISHED_ROSTER", "Roster shift is not published yet"
+    if instance.is_rest_day or instance.status == "REST_DAY":
+        return "REST_DAY", "Employee is on a scheduled rest day"
+    if branch is not None and holiday is not None:
+        return "HOLIDAY", "Branch holiday"
+    if not evaluated:
+        return "PENDING_EVALUATION", "Shift scheduled; attendance not yet evaluated"
+    return (
+        "OUTSIDE_SHIFT_WINDOW",
+        "Punch fell outside the shift ingestion/OT window or inside a mid-shift gap",
+    )
+
+
+async def list_unassigned_punches(
+    session: AsyncSession,
+    tenant_id: UUID,
+    start_date: date,
+    end_date: date,
+) -> list[UnassignedPunchRead]:
+    """Return active punches in [start_date, end_date] (IST) that no attendance
+    evaluation has claimed, classified by why they remain unassigned.
+
+    The punch window is [start_date 00:00 IST, end_date 23:59:59 IST] converted to
+    UTC. Traces are loaded for [start_date - 1 day, end_date + 1 day] so overnight
+    shifts whose punches land on a neighbouring calendar date are still considered.
+    """
+    # Punch load window: [start_date 00:00 IST, end_date 23:59:59 IST] -> UTC.
+    punch_start_utc = datetime.combine(start_date, time(0, 0), tzinfo=IST).astimezone(UTC)
+    punch_end_utc = datetime.combine(end_date, time(23, 59, 59, 999999), tzinfo=IST).astimezone(UTC)
+
+    # 1. Active punches in the IST date window (newest first).
+    punch_rows = (
+        await session.execute(
+            select(PunchEvent)
+            .where(
+                PunchEvent.tenant_id == tenant_id,
+                PunchEvent.status == "ACTIVE",
+                PunchEvent.punch_time >= punch_start_utc,
+                PunchEvent.punch_time <= punch_end_utc,
+            )
+            .order_by(PunchEvent.punch_time.desc())
+        )
+    ).scalars().all()
+
+    # Trace / instance lookup range: [start_date - 1, end_date + 1].
+    trace_start = start_date - timedelta(days=1)
+    trace_end = end_date + timedelta(days=1)
+
+    # 2. Project only employee_id, calendar_date, and trace_payload['sessions']
+    #    instead of loading full JSONB policy/explanation blobs.
+    trace_rows = (
+        await session.execute(
+            select(
+                AttendanceExplanationTrace.employee_id,
+                AttendanceExplanationTrace.calendar_date,
+                AttendanceExplanationTrace.trace_payload["sessions"].label("sessions"),
+            )
+            .join(
+                AttendanceDailyRecord,
+                and_(
+                    AttendanceDailyRecord.tenant_id == AttendanceExplanationTrace.tenant_id,
+                    AttendanceDailyRecord.id == AttendanceExplanationTrace.attendance_record_id,
+                ),
+            )
+            .where(
+                AttendanceExplanationTrace.tenant_id == tenant_id,
+                AttendanceDailyRecord.calendar_date >= trace_start,
+                AttendanceDailyRecord.calendar_date <= trace_end,
+            )
+        )
+    ).all()
+
+    matched_by_emp: dict[UUID, list[datetime]] = {}
+    session_spans_by_emp: dict[UUID, list[tuple[datetime, datetime]]] = {}
+    evaluated_dates: set[tuple[UUID, date]] = set()
+    for emp_id, cal_date, sessions in trace_rows:
+        evaluated_dates.add((emp_id, cal_date))
+        timestamps, session_spans = _collect_matched_from_sessions(sessions)
+        for mt in timestamps:
+            matched_by_emp.setdefault(emp_id, []).append(mt)
+        for sp in session_spans:
+            session_spans_by_emp.setdefault(emp_id, []).append(sp)
+
+    # 3. Dated shift instances for the extended range (unique per employee-date).
+    instance_rows = (
+        await session.execute(
+            select(DatedShiftInstance).where(
+                DatedShiftInstance.tenant_id == tenant_id,
+                DatedShiftInstance.calendar_date >= trace_start,
+                DatedShiftInstance.calendar_date <= trace_end,
+            )
+        )
+    ).scalars().all()
+    instances_by_emp_date: dict[tuple[UUID, date], DatedShiftInstance] = {}
+    for inst in instance_rows:
+        instances_by_emp_date[(inst.employee_id, inst.calendar_date)] = inst
+
+    # 4. Branch holidays for the requested range.
+    holiday_rows = (
+        await session.execute(
+            select(Holiday).where(
+                Holiday.tenant_id == tenant_id,
+                Holiday.calendar_date >= start_date,
+                Holiday.calendar_date <= end_date,
+                Holiday.deleted_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    holidays_by_branch_date: dict[tuple[UUID, date], Holiday] = {}
+    for h in holiday_rows:
+        holidays_by_branch_date[(h.branch_id, h.calendar_date)] = h
+
+    # 5. Active employees, branches, departments.
+    employee_map: dict[UUID, Employee] = {}
+    for e in (
+        await session.execute(
+            select(Employee).where(
+                Employee.tenant_id == tenant_id,
+                Employee.is_active.is_(True),
+            )
+        )
+    ).scalars().all():
+        employee_map[e.id] = e
+
+    branch_map: dict[UUID, Branch] = {}
+    for b in (
+        await session.execute(select(Branch).where(Branch.tenant_id == tenant_id))
+    ).scalars().all():
+        branch_map[b.id] = b
+
+    department_map: dict[UUID, Department] = {}
+    for d in (
+        await session.execute(select(Department).where(Department.tenant_id == tenant_id))
+    ).scalars().all():
+        department_map[d.id] = d
+
+    results: list[UnassignedPunchRead] = []
+    for punch in punch_rows:
+        if _is_punch_matched(
+            punch.punch_time,
+            matched_by_emp.get(punch.employee_id, []),
+            session_spans_by_emp.get(punch.employee_id, None),
+        ):
+            continue
+        emp = employee_map.get(punch.employee_id)
+        if emp is None:
+            continue
+        calendar_date = punch.punch_time.astimezone(IST).date()
+        instance = instances_by_emp_date.get((emp.id, calendar_date))
+        branch = branch_map.get(emp.branch_id)
+        department = department_map.get(emp.department_id) if emp.department_id else None
+        holiday = holidays_by_branch_date.get((branch.id, calendar_date)) if branch else None
+        is_evaluated = (emp.id, calendar_date) in evaluated_dates
+        reason, reason_detail = _classify_unassigned_punch(instance, branch, holiday, is_evaluated)
+        results.append(
+            UnassignedPunchRead(
+                punch_id=punch.id,
+                employee_id=emp.id,
+                employee_code=emp.employee_code,
+                full_name=emp.full_name,
+                branch_name=branch.name if branch else "",
+                department_name=department.name if department else "",
+                calendar_date=calendar_date,
+                punch_time=punch.punch_time.astimezone(UTC),
+                source=punch.source,
+                punch_direction=punch.punch_direction,
+                reason=reason,
+                reason_detail=reason_detail,
+            )
+        )
+
+    results.sort(key=lambda r: r.punch_time, reverse=True)
+    return results
+
+
+async def list_anomalies_paged(
+    session: AsyncSession,
+    tenant_id: UUID,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    search: str | None = None,
+    branch_name: str | None = None,
+    department_name: str | None = None,
+    category: str = "ALL",
+    page: int = 1,
+    page_size: int = 25,
+) -> PaginatedAnomaliesRead:
+    """Server-side paginated query for daily attendance anomalies."""
+    base_conditions = [
+        AttendanceDailyRecord.tenant_id == tenant_id,
+        or_(
+            AttendanceDailyRecord.status == "NEEDS_REVIEW",
+            AttendanceDailyRecord.is_single_punch.is_(True),
+            and_(
+                AttendanceDailyRecord.anomaly_code.is_not(None),
+                AttendanceDailyRecord.anomaly_code != "",
+            ),
+        ),
+    ]
+    if start_date is not None:
+        base_conditions.append(AttendanceDailyRecord.calendar_date >= start_date)
+    if end_date is not None:
+        base_conditions.append(AttendanceDailyRecord.calendar_date <= end_date)
+
+    # Optional org filter via Employee -> Branch / Department (always enforced)
+    if branch_name or department_name:
+        org_stmt = select(Employee.id).where(Employee.tenant_id == tenant_id)
+        if branch_name:
+            org_stmt = org_stmt.join(
+                Branch,
+                and_(Branch.tenant_id == Employee.tenant_id, Branch.id == Employee.branch_id),
+            ).where(Branch.name == branch_name)
+        if department_name:
+            org_stmt = org_stmt.join(
+                Department,
+                and_(Department.tenant_id == Employee.tenant_id, Department.id == Employee.department_id),
+            ).where(Department.name == department_name)
+        org_emp_ids = list((await session.execute(org_stmt)).scalars().all())
+        if not org_emp_ids:
+            return PaginatedAnomaliesRead(
+                items=[],
+                total=0,
+                all_count=0,
+                needs_review_count=0,
+                single_punch_count=0,
+                late_penalty_count=0,
+                page=page,
+                page_size=page_size,
+            )
+        base_conditions.append(AttendanceDailyRecord.employee_id.in_(org_emp_ids))
+
+    # Optional text search across employee name/code, anomaly_code, or calendar_date
+    if search and search.strip():
+        q = f"%{search.strip()}%"
+        search_emp_ids = list(
+            (
+                await session.execute(
+                    select(Employee.id).where(
+                        Employee.tenant_id == tenant_id,
+                        or_(
+                            Employee.full_name.ilike(q),
+                            Employee.employee_code.ilike(q),
+                        ),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        search_clauses: list[Any] = [
+            AttendanceDailyRecord.anomaly_code.ilike(q),
+            cast(AttendanceDailyRecord.calendar_date, String).ilike(q),
+        ]
+        if search_emp_ids:
+            search_clauses.append(AttendanceDailyRecord.employee_id.in_(search_emp_ids))
+        base_conditions.append(or_(*search_clauses))
+
+    is_needs_review = AttendanceDailyRecord.status == "NEEDS_REVIEW"
+    is_single = or_(
+        AttendanceDailyRecord.is_single_punch.is_(True),
+        AttendanceDailyRecord.anomaly_code == "SINGLE_PUNCH",
+    )
+    is_late_penalty = AttendanceDailyRecord.anomaly_code.like("LATE_PENALTY%")
+
+    counts_row = (
+        await session.execute(
+            select(
+                func.count().label("all_count"),
+                func.coalesce(func.sum(case((is_needs_review, 1), else_=0)), 0).label("needs_review_count"),
+                func.coalesce(func.sum(case((is_single, 1), else_=0)), 0).label("single_punch_count"),
+                func.coalesce(func.sum(case((is_late_penalty, 1), else_=0)), 0).label("late_penalty_count"),
+            ).where(*base_conditions)
+        )
+    ).one()
+
+    all_count = int(counts_row.all_count or 0)
+    needs_review_count = int(counts_row.needs_review_count or 0)
+    single_punch_count = int(counts_row.single_punch_count or 0)
+    late_penalty_count = int(counts_row.late_penalty_count or 0)
+
+    cat_conditions = list(base_conditions)
+    if category == "NEEDS_REVIEW":
+        cat_conditions.append(is_needs_review)
+        total = needs_review_count
+    elif category == "SINGLE_PUNCH":
+        cat_conditions.append(is_single)
+        total = single_punch_count
+    elif category == "LATE_PENALTY":
+        cat_conditions.append(is_late_penalty)
+        total = late_penalty_count
+    else:
+        total = all_count
+
+    offset = max(0, (page - 1) * page_size)
+    rows = (
+        await session.execute(
+            select(AttendanceDailyRecord)
+            .where(*cat_conditions)
+            .order_by(AttendanceDailyRecord.calendar_date.desc(), AttendanceDailyRecord.updated_at.desc())
+            .offset(offset)
+            .limit(page_size)
+        )
+    ).scalars().all()
+
+    items = [
+        DailyAttendanceRead(
+            id=r.id,
+            tenant_id=r.tenant_id,
+            employee_id=r.employee_id,
+            calendar_date=r.calendar_date,
+            dated_shift_instance_id=r.dated_shift_instance_id,
+            shift_template_id=None,
+            shift_code=None,
+            shift_name=None,
+            status=r.status,
+            worked_duration_minutes=r.worked_duration_minutes,
+            scheduled_duration_minutes=r.scheduled_duration_minutes,
+            worked_ratio=float(r.worked_ratio),
+            late_minutes=r.late_minutes,
+            early_departure_minutes=r.early_departure_minutes,
+            overtime_minutes=r.overtime_minutes,
+            is_single_punch=r.is_single_punch,
+            anomaly_code=r.anomaly_code,
+            created_at=r.created_at,
+            updated_at=r.updated_at,
+            sessions=[],
+        )
+        for r in rows
+    ]
+
+    return PaginatedAnomaliesRead(
+        items=items,
+        total=total,
+        all_count=all_count,
+        needs_review_count=needs_review_count,
+        single_punch_count=single_punch_count,
+        late_penalty_count=late_penalty_count,
+        page=page,
+        page_size=page_size,
+    )
+
+
+async def list_unassigned_punches_paged(
+    session: AsyncSession,
+    tenant_id: UUID,
+    *,
+    start_date: date,
+    end_date: date,
+    search: str | None = None,
+    branch_name: str | None = None,
+    department_name: str | None = None,
+    category: str = "ALL",
+    actionable_only: bool = False,
+    page: int = 1,
+    page_size: int = 25,
+) -> PaginatedUnassignedPunchesRead:
+    """Server-side paginated unassigned punches with category counts."""
+    all_items = await list_unassigned_punches(
+        session=session,
+        tenant_id=tenant_id,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    q = (search or "").strip().lower()
+    base_filtered: list[UnassignedPunchRead] = []
+    for p in all_items:
+        if actionable_only and p.reason == "PENDING_EVALUATION":
+            continue
+        if branch_name and p.branch_name != branch_name:
+            continue
+        if department_name and p.department_name != department_name:
+            continue
+        if (
+            q
+            and q not in p.full_name.lower()
+            and q not in p.employee_code.lower()
+            and q not in p.reason_detail.lower()
+            and q not in p.calendar_date.isoformat()
+        ):
+            continue
+        base_filtered.append(p)
+
+    no_shift_count = 0
+    outside_window_count = 0
+    rest_or_holiday_count = 0
+    for p in base_filtered:
+        if p.reason in {"NO_SHIFT_SCHEDULED", "UNPUBLISHED_ROSTER"}:
+            no_shift_count += 1
+        elif p.reason == "OUTSIDE_SHIFT_WINDOW":
+            outside_window_count += 1
+        elif p.reason in {"REST_DAY", "HOLIDAY"}:
+            rest_or_holiday_count += 1
+
+    if category == "NO_SHIFT":
+        cat_filtered = [p for p in base_filtered if p.reason in {"NO_SHIFT_SCHEDULED", "UNPUBLISHED_ROSTER"}]
+    elif category == "OUTSIDE_SHIFT_WINDOW":
+        cat_filtered = [p for p in base_filtered if p.reason == "OUTSIDE_SHIFT_WINDOW"]
+    elif category == "REST_OR_HOLIDAY":
+        cat_filtered = [p for p in base_filtered if p.reason in {"REST_DAY", "HOLIDAY"}]
+    else:
+        cat_filtered = base_filtered
+
+    offset = max(0, (page - 1) * page_size)
+    return PaginatedUnassignedPunchesRead(
+        items=cat_filtered[offset : offset + page_size],
+        total=len(cat_filtered),
+        all_count=len(base_filtered),
+        no_shift_count=no_shift_count,
+        outside_window_count=outside_window_count,
+        rest_or_holiday_count=rest_or_holiday_count,
+        page=page,
+        page_size=page_size,
+    )

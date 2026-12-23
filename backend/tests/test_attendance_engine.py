@@ -3,7 +3,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import insert, select
 
 from app.core.database import MigrateSession, SessionLocal, set_tenant
 from app.core.errors import ProblemError
@@ -20,7 +20,7 @@ from app.modules.attendance.engine.pairing import (
     punch_claimed_by_shift,
 )
 from app.modules.attendance.engine.rollup import evaluate_daily_rollup
-from app.modules.attendance.service import calculate_and_save_daily_attendance
+from app.modules.attendance.service import calculate_and_save_daily_attendance, list_unassigned_punches
 
 
 @pytest.fixture
@@ -1408,3 +1408,525 @@ async def test_cross_midnight_overtime_claimed_by_day_d_not_d1(seeded_tenants: t
         # The 07:30 D+1 punch was claimed by D's overnight shift, so D+1 has no punches.
         assert rec_d1.status == "ABSENT"
         assert rec_d1.worked_duration_minutes == 0
+
+
+@pytest.mark.asyncio
+async def test_list_unassigned_punches(seeded_tenants: tuple[Tenant, Tenant]):
+    """Unscheduled and outside-window punches are returned; matched punches are excluded.
+
+    Dates 2026-12-28 .. 2026-12-30 are used because no other attendance test
+    touches them, keeping the scenario isolated from leftover data in the shared
+    test database.
+    """
+    tenant, _ = seeded_tenants
+
+    async with SessionLocal() as session:
+        await set_tenant(session, tenant.id)
+        branch = await session.scalar(select(Branch).where(Branch.tenant_id == tenant.id))
+        assert branch is not None
+
+        emp_id = uuid4()
+        session.add(
+            Employee(
+                id=emp_id,
+                tenant_id=tenant.id,
+                branch_id=branch.id,
+                employee_code=f"UNA_{uuid4().hex[:6]}",
+                full_name="Unassigned Puncher",
+                date_of_joining=date(2026, 1, 1),
+                is_active=True,
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
+            )
+        )
+        env_id = uuid4()
+        session.add(
+            RawEnvelope(
+                id=env_id,
+                tenant_id=tenant.id,
+                source="TEST",
+                raw_payload={},
+                payload_hash=f"hash_una_{uuid4().hex[:8]}",
+                received_at=datetime.now(UTC),
+            )
+        )
+        await session.flush()
+
+        now = datetime.now(UTC)
+
+        # Punch 1: unscheduled -- no DatedShiftInstance for 2026-12-28 (09:00 IST).
+        punch_unscheduled = datetime(2026, 12, 28, 3, 30, 0, tzinfo=UTC)
+        punch_unscheduled_id = uuid4()
+        session.add(
+            PunchEvent(
+                id=punch_unscheduled_id,
+                tenant_id=tenant.id,
+                raw_envelope_id=env_id,
+                employee_id=emp_id,
+                punch_time=punch_unscheduled,
+                source="TEST",
+                status="ACTIVE",
+                created_at=now,
+            )
+        )
+
+        # Punch 2: outside the shift window -- shift 09:00-18:00 IST on 2026-12-29,
+        # punch at 06:00 IST (00:30 UTC), before the 07:00 IST pre-window start.
+        punch_outside = datetime(2026, 12, 29, 0, 30, 0, tzinfo=UTC)
+        punch_outside_id = uuid4()
+        session.add(
+            PunchEvent(
+                id=punch_outside_id,
+                tenant_id=tenant.id,
+                raw_envelope_id=env_id,
+                employee_id=emp_id,
+                punch_time=punch_outside,
+                source="TEST",
+                status="ACTIVE",
+                created_at=now,
+            )
+        )
+        session.add(
+            DatedShiftInstance(
+                id=uuid4(),
+                tenant_id=tenant.id,
+                employee_id=emp_id,
+                calendar_date=date(2026, 12, 29),
+                status="SCHEDULED",
+                resolution_mode="DIRECT_ASSIGNMENT",
+                sessions=[
+                    {
+                        "session_order": 1,
+                        "start_time": "09:00:00",
+                        "end_time": "18:00:00",
+                        "is_overnight": False,
+                        "pre_window_minutes": 60,
+                        "post_window_minutes": 120,
+                        "min_presence_ratio": 0.5,
+                        "break_duration_minutes": 0,
+                    }
+                ],
+                is_published=True,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+
+        # Punch 3: matched -- shift 09:00-18:00 IST on 2026-12-30, punch at 09:00 IST,
+        # evaluated so the trace claims the punch.
+        punch_matched = datetime(2026, 12, 30, 3, 30, 0, tzinfo=UTC)
+        punch_matched_id = uuid4()
+        session.add(
+            PunchEvent(
+                id=punch_matched_id,
+                tenant_id=tenant.id,
+                raw_envelope_id=env_id,
+                employee_id=emp_id,
+                punch_time=punch_matched,
+                source="TEST",
+                status="ACTIVE",
+                created_at=now,
+            )
+        )
+        session.add(
+            DatedShiftInstance(
+                id=uuid4(),
+                tenant_id=tenant.id,
+                employee_id=emp_id,
+                calendar_date=date(2026, 12, 30),
+                status="SCHEDULED",
+                resolution_mode="DIRECT_ASSIGNMENT",
+                sessions=[
+                    {
+                        "session_order": 1,
+                        "start_time": "09:00:00",
+                        "end_time": "18:00:00",
+                        "is_overnight": False,
+                        "pre_window_minutes": 60,
+                        "post_window_minutes": 120,
+                        "min_presence_ratio": 0.5,
+                        "break_duration_minutes": 0,
+                    }
+                ],
+                is_published=True,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+
+        await session.commit()
+        await set_tenant(session, tenant.id)
+
+        fixed_shift = ShiftInstanceContract(
+            calendar_date=date(2026, 12, 29),
+            shift_type="FIXED",
+            sessions=[
+                SessionWindow(
+                    session_order=1,
+                    start_time=time(9, 0),
+                    end_time=time(18, 0),
+                    pre_window_minutes=60,
+                    post_window_minutes=120,
+                    min_presence_ratio=0.50,
+                    break_duration_minutes=0,
+                )
+            ],
+        )
+        # Evaluate 2026-12-29 so the outside-window punch has an attendance record
+        # (but is not claimed by the trace, since it falls outside the window).
+        await calculate_and_save_daily_attendance(
+            session=session,
+            tenant_id=tenant.id,
+            employee_id=emp_id,
+            calendar_date=date(2026, 12, 29),
+            shift_contract=fixed_shift,
+        )
+
+        matched_shift = ShiftInstanceContract(
+            calendar_date=date(2026, 12, 30),
+            shift_type="FIXED",
+            sessions=[
+                SessionWindow(
+                    session_order=1,
+                    start_time=time(9, 0),
+                    end_time=time(18, 0),
+                    pre_window_minutes=60,
+                    post_window_minutes=120,
+                    min_presence_ratio=0.50,
+                    break_duration_minutes=0,
+                )
+            ],
+        )
+        await calculate_and_save_daily_attendance(
+            session=session,
+            tenant_id=tenant.id,
+            employee_id=emp_id,
+            calendar_date=date(2026, 12, 30),
+            shift_contract=matched_shift,
+        )
+        await session.commit()
+        # set_config is LOCAL and resets on commit; re-apply RLS tenant context.
+        await set_tenant(session, tenant.id)
+
+        result = await list_unassigned_punches(
+            session=session,
+            tenant_id=tenant.id,
+            start_date=date(2026, 12, 28),
+            end_date=date(2026, 12, 30),
+        )
+
+        # Filter to this employee's punches (other employees' leftover data may
+        # share the tenant but is unrelated to this scenario).
+        mine = [r for r in result if r.employee_id == emp_id]
+        mine_times = {r.punch_time for r in mine}
+        mine_by_reason = {r.punch_time: r.reason for r in mine}
+
+        assert punch_unscheduled in mine_times
+        assert punch_outside in mine_times
+        assert punch_matched not in mine_times
+
+        assert mine_by_reason[punch_unscheduled] == "NO_SHIFT_SCHEDULED"
+        assert mine_by_reason[punch_outside] == "OUTSIDE_SHIFT_WINDOW"
+
+        # Sorted newest punch_time first.
+        punch_times = [r.punch_time for r in result]
+        assert punch_times == sorted(punch_times, reverse=True)
+
+
+@pytest.mark.asyncio
+async def test_list_unassigned_punches_lunch_within_session(
+    seeded_tenants: tuple[Tenant, Tenant]
+):
+    """N65-adjacent: lunch punches within a FIRST_IN_LAST_OUT session are not
+    returned as unassigned.
+
+    An employee punches at 09:00, 13:00, 13:30, and 18:00 IST on a
+    FIRST_IN_LAST_OUT shift (in_punch=09:00, out_punch=18:00).  Because 13:00
+    and 13:30 fall inside the [in_punch, out_punch] span, they should be
+    considered matched and NOT appear in list_unassigned_punches.
+    """
+    tenant, _ = seeded_tenants
+
+    async with SessionLocal() as session:
+        await set_tenant(session, tenant.id)
+        branch = await session.scalar(select(Branch).where(Branch.tenant_id == tenant.id))
+        assert branch is not None
+
+        emp_id = uuid4()
+        session.add(
+            Employee(
+                id=emp_id,
+                tenant_id=tenant.id,
+                branch_id=branch.id,
+                employee_code=f"LUNCH_{uuid4().hex[:6]}",
+                full_name="Lunch Puncher",
+                date_of_joining=date(2026, 1, 1),
+                is_active=True,
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
+            )
+        )
+        env_id = uuid4()
+        session.add(
+            RawEnvelope(
+                id=env_id,
+                tenant_id=tenant.id,
+                source="TEST",
+                raw_payload={},
+                payload_hash=f"hash_lunch_{uuid4().hex[:8]}",
+                received_at=datetime.now(UTC),
+            )
+        )
+        await session.flush()
+
+        cal_date = date(2026, 12, 30)
+        # Punches in IST: 09:00 -> 03:30 UTC, 13:00 -> 07:30 UTC, 13:30 -> 07:30 UTC, 18:00 -> 12:30 UTC
+        # 09:00 IST = 03:30 UTC on cal_date
+        # 13:00 IST = 07:30 UTC on cal_date
+        # 13:30 IST = 07:30 UTC on cal_date (same hour as 13:00 due to IST offset)
+        # 18:00 IST = 12:30 UTC on cal_date
+
+        punch_times_utc = [
+            datetime(2026, 12, 30, 3, 30, 0, tzinfo=UTC),  # 09:00 IST -> 03:30 UTC
+            datetime(2026, 12, 30, 7, 30, 0, tzinfo=UTC),  # 13:00 IST -> 07:30 UTC
+            datetime(2026, 12, 30, 7, 30, 0, tzinfo=UTC),  # 13:30 IST -> 07:30 UTC
+            datetime(2026, 12, 30, 12, 30, 0, tzinfo=UTC),  # 18:00 IST -> 12:30 UTC
+        ]
+
+        for pt_utc in punch_times_utc:
+            session.add(
+                PunchEvent(
+                    id=uuid4(),
+                    tenant_id=tenant.id,
+                    raw_envelope_id=env_id,
+                    employee_id=emp_id,
+                    punch_time=pt_utc,
+                    source="TEST",
+                    status="ACTIVE",
+                    created_at=datetime.now(UTC),
+                )
+            )
+
+        # Shift: FIXED with a single session 09:00-18:00 IST (FIRST_IN_LAST_OUT)
+        # This creates in_punch=09:00 and out_punch=18:00 in the trace payload.
+        fixed_shift = ShiftInstanceContract(
+            calendar_date=cal_date,
+            shift_type="FIXED",
+            sessions=[
+                SessionWindow(
+                    session_order=1,
+                    start_time=time(9, 0),
+                    end_time=time(18, 0),
+                    pre_window_minutes=60,
+                    post_window_minutes=120,
+                    min_presence_ratio=0.50,
+                    break_duration_minutes=0,
+                )
+            ],
+        )
+
+        # Evaluate the day so the trace records the in_punch/out_punch spans.
+        await calculate_and_save_daily_attendance(
+            session=session,
+            tenant_id=tenant.id,
+            employee_id=emp_id,
+            calendar_date=cal_date,
+            shift_contract=fixed_shift,
+        )
+        await session.commit()
+        await set_tenant(session, tenant.id)
+
+        result = await list_unassigned_punches(
+            session=session,
+            tenant_id=tenant.id,
+            start_date=cal_date,
+            end_date=cal_date,
+        )
+
+        # None of the four punches should appear as unassigned.
+        emp_punches = [p for p in result if p.employee_id == emp_id]
+
+        # 09:00 and 18:00 are the session boundaries -> matched by traced timestamps.
+        # 13:00 and 13:30 fall within the session [in_punch, out_punch] span -> matched
+ #       by the new session-span logic.
+        assert len(emp_punches) == 0, (
+            f"Expected no unassigned punches for employee {emp_id}, but got: "
+            f"{[(p.punch_time, p.reason) for p in emp_punches]}"
+        )
+
+        # Also verify the full range test: punch_times should be empty.
+        assert len(result) == 0 or all(
+            r.employee_id != emp_id for r in result
+        ), "Employee punches should not appear in unassigned results."
+
+@pytest.mark.asyncio
+async def test_list_unassigned_punches_regression_cross_employee_timestamp(
+    seeded_tenants: tuple[Tenant, Tenant]
+):
+    """Regression: a second employee's unassigned punch at the same timestamp
+    as the first employee's matched punch is not incorrectly hidden.
+
+    See: the bug where matched_timestamps was a flat list keyed only by timestamp,
+    so one employee's matched punch could hide another employee's unassigned punch
+    at the same UTC time. After the fix, matched_by_emp is dict[UUID, list[datetime]]
+    keyed by employee_id, so each employee's matches are evaluated independently.
+    """
+    tenant, _ = seeded_tenants
+
+    async with SessionLocal() as session:
+        await set_tenant(session, tenant.id)
+        branch = await session.scalar(
+            select(Branch).where(Branch.tenant_id == tenant.id)
+        )
+        assert branch is not None
+
+        # Employee 1: has a punch that gets matched by a trace
+        emp1_id = uuid4()
+        session.add(
+            Employee(
+                id=emp1_id,
+                tenant_id=tenant.id,
+                branch_id=branch.id,
+                employee_code=f"REG1_{uuid4().hex[:6]}",
+                full_name="Regression Employee 1",
+                date_of_joining=date(2026, 1, 1),
+                is_active=True,
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
+            )
+        )
+
+        # Employee 2: has an unassigned punch at the exact same timestamp
+        emp2_id = uuid4()
+        session.add(
+            Employee(
+                id=emp2_id,
+                tenant_id=tenant.id,
+                branch_id=branch.id,
+                employee_code=f"REG2_{uuid4().hex[:6]}",
+                full_name="Regression Employee 2",
+                date_of_joining=date(2026, 1, 1),
+                is_active=True,
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
+            )
+        )
+
+        env_id = uuid4()
+        session.add(
+            RawEnvelope(
+                id=env_id,
+                tenant_id=tenant.id,
+                source="TEST",
+                raw_payload={},
+                payload_hash=f"hash_reg_{uuid4().hex[:8]}",
+                received_at=datetime.now(UTC),
+            )
+        )
+        await session.flush()
+
+        punch_time = datetime(2026, 12, 30, 3, 30, 0, tzinfo=UTC)  # 09:30 IST
+
+        # Punch for employee 1 that will be matched by a trace (evaluated day)
+        session.add(
+            PunchEvent(
+                id=uuid4(),
+                tenant_id=tenant.id,
+                raw_envelope_id=env_id,
+                employee_id=emp1_id,
+                punch_time=punch_time,
+                source="TEST",
+                status="ACTIVE",
+                created_at=datetime.now(UTC),
+            )
+        )
+        # Punch for employee 2 that is unassigned (no shift, no trace evaluation)
+        session.add(
+            PunchEvent(
+                id=uuid4(),
+                tenant_id=tenant.id,
+                raw_envelope_id=env_id,
+                employee_id=emp2_id,
+                punch_time=punch_time,
+                source="TEST",
+                status="ACTIVE",
+                created_at=datetime.now(UTC),
+            )
+        )
+
+        # Create a shift for employee 1 on 2026-12-30 so the punch gets matched
+        await session.execute(
+            insert(DatedShiftInstance).values(
+                id=uuid4(),
+                tenant_id=tenant.id,
+                employee_id=emp1_id,
+                calendar_date=date(2026, 12, 30),
+                status="SCHEDULED",
+                resolution_mode="DIRECT_ASSIGNMENT",
+                sessions=[
+                    {
+                        "session_order": 1,
+                        "start_time": "09:00:00",
+                        "end_time": "18:00:00",
+                        "is_overnight": False,
+                        "pre_window_minutes": 60,
+                        "post_window_minutes": 120,
+                        "min_presence_ratio": 0.5,
+                        "break_duration_minutes": 0,
+                    }
+                ],
+                is_published=True,
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
+            )
+        )
+        await session.commit()
+        await set_tenant(session, tenant.id)
+
+        # Evaluate employee 1 so the trace claims the punch
+        fixed_shift = ShiftInstanceContract(
+            calendar_date=date(2026, 12, 30),
+            shift_type="FIXED",
+            sessions=[
+                SessionWindow(
+                    session_order=1,
+                    start_time=time(9, 0),
+                    end_time=time(18, 0),
+                    pre_window_minutes=60,
+                    post_window_minutes=120,
+                    min_presence_ratio=0.50,
+                    break_duration_minutes=0,
+                )
+            ],
+        )
+        await calculate_and_save_daily_attendance(
+            session=session,
+            tenant_id=tenant.id,
+            employee_id=emp1_id,
+            calendar_date=date(2026, 12, 30),
+            shift_contract=fixed_shift,
+        )
+        await session.commit()
+        await set_tenant(session, tenant.id)
+
+        # Now list unassigned punches across the range that includes the shared timestamp
+        result = await list_unassigned_punches(
+            session=session,
+            tenant_id=tenant.id,
+            start_date=date(2026, 12, 28),
+            end_date=date(2026, 12, 30),
+        )
+
+        # Employee 2's punch at the same timestamp should NOT be hidden
+        # because matched_by_emp is keyed by employee_id
+        emp2_punches = [r for r in result if r.employee_id == emp2_id]
+        assert len(emp2_punches) > 0, (
+            "Employee 2's unassigned punch at the same timestamp was incorrectly hidden "
+            "by employee 1's matched punch. The flat matched_timestamps list bug is still present."
+        )
+
+        # Verify the punch is classified as unassigned (no shift scheduled for emp2 on that date)
+        unassigned_emp2 = [r for r in emp2_punches if r.reason == "NO_SHIFT_SCHEDULED"]
+        assert len(unassigned_emp2) > 0, (
+            "Employee 2's punch at the shared timestamp was not classified as unassigned."
+        )

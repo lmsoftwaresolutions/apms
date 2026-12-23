@@ -383,6 +383,43 @@ export type LiveBoard = {
   cards: LiveBoardCard[];
 };
 
+export type UnassignedPunch = {
+  punch_id: string;
+  employee_id: string;
+  employee_code: string;
+  full_name: string;
+  branch_name: string;
+  department_name: string;
+  calendar_date: string;
+  punch_time: string;
+  source: string;
+  punch_direction: string | null;
+  reason: string;
+  reason_detail: string;
+};
+
+export type PaginatedAnomalies = {
+  items: DailyAttendanceRecord[];
+  total: number;
+  all_count: number;
+  needs_review_count: number;
+  single_punch_count: number;
+  late_penalty_count: number;
+  page: number;
+  page_size: number;
+};
+
+export type PaginatedUnassignedPunches = {
+  items: UnassignedPunch[];
+  total: number;
+  all_count: number;
+  no_shift_count: number;
+  outside_window_count: number;
+  rest_or_holiday_count: number;
+  page: number;
+  page_size: number;
+};
+
 export type DeviceFleetRow = {
   device_identifier: string;
   source: string;
@@ -1272,12 +1309,73 @@ export const api = {
   deleteDeviceUserMap: (id: string) =>
     request<void>(`/api/v1/punches/device-users/${id}`, { method: "DELETE" }),
   liveBoard: () => request<LiveBoard>("/api/v1/attendance/live-board"),
+  unassignedPunches: (params?: { start_date?: string; end_date?: string }) => {
+    const query = new URLSearchParams();
+    if (params?.start_date) query.set("start_date", params.start_date);
+    if (params?.end_date) query.set("end_date", params.end_date);
+    const qs = query.toString();
+    return request<UnassignedPunch[]>(`/api/v1/attendance/unassigned-punches${qs ? `?${qs}` : ""}`);
+  },
+  unassignedPunchesPaged: (params?: {
+    start_date?: string;
+    end_date?: string;
+    search?: string;
+    branch_name?: string;
+    department_name?: string;
+    category?: string;
+    actionable_only?: boolean;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const query = new URLSearchParams();
+    if (params?.start_date) query.set("start_date", params.start_date);
+    if (params?.end_date) query.set("end_date", params.end_date);
+    if (params?.search) query.set("search", params.search);
+    if (params?.branch_name) query.set("branch_name", params.branch_name);
+    if (params?.department_name) query.set("department_name", params.department_name);
+    if (params?.category) query.set("category", params.category);
+    if (params?.actionable_only) query.set("actionable_only", "true");
+    if (params?.page) query.set("page", String(params.page));
+    if (params?.page_size) query.set("page_size", String(params.page_size));
+    const qs = query.toString();
+    return request<PaginatedUnassignedPunches>(
+      `/api/v1/attendance/unassigned-punches/paged${qs ? `?${qs}` : ""}`,
+    );
+  },
+  attendanceAnomalies: (params?: {
+    start_date?: string;
+    end_date?: string;
+    search?: string;
+    branch_name?: string;
+    department_name?: string;
+    category?: string;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const query = new URLSearchParams();
+    if (params?.start_date) query.set("start_date", params.start_date);
+    if (params?.end_date) query.set("end_date", params.end_date);
+    if (params?.search) query.set("search", params.search);
+    if (params?.branch_name) query.set("branch_name", params.branch_name);
+    if (params?.department_name) query.set("department_name", params.department_name);
+    if (params?.category) query.set("category", params.category);
+    if (params?.page) query.set("page", String(params.page));
+    if (params?.page_size) query.set("page_size", String(params.page_size));
+    const qs = query.toString();
+    return request<PaginatedAnomalies>(`/api/v1/attendance/anomalies${qs ? `?${qs}` : ""}`);
+  },
   deviceFleet: () => request<DeviceFleetRow[]>("/api/v1/devices/fleet"),
-  dailyAttendance: (params?: { employee_id?: string; start_date?: string; end_date?: string }) => {
+  dailyAttendance: (params?: {
+    employee_id?: string;
+    start_date?: string;
+    end_date?: string;
+    anomalies_only?: boolean;
+  }) => {
     const query = new URLSearchParams();
     if (params?.employee_id) query.set("employee_id", params.employee_id);
     if (params?.start_date) query.set("start_date", params.start_date);
     if (params?.end_date) query.set("end_date", params.end_date);
+    if (params?.anomalies_only) query.set("anomalies_only", "true");
     const qs = query.toString();
     return request<DailyAttendanceRecord[]>(`/api/v1/attendance/daily${qs ? `?${qs}` : ""}`);
   },
