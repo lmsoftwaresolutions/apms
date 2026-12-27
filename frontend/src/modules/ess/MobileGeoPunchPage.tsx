@@ -41,6 +41,7 @@ export function MobileGeoPunchPage() {
 
   // Punch Action State
   const [submittingPunch, setSubmittingPunch] = useState<"IN" | "OUT" | null>(null);
+  const [submittingWfhPunch, setSubmittingWfhPunch] = useState<"IN" | "OUT" | null>(null);
   const [actionSuccess, setActionSuccess] = useState("");
   const [actionError, setActionError] = useState("");
 
@@ -140,6 +141,50 @@ export function MobileGeoPunchPage() {
       setActionError(err instanceof Error ? err.message : `Failed to record Punch ${direction}`);
     } finally {
       setSubmittingPunch(null);
+    }
+  }
+
+  const wfh = context?.wfh;
+  const isApprovedOnDuty = wfh?.today_approved_mode === "ON_DUTY";
+  const showRemoteCard = Boolean(wfh?.allow_wfh || isApprovedOnDuty);
+  const wfhNeedsLocation = Boolean(wfh?.require_location && !isApprovedOnDuty);
+  const wfhLocationReady = !wfhNeedsLocation || coords !== null;
+  const wfhCanPunch = Boolean(showRemoteCard && wfh?.can_auto_wfh_check_in && wfhLocationReady);
+
+  async function handleWfhPunch(direction: "IN" | "OUT") {
+    if (!showRemoteCard) {
+      setActionError("Work From Home is disabled for your policy.");
+      return;
+    }
+    if (wfhNeedsLocation && !coords) {
+      setActionError("Your policy requires sharing your location for WFH check-in/out. Please enable GPS and refresh.");
+      return;
+    }
+
+    setSubmittingWfhPunch(direction);
+    setActionSuccess("");
+    setActionError("");
+
+    try {
+      const res = await api.essWfhPunch({
+        punch_direction: direction,
+        latitude: coords?.latitude ?? null,
+        longitude: coords?.longitude ?? null,
+        accuracy_m: coords?.accuracy ?? null,
+      });
+      const timeFormatted = new Date(res.punch_time).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+      setActionSuccess(
+        `WFH Punch ${direction} recorded at ${timeFormatted} (${res.geofence_bypass_reason === "AUTO_WFH_QUOTA" ? "auto-approved using WFH quota" : "existing approved WFH/OD"}).`,
+      );
+      await loadContext();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : `Failed to record WFH Punch ${direction}`);
+    } finally {
+      setSubmittingWfhPunch(null);
     }
   }
 
@@ -334,6 +379,87 @@ export function MobileGeoPunchPage() {
         </p>
       </div>
 
+      {/* Separate Remote WFH Check-In / Check-Out Card */}
+      {showRemoteCard && wfh && (
+        <div className="card-panel" style={{ padding: "1.25rem", borderLeft: "4px solid var(--color-primary)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "0.5rem", marginBottom: "0.75rem" }}>
+            <div>
+              <h2 style={{ fontSize: "1rem", fontWeight: 600, margin: 0 }}>
+                Remote WFH Check-In / Check-Out
+              </h2>
+              <p style={{ margin: "0.2rem 0 0", fontSize: "0.82rem", color: "var(--text-muted)" }}>
+                Separate from office geofence punches. Uses WFH quota only when explicitly tapped.
+              </p>
+            </div>
+            {wfh.today_approved_mode ? (
+              <Badge variant="success">Active today: {wfh.today_approved_mode}</Badge>
+            ) : wfh.can_auto_wfh_check_in ? (
+              <Badge variant="info">Quota available</Badge>
+            ) : (
+              <Badge variant="warning">Approval required</Badge>
+            )}
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "0.75rem", marginBottom: "1rem" }}>
+            <div style={{ padding: "0.6rem 0.75rem", background: "var(--bg-subtle)", borderRadius: "6px", fontSize: "0.82rem" }}>
+              <div style={{ color: "var(--text-muted)", fontWeight: 600 }}>Weekly Quota</div>
+              <div style={{ fontWeight: 600, marginTop: "0.2rem" }}>
+                {wfh.weekly_used} / {wfh.weekly_quota ?? "∞"} days
+              </div>
+              <div style={{ color: "var(--text-muted)", fontSize: "0.72rem" }}>
+                {wfh.week_start} to {wfh.week_end} ({wfh.week_start_day})
+              </div>
+            </div>
+            <div style={{ padding: "0.6rem 0.75rem", background: "var(--bg-subtle)", borderRadius: "6px", fontSize: "0.82rem" }}>
+              <div style={{ color: "var(--text-muted)", fontWeight: 600 }}>Monthly Quota</div>
+              <div style={{ fontWeight: 600, marginTop: "0.2rem" }}>
+                {wfh.monthly_used} / {wfh.monthly_quota ?? "∞"} days
+              </div>
+              <div style={{ color: "var(--text-muted)", fontSize: "0.72rem" }}>
+                Location: {wfh.require_location ? "Required" : "Optional"}
+              </div>
+            </div>
+          </div>
+
+          {wfh.can_auto_wfh_check_in ? (
+            <>
+              {wfhNeedsLocation && !coords && (
+                <div style={{ marginBottom: "0.75rem", fontSize: "0.82rem", color: "var(--color-warning)" }}>
+                  Location is required by your policy for WFH check-in/out. Enable GPS permissions and click Refresh GPS to continue.
+                </div>
+              )}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "1rem" }}>
+              <Button
+                variant="primary"
+                size="md"
+                onClick={() => void handleWfhPunch("IN")}
+                disabled={submittingWfhPunch !== null || (wfhNeedsLocation && gpsLoading) || !wfhCanPunch}
+              >
+                <LogIn size={18} style={{ marginRight: "0.35rem" }} />
+                {submittingWfhPunch === "IN" ? "Checking In..." : "CHECK IN (WFH)"}
+              </Button>
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => void handleWfhPunch("OUT")}
+                disabled={submittingWfhPunch !== null || (wfhNeedsLocation && gpsLoading) || !wfhCanPunch}
+              >
+                <LogOut size={18} style={{ marginRight: "0.35rem" }} />
+                {submittingWfhPunch === "OUT" ? "Checking Out..." : "CHECK OUT (WFH)"}
+              </Button>
+              </div>
+            </>
+          ) : (
+            <div style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>
+              No approved WFH request exists for today and auto-approval quota is unavailable.{" "}
+              <Link to="/ess" style={{ color: "var(--color-primary)", fontWeight: 600 }}>
+                Request WFH approval from ESS →
+              </Link>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Today's Punches Feed Table */}
       <div className="card-panel" style={{ padding: "1.25rem" }}>
         <h2 style={{ fontSize: "1rem", fontWeight: 600, margin: "0 0 1rem 0", display: "flex", alignItems: "center", gap: "0.5rem" }}>
@@ -364,7 +490,13 @@ export function MobileGeoPunchPage() {
                 </tr>
               ) : (
                 context.today_punches.map((p) => {
-                  const meta = p.location_meta as { distance_m?: number; accuracy_m?: number; geofence_verified?: boolean } | undefined;
+                  const meta = p.location_meta as {
+                    distance_m?: number;
+                    accuracy_m?: number;
+                    geofence_verified?: boolean;
+                    work_mode?: string;
+                    geofence_bypass_reason?: string;
+                  } | undefined;
                   const punchDt = new Date(p.punch_time);
                   return (
                     <tr key={p.id}>
@@ -376,7 +508,14 @@ export function MobileGeoPunchPage() {
                           {p.punch_direction}
                         </Badge>
                       </td>
-                      <td><code>{p.source}</code></td>
+                      <td>
+                        <code>{p.source}</code>
+                        {meta?.work_mode === "WFH" ? (
+                          <div style={{ marginTop: "0.2rem" }}>
+                            <Badge variant="info">WFH</Badge>
+                          </div>
+                        ) : null}
+                      </td>
                       <td>
                         {meta?.distance_m != null ? (
                           <span>{meta.distance_m}m away (±{meta.accuracy_m || "?"}m)</span>
@@ -385,7 +524,9 @@ export function MobileGeoPunchPage() {
                         )}
                       </td>
                       <td>
-                        {meta?.geofence_verified ? (
+                        {meta?.work_mode === "WFH" || meta?.work_mode === "ON_DUTY" ? (
+                          <Badge variant="info">{meta.work_mode} ✓</Badge>
+                        ) : meta?.geofence_verified ? (
                           <Badge variant="success">VERIFIED ✓</Badge>
                         ) : meta?.distance_m != null ? (
                           <Badge variant="danger">OUTSIDE ZONE</Badge>

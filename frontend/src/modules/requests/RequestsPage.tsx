@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { api, LeaveRequestItem, LeaveType, RegularizationItem } from "../../api";
+import { api, LeaveRequestItem, LeaveType, RegularizationItem, WorkModeRequest } from "../../api";
 import { Badge } from "../../components/common/Badge";
 import { Button } from "../../components/common/Button";
 import { ConfirmModal } from "../../components/common/ConfirmModal";
@@ -9,7 +9,7 @@ import { Modal } from "../../components/common/Modal";
 import { useAuth } from "../../context/AuthContext";
 
 type Queue = "PENDING" | "APPROVED" | "REJECTED" | "ALL";
-type Kind = "leave" | "regularization";
+type Kind = "leave" | "regularization" | "work_mode";
 
 const PORTION_LABEL: Record<string, string> = {
   FULL: "Full day",
@@ -35,14 +35,17 @@ export function RequestsPage() {
   const { can } = useAuth();
   const canReviewLeave = can("leave.request.review");
   const canReviewRegularization = can("attendance.regularization.review");
+  const canReviewWorkMode = can("work_mode.request.review");
 
   const [queue, setQueue] = useState<Queue>("PENDING");
   const [leaveRows, setLeaveRows] = useState<LeaveRequestItem[]>([]);
   const [regularizationRows, setRegularizationRows] = useState<RegularizationItem[]>([]);
+  const [workModeRows, setWorkModeRows] = useState<WorkModeRequest[]>([]);
   const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
   const [loading, setLoading] = useState(true);
   const [leaveError, setLeaveError] = useState("");
   const [regularizationError, setRegularizationError] = useState("");
+  const [workModeError, setWorkModeError] = useState("");
   const [notice, setNotice] = useState("");
   const [noticeIsError, setNoticeIsError] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -54,10 +57,11 @@ export function RequestsPage() {
 
   async function load() {
     setLoading(true);
-    const [leaveResult, regularizationResult, typeResult] = await Promise.allSettled([
+    const [leaveResult, regularizationResult, typeResult, workModeResult] = await Promise.allSettled([
       api.leaveRequests(),
       api.regularizations(),
       api.leaveTypes(),
+      api.workModeRequests(),
     ]);
     if (leaveResult.status === "fulfilled") {
       setLeaveRows(leaveResult.value);
@@ -78,6 +82,17 @@ export function RequestsPage() {
       );
     }
     if (typeResult.status === "fulfilled") setLeaveTypes(typeResult.value);
+    if (workModeResult.status === "fulfilled") {
+      setWorkModeRows(workModeResult.value);
+      setWorkModeError("");
+    } else {
+      setWorkModeRows([]);
+      setWorkModeError(
+        workModeResult.reason instanceof Error
+          ? workModeResult.reason.message
+          : "Work mode requests could not be loaded",
+      );
+    }
     setLoading(false);
   }
 
@@ -93,6 +108,7 @@ export function RequestsPage() {
 
   const visibleLeave = leaveRows.filter((row) => queue === "ALL" || row.status === queue);
   const visibleRegularization = regularizationRows.filter((row) => queue === "ALL" || row.status === queue);
+  const visibleWorkMode = workModeRows.filter((row) => queue === "ALL" || row.status === queue);
 
   function person(code?: string, name?: string): string {
     if (code && name) return `${code} · ${name}`;
@@ -112,6 +128,12 @@ export function RequestsPage() {
           setNotice(
             `Leave saved. These dates have no roster shift, so attendance was not recalculated: ${result.skipped_dates.join(", ")}.`,
           );
+        }
+      } else if (kind === "work_mode") {
+        if (approve) {
+          await api.approveWorkModeRequest(id, comment);
+        } else {
+          await api.rejectWorkModeRequest(id, comment || "");
         }
       } else {
         await api.reviewRegularization(id, approve, comment);
@@ -307,6 +329,64 @@ export function RequestsPage() {
         )}
       </section>
 
+      <section className="card-panel" style={{ marginTop: "1rem" }}>
+        <div className="card-header" style={{ marginBottom: "0.75rem" }}>
+          <div>
+            <h3 className="card-title" style={{ margin: 0 }}>WFH & On-Duty requests</h3>
+            <p style={{ margin: "0.2rem 0 0", fontSize: "0.82rem", color: "var(--text-muted)" }}>
+              Requests beyond quota or with auto-approval disabled wait here for supervisor review.
+            </p>
+          </div>
+          <Badge variant="neutral">{visibleWorkMode.length}</Badge>
+        </div>
+        {workModeError ? (
+          <div className="alert alert-error">{workModeError}</div>
+        ) : visibleWorkMode.length === 0 ? (
+          <EmptyState title="No WFH / On-Duty requests" description="No work mode requests match the selected filter." />
+        ) : (
+          <div className="table-container">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th>Mode</th>
+                  <th>Date</th>
+                  <th>Session</th>
+                  <th>Reason</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleWorkMode.map((row) => (
+                  <tr key={row.id}>
+                    <td>{person(row.employee_code ?? undefined, row.employee_name ?? undefined)}</td>
+                    <td><Badge variant="info">{row.work_mode}</Badge></td>
+                    <td>{row.calendar_date}</td>
+                    <td>{PORTION_LABEL[row.session_target] ?? row.session_target}</td>
+                    <td>{row.reason}</td>
+                    <td>
+                      <Badge variant={statusVariant(row.status)}>
+                        {row.status}{row.is_auto_approved ? " (auto)" : ""}
+                      </Badge>
+                    </td>
+                    <td>
+                      {actions(
+                        "work_mode",
+                        row.id,
+                        row.status,
+                        `${row.work_mode} (${row.calendar_date})`,
+                        canReviewWorkMode,
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
       <ConfirmModal
         isOpen={approveTarget !== null}
         onClose={() => setApproveTarget(null)}
@@ -318,9 +398,11 @@ export function RequestsPage() {
         message={
           approveTarget?.kind === "leave"
             ? `Approve this leave for ${approveTarget.label}? Each covered day that has a roster shift is recalculated. Punches already recorded stay as they are. A day with no shift is approved and is not recalculated.`
-            : approveTarget
-              ? `Approve this regularization for ${approveTarget.label}? The requested punches are added and that day is recalculated. Punches already on the day stay as they are. If the day has no roster shift, nothing is saved and the request stays pending.`
-              : ""
+            : approveTarget?.kind === "work_mode"
+              ? `Approve this ${approveTarget.label} request? The day's attendance is recalculated when a roster shift exists.`
+              : approveTarget
+                ? `Approve this regularization for ${approveTarget.label}? The requested punches are added and that day is recalculated. Punches already on the day stay as they are. If the day has no roster shift, nothing is saved and the request stays pending.`
+                : ""
         }
         confirmText="Approve"
         confirmVariant="primary"

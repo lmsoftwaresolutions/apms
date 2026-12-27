@@ -23,6 +23,8 @@ class WorkModeOut(BaseModel):
     id: UUID
     tenant_id: UUID
     employee_id: UUID
+    employee_code: str | None = None
+    employee_name: str | None = None
     work_mode: str
     calendar_date: date
     session_target: str

@@ -77,6 +77,7 @@ async def test_wfh_auto_approval_quota(seeded_tenants: tuple[Tenant, Tenant]):
             PolicyCreate(
                 code=f"WFH_Q_{uuid4().hex[:6].upper()}",
                 name="Quota Two",
+                allow_wfh=True,
                 wfh_monthly_auto_quota=2,
                 wfh_auto_approval_enabled=True,
             ),
@@ -126,21 +127,29 @@ async def test_wfh_auto_approval_quota(seeded_tenants: tuple[Tenant, Tenant]):
         await session.commit()
         await set_tenant(session, tenant.id)
 
-        outside = await apply_work_mode(
+        outside_pol = await create_policy(
             session,
             tenant.id,
-            unlinked.id,
-            WorkModeApply(
-                work_mode="WFH",
-                calendar_date=date(2026, 11, 2),
-                session_target="FULL",
-                reason="No shift policy is attached",
+            PolicyCreate(
+                code=f"WFH_DIS_{uuid4().hex[:6].upper()}",
+                name="WFH Disabled Default",
+                late_arrival_allow_minutes=17,
             ),
         )
-        await session.commit()
-        await set_tenant(session, tenant.id)
-        assert outside.status == "PENDING"
-        assert outside.is_auto_approved is False
+        assert outside_pol.allow_wfh is False
+        with pytest.raises(ProblemError) as exc_disabled:
+            await apply_work_mode(
+                session,
+                tenant.id,
+                unlinked.id,
+                WorkModeApply(
+                    work_mode="WFH",
+                    calendar_date=date(2026, 11, 2),
+                    session_target="FULL",
+                    reason="No shift policy is attached",
+                ),
+            )
+        assert exc_disabled.value.status == 422
 
         # 1st WFH request -> auto-approved (0 used < 2)
         req1 = await apply_work_mode(
@@ -336,7 +345,7 @@ async def test_wfh_mode_gated_overtime(seeded_tenants: tuple[Tenant, Tenant]):
         await set_tenant(session, tenant.id)
         emp = await _create_test_employee(session, tenant.id)
 
-        # Policy A: allow_wfh_overtime = False (default)
+        # Policy A: allow_wfh = True, allow_wfh_overtime = False (default)
         pol_suppress = await create_policy(
             session,
             tenant.id,
@@ -344,11 +353,14 @@ async def test_wfh_mode_gated_overtime(seeded_tenants: tuple[Tenant, Tenant]):
                 code=f"WFH_NO_OT_{uuid4().hex[:6].upper()}",
                 name="WFH No OT Policy",
                 late_arrival_allow_minutes=5,
+                allow_wfh=True,
                 allow_wfh_overtime=False,
                 ot_minimum_minutes=30,
                 early_arrival_ignore_minutes=3,
             ),
         )
+        emp.policy_id = pol_suppress.id
+        await session.flush()
         # Policy B: allow_wfh_overtime = True
         pol_allow = await create_policy(
             session,
@@ -356,6 +368,7 @@ async def test_wfh_mode_gated_overtime(seeded_tenants: tuple[Tenant, Tenant]):
             PolicyCreate(
                 code=f"WFH_ALLOW_OT_{uuid4().hex[:6].upper()}",
                 name="WFH Allow OT Policy",
+                allow_wfh=True,
                 allow_wfh_overtime=True,
                 ot_minimum_minutes=30,
             ),
@@ -562,6 +575,18 @@ async def test_work_mode_rls_isolation(seeded_tenants: tuple[Tenant, Tenant]):
     async with SessionLocal() as session:
         await set_tenant(session, tenant_a.id)
         emp_a = await _create_test_employee(session, tenant_a.id)
+        pol_a = await create_policy(
+            session,
+            tenant_a.id,
+            PolicyCreate(
+                code=f"WFH_RLS_{uuid4().hex[:6].upper()}",
+                name="WFH RLS Policy",
+                allow_wfh=True,
+                late_arrival_allow_minutes=19,
+            ),
+        )
+        emp_a.policy_id = pol_a.id
+        await session.flush()
 
         req_a = await apply_work_mode(
             session,
@@ -614,11 +639,22 @@ async def test_ess_and_admin_api_endpoints():
         session.add(UserRole(id=uuid4(), tenant_id=tenant_a.id, user_id=user_id, role_id=emp_role.id))
         await session.flush()
 
+        pol_ess = await create_policy(
+            session,
+            tenant_a.id,
+            PolicyCreate(
+                code=f"WFH_ESS_{uuid4().hex[:6].upper()}",
+                name="WFH ESS Policy",
+                allow_wfh=True,
+                late_arrival_allow_minutes=21,
+            ),
+        )
         emp = Employee(
             id=uuid4(),
             tenant_id=tenant_a.id,
             branch_id=branch.id,
             user_id=user_id,
+            policy_id=pol_ess.id,
             employee_code=f"ESS_{uuid4().hex[:6].upper()}",
             full_name="ESS Test Employee",
             date_of_joining=date(2026, 1, 1),
@@ -716,12 +752,38 @@ def test_single_session_half_does_not_credit_a_full_day():
     )
     decision = evaluate_daily_rollup(
         pair_punches_for_shift(shift, []),
-        work_mode="WFH",
+        work_mode="ON_DUTY",
         session_target="FIRST_HALF",
     )
     assert decision.worked_minutes == 270
     assert decision.status == "HALF_DAY"
     assert decision.overtime_minutes == 0
+
+
+def test_wfh_requires_punches_even_for_half_day():
+    cal_date = date(2026, 11, 20)
+    shift = ShiftInstanceContract(
+        calendar_date=cal_date,
+        shift_type="FIXED",
+        sessions=[SessionWindow(1, time(9, 0), time(18, 0), 60, 120, 0.5, 0)],
+    )
+    decision = evaluate_daily_rollup(
+        pair_punches_for_shift(shift, []),
+        work_mode="WFH",
+        session_target="FIRST_HALF",
+    )
+    assert decision.worked_minutes == 0
+    assert decision.status == "ABSENT"
+
+
+def test_week_bounds_configurable_start_day():
+    from app.modules.work_modes.repository import week_bounds
+
+    # 2026-12-26 is a Saturday
+    sat = date(2026, 12, 26)
+    assert week_bounds(sat, "MONDAY") == (date(2026, 12, 21), date(2026, 12, 27))
+    assert week_bounds(sat, "SUNDAY") == (date(2026, 12, 20), date(2026, 12, 26))
+    assert week_bounds(sat, "SATURDAY") == (date(2026, 12, 26), date(2027, 1, 1))
 
 
 @pytest.mark.asyncio

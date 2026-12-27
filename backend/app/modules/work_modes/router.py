@@ -3,9 +3,11 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy import select
 
 from app.api.deps import CurrentUser, SessionDep, require_permission
 from app.core.errors import ProblemError
+from app.models.employee import Employee
 from app.modules.employees.repository import get_employee_by_user_id
 from app.modules.work_modes.schemas import WorkModeApply, WorkModeOut, WorkModeReview
 from app.modules.work_modes.service import apply_work_mode, list_requests, review_work_mode
@@ -66,7 +68,24 @@ async def get_requests(
         start_date=start_date,
         end_date=end_date,
     )
-    return [WorkModeOut.model_validate(r) for r in rows]
+    emp_ids = {r.employee_id for r in rows}
+    emp_map: dict[UUID, tuple[str, str]] = {}
+    if emp_ids:
+        emp_res = await session.execute(
+            select(Employee.id, Employee.employee_code, Employee.full_name).where(
+                Employee.tenant_id == current.tenant_id,
+                Employee.id.in_(emp_ids),
+            )
+        )
+        for emp_id, emp_code, full_name in emp_res.all():
+            emp_map[emp_id] = (emp_code, full_name)
+    out: list[WorkModeOut] = []
+    for r in rows:
+        item = WorkModeOut.model_validate(r)
+        if r.employee_id in emp_map:
+            item.employee_code, item.employee_name = emp_map[r.employee_id]
+        out.append(item)
+    return out
 
 
 @router.post("/requests/{request_id}/approve", response_model=WorkModeOut)

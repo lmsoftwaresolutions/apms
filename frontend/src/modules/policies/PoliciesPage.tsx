@@ -112,10 +112,14 @@ export function PoliciesPage() {
   const [scopeId, setScopeId] = useState("");
   const [overridePolicyId, setOverridePolicyId] = useState("");
   const [allowWfh, setAllowWfh] = useState<"" | "true" | "false">("");
+  const [wfhAutoApproval, setWfhAutoApproval] = useState<"" | "true" | "false">("");
+  const [wfhRequireLocation, setWfhRequireLocation] = useState<"" | "true" | "false">("");
   const [allowOvertime, setAllowOvertime] = useState<"" | "true" | "false">("");
   const [allowWfhOt, setAllowWfhOt] = useState<"" | "true" | "false">("");
   const [wfhOtApproval, setWfhOtApproval] = useState<"" | "true" | "false">("");
   const [otMode, setOtMode] = useState<"" | OtApprovalMode>("");
+  const [wfhWeeklyQuota, setWfhWeeklyQuota] = useState("");
+  const [weeklyQuotaMode, setWeeklyQuotaMode] = useState<"ABSOLUTE" | "ADDITIVE">("ABSOLUTE");
   const [wfhQuota, setWfhQuota] = useState("");
   const [quotaMode, setQuotaMode] = useState<"ABSOLUTE" | "ADDITIVE">("ABSOLUTE");
   const [overrideError, setOverrideError] = useState("");
@@ -286,10 +290,14 @@ export function PoliciesPage() {
     setScopeId(override?.scope_id ?? "");
     setOverridePolicyId(override?.policy_id ?? "");
     setAllowWfh(override ? triFromBool(override.allow_wfh) : "");
+    setWfhAutoApproval(override ? triFromBool(override.wfh_auto_approval_enabled) : "");
+    setWfhRequireLocation(override ? triFromBool(override.wfh_require_location) : "");
     setAllowOvertime(override ? triFromBool(override.allow_overtime) : "");
     setAllowWfhOt(override ? triFromBool(override.allow_wfh_overtime) : "");
     setWfhOtApproval(override ? triFromBool(override.wfh_ot_requires_approval) : "");
     setOtMode(override?.ot_approval_mode ?? "");
+    setWfhWeeklyQuota(override?.wfh_weekly_quota == null ? "" : String(override.wfh_weekly_quota));
+    setWeeklyQuotaMode(override?.wfh_weekly_quota_mode ?? "ABSOLUTE");
     setWfhQuota(override?.wfh_monthly_quota == null ? "" : String(override.wfh_monthly_quota));
     setQuotaMode(override?.wfh_quota_mode ?? "ABSOLUTE");
     setOverrideError("");
@@ -300,6 +308,11 @@ export function PoliciesPage() {
     event.preventDefault();
     if (!scopeId) {
       setOverrideError("Choose who this override applies to.");
+      return;
+    }
+    const weeklyQuota = wfhWeeklyQuota.trim();
+    if (weeklyQuota && (!Number.isInteger(Number(weeklyQuota)) || Number(weeklyQuota) < 0)) {
+      setOverrideError("Weekly work-from-home quota must be a whole number, or left blank.");
       return;
     }
     const quota = wfhQuota.trim();
@@ -313,10 +326,14 @@ export function PoliciesPage() {
       const payload = {
         policy_id: overridePolicyId || null,
         allow_wfh: toNullableBool(allowWfh),
+        wfh_auto_approval_enabled: toNullableBool(wfhAutoApproval),
+        wfh_require_location: toNullableBool(wfhRequireLocation),
         allow_overtime: toNullableBool(allowOvertime),
         allow_wfh_overtime: toNullableBool(allowWfhOt),
         wfh_ot_requires_approval: toNullableBool(wfhOtApproval),
         ot_approval_mode: otMode || null,
+        wfh_weekly_quota: weeklyQuota ? Number(weeklyQuota) : null,
+        wfh_weekly_quota_mode: weeklyQuotaMode,
         wfh_monthly_quota: quota ? Number(quota) : null,
         wfh_quota_mode: quotaMode,
         is_active: editingOverride ? editingOverride.is_active : true,
@@ -557,7 +574,27 @@ export function PoliciesPage() {
                     <td>{SCOPE_RANK[override.scope_type] ?? override.scope_type}</td>
                     <td>{scopeLabel(override)}</td>
                     <td>{override.policy_id ? policyName.get(override.policy_id) ?? "Linked policy" : "Employee policy"}</td>
-                    <td>{flagLabel(override.allow_wfh)}</td>
+                    <td>
+                      <div>{flagLabel(override.allow_wfh)}</div>
+                      <div style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.15rem" }}>
+                        {[
+                          override.wfh_auto_approval_enabled != null
+                            ? `Auto: ${override.wfh_auto_approval_enabled ? "On" : "Off"}`
+                            : null,
+                          override.wfh_weekly_quota != null
+                            ? `Wk: ${override.wfh_weekly_quota_mode === "ADDITIVE" ? "+" : ""}${override.wfh_weekly_quota}`
+                            : null,
+                          override.wfh_monthly_quota != null
+                            ? `Mo: ${override.wfh_quota_mode === "ADDITIVE" ? "+" : ""}${override.wfh_monthly_quota}`
+                            : null,
+                          override.wfh_require_location != null
+                            ? `GPS: ${override.wfh_require_location ? "Req" : "Opt"}`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || "—"}
+                      </div>
+                    </td>
                     <td>{flagLabel(override.allow_overtime)}</td>
                     <td>
                       <Badge variant={override.is_active ? "success" : "neutral"} size="sm">
@@ -614,8 +651,24 @@ export function PoliciesPage() {
                 <div>{preview.effective_allow_wfh ? "Allowed" : "Not allowed"}</div>
               </div>
               <div>
-                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>WFH quota</div>
+                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>WFH auto-approval</div>
+                <div>{preview.effective_wfh_auto_approval_enabled ? "Enabled" : "Off"}</div>
+              </div>
+              <div>
+                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>WFH weekly quota</div>
+                <div>
+                  {preview.effective_wfh_weekly_quota == null
+                    ? "None"
+                    : `${preview.effective_wfh_weekly_quota} / week (starts ${preview.effective_wfh_week_start_day})`}
+                </div>
+              </div>
+              <div>
+                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>WFH monthly quota</div>
                 <div>{preview.effective_wfh_quota == null ? "None" : `${preview.effective_wfh_quota} / month`}</div>
+              </div>
+              <div>
+                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>WFH location</div>
+                <div>{preview.effective_wfh_require_location ? "Required" : "Optional"}</div>
               </div>
               <div>
                 <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>Overtime</div>
@@ -738,6 +791,8 @@ export function PoliciesPage() {
               </select>
             </Field>
             <TriState label="Allow work from home" value={allowWfh} onChange={setAllowWfh} />
+            <TriState label="WFH auto-approval" value={wfhAutoApproval} onChange={setWfhAutoApproval} />
+            <TriState label="Require location for WFH punch" value={wfhRequireLocation} onChange={setWfhRequireLocation} />
             <TriState label="Allow overtime" value={allowOvertime} onChange={setAllowOvertime} />
             <TriState label="Allow WFH overtime" value={allowWfhOt} onChange={setAllowWfhOt} />
             <TriState label="WFH overtime needs approval" value={wfhOtApproval} onChange={setWfhOtApproval} />
@@ -750,6 +805,19 @@ export function PoliciesPage() {
                 <option value="WFH_ONLY">Work from home only</option>
                 <option value="THRESHOLD_BASED">Threshold based</option>
                 <option value="DISABLED">Disabled</option>
+              </select>
+            </Field>
+            <Field label="WFH weekly quota" help="Blank inherits the policy weekly quota.">
+              <input className="input" inputMode="numeric" value={wfhWeeklyQuota} onChange={(e) => setWfhWeeklyQuota(e.target.value)} />
+            </Field>
+            <Field label="Weekly quota mode">
+              <select
+                className="select"
+                value={weeklyQuotaMode}
+                onChange={(e) => setWeeklyQuotaMode(e.target.value as "ABSOLUTE" | "ADDITIVE")}
+              >
+                <option value="ABSOLUTE">Replace the policy quota</option>
+                <option value="ADDITIVE">Add to the policy quota</option>
               </select>
             </Field>
             <Field label="WFH monthly quota" help="Blank inherits the policy quota.">

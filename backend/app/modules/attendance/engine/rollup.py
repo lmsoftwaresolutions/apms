@@ -88,7 +88,8 @@ def evaluate_daily_rollup(
             explanation="Scheduled rest day",
         )
 
-    waived = session_target in {"FIRST_HALF", "SECOND_HALF", "BOTH"}
+    # WFH always requires remote check-in/out punches; only ON_DUTY or leave waives punches.
+    waived = work_mode != "WFH" and session_target in {"FIRST_HALF", "SECOND_HALF", "BOTH"}
     if waived:
         apply_session_waiver(pairing, session_target or "")
 
