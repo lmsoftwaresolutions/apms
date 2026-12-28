@@ -97,14 +97,14 @@ async def test_policy_crud_and_validation(seeded_tenants: tuple[Tenant, Tenant])
         assert updated.name == "Engineering Policy Updated"
         assert updated.late_arrival_allow_minutes == 20
 
-        # 7. Delete policy. The row stays so later audit reads can still resolve it.
+        # 7. Delete unused policy (hard delete). It should no longer exist.
         await delete_policy(session, tenant_a.id, pol_id)
         await session.commit()
         await set_tenant(session, tenant_a.id)
 
-        retired = await get_policy(session, tenant_a.id, pol_id)
-        assert retired.is_active is False
-        assert retired.deleted_at is not None
+        with pytest.raises(ProblemError) as exc_info:
+            await get_policy(session, tenant_a.id, pol_id)
+        assert exc_info.value.status == 404
 
 
 @pytest.mark.asyncio
@@ -162,12 +162,14 @@ async def test_shift_template_linkage_and_delete_protection(seeded_tenants: tupl
         await set_tenant(session, tenant_a.id)
         assert emp.policy_id == pol_id
 
-        # A linked policy can be retired. The employee link and the policy row stay.
-        await delete_policy(session, tenant_a.id, pol_id)
-        await session.commit()
+        # A linked policy cannot be deleted (409). The employee link and the policy row stay.
+        with pytest.raises(ProblemError) as exc_del:
+            await delete_policy(session, tenant_a.id, pol_id)
+        assert exc_del.value.status == 409
+        await session.rollback()
         await set_tenant(session, tenant_a.id)
-        retired = await get_policy(session, tenant_a.id, pol_id)
-        assert retired.deleted_at is not None
+        still_there = await get_policy(session, tenant_a.id, pol_id)
+        assert still_there.id == pol_id
         linked = await session.get(Employee, emp.id)
         assert linked is not None
         assert linked.policy_id == pol_id

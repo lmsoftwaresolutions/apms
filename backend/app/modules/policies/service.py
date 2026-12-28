@@ -1,14 +1,8 @@
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
-
-IST = ZoneInfo("Asia/Kolkata")
-EPOCH_POLICY_DATE = date(2000, 1, 1)
-
-
-def _today_ist() -> date:
-    return datetime.now(IST).date()
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,7 +15,6 @@ from app.models.policy import (
     PolicyVersion,
 )
 from app.modules.policies.duplicates import RULE_FIELDS, duplicate_policy_groups, rule_signature
-from app.modules.policies.schemas import PolicyDuplicateGroup
 from app.modules.policies.repository import (
     count_employees_using_policy,
     count_overrides_using_policy,
@@ -30,7 +23,6 @@ from app.modules.policies.repository import (
     get_override as repo_get_override,
     get_override_by_scope as repo_get_override_by_scope,
     get_policy as repo_get_policy,
-    get_policy_assignment_for_date,
     get_policy_by_code,
     get_policy_version_for_date,
     insert_override as repo_insert_override,
@@ -43,10 +35,18 @@ from app.modules.policies.repository import (
 from app.modules.policies.schemas import (
     EffectivePolicyConfig,
     PolicyCreate,
+    PolicyDuplicateGroup,
     PolicyOverrideCreate,
     PolicyOverrideUpdate,
     PolicyUpdate,
 )
+
+IST = ZoneInfo("Asia/Kolkata")
+EPOCH_POLICY_DATE = date(2000, 1, 1)
+
+
+def _today_ist() -> date:
+    return datetime.now(IST).date()
 
 
 def _copy_rule_fields(source: object, target: object) -> None:
@@ -91,7 +91,7 @@ async def resolve_policy_snapshot_for_date(
 
 
 def _close_overlapping_ranges(
-    existing_rows: list[object],
+    existing_rows: Sequence[object],
     new_effective_from: date,
 ) -> date | None:
     """Apply overlap enforcement in-place.
