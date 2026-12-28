@@ -1,8 +1,14 @@
+from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
+import pytest
+
+from app.core.errors import ProblemError
 from app.modules.branches.geofence import geofence_applies
 from app.modules.policies.duplicates import duplicate_policy_groups, rule_signature
+from app.modules.policies.service import _reject_duplicate_rules
 
 
 def _policy(**overrides: object) -> SimpleNamespace:
@@ -11,6 +17,7 @@ def _policy(**overrides: object) -> SimpleNamespace:
         "code": "A",
         "name": "Alpha",
         "is_active": True,
+        "deleted_at": None,
         "late_arrival_allow_minutes": 0,
         "early_departure_allow_minutes": 0,
         "early_arrival_ignore_minutes": 0,
@@ -75,3 +82,42 @@ def test_geofence_selection_limits_who_must_be_inside() -> None:
     assert geofence_applies(branch, chosen) is True
     assert geofence_applies(branch, in_department) is True
     assert geofence_applies(branch, outsider) is False
+
+
+@pytest.mark.asyncio
+async def test_reject_duplicate_rules_ignores_deleted_and_inactive_policies() -> None:
+    tenant_id = uuid4()
+    candidate = _policy(code="NEW")
+    deleted = _policy(code="OLD_DEL", is_active=False, deleted_at=datetime.now(UTC))
+    inactive = _policy(code="OLD_OFF", is_active=False)
+
+    with patch(
+        "app.modules.policies.service.repo_list_policies",
+        new=AsyncMock(return_value=[deleted, inactive]),
+    ):
+        await _reject_duplicate_rules(object(), tenant_id, candidate)
+
+    # An inactive/deleted candidate is also allowed to share rules with an active policy.
+    deactivated = _policy(code="OFF", is_active=False)
+    active = _policy(code="ACT", is_active=True)
+    with patch(
+        "app.modules.policies.service.repo_list_policies",
+        new=AsyncMock(return_value=[active]),
+    ):
+        await _reject_duplicate_rules(object(), tenant_id, deactivated)
+
+
+@pytest.mark.asyncio
+async def test_reject_duplicate_rules_blocks_second_active_copy() -> None:
+    tenant_id = uuid4()
+    candidate = _policy(code="COPY")
+    existing = _policy(code="ORIG", is_active=True, deleted_at=None)
+
+    with patch(
+        "app.modules.policies.service.repo_list_policies",
+        new=AsyncMock(return_value=[existing]),
+    ):
+        with pytest.raises(ProblemError) as exc_info:
+            await _reject_duplicate_rules(object(), tenant_id, candidate)
+    assert exc_info.value.status == 409
+    assert "ORIG" in exc_info.value.detail

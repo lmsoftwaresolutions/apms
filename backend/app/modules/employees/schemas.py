@@ -51,6 +51,8 @@ class EmployeeCreate(BaseModel):
     designation_id: UUID | None = None
     user_id: UUID | None = None
     policy_id: UUID | None = None
+    policy_effective_from: date | None = None
+    policy_reason: str | None = None
     designation: str | None = Field(default=None, max_length=200)
     date_of_joining: date
     date_of_birth: date | None = None
@@ -87,6 +89,8 @@ class EmployeeUpdate(BaseModel):
     designation_id: UUID | None = None
     user_id: UUID | None = None
     policy_id: UUID | None = None
+    policy_effective_from: date | None = None
+    policy_reason: str | None = None
     designation: str | None = Field(default=None, max_length=200)
     date_of_joining: date | None = None
     date_of_birth: date | None = None
@@ -167,6 +171,8 @@ class PortalAccessOut(BaseModel):
 
 class BulkAssignPolicyRequest(BaseModel):
     policy_id: UUID
+    effective_from: date | None = None
+    reason: str | None = None
     employee_ids: list[UUID] | None = None
     branch_ids: list[UUID] | None = None
     department_ids: list[UUID] | None = None

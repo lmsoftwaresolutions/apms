@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Annotated
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from app.modules.policies.schemas import (
     PolicyOverrideOut,
     PolicyOverrideUpdate,
     PolicyUpdate,
+    PolicyVersionOut,
 )
 from app.modules.policies.service import (
     create_override,
@@ -25,6 +27,7 @@ from app.modules.policies.service import (
     list_overrides,
     list_policies,
     list_policy_duplicate_groups,
+    list_versions,
     update_override,
     update_policy,
 )
@@ -38,8 +41,16 @@ async def list_policies_endpoint(
     current: Annotated[CurrentUser, Depends(require_permission("policy.master.read"))],
     is_active: Annotated[bool | None, Query()] = None,
 ) -> list[PolicyOut]:
+    from app.modules.policies.repository import list_policy_ids_with_history
+
     rows = await list_policies(session, current.tenant_id, is_active=is_active)
-    return [PolicyOut.model_validate(row) for row in rows]
+    used_ids = await list_policy_ids_with_history(session, current.tenant_id)
+    outs: list[PolicyOut] = []
+    for row in rows:
+        out = PolicyOut.model_validate(row)
+        out.has_assignment_history = row.id in used_ids
+        outs.append(out)
+    return outs
 
 
 @router.post("", response_model=PolicyOut, status_code=status.HTTP_201_CREATED)
@@ -49,7 +60,9 @@ async def create_policy_endpoint(
     data: PolicyCreate,
     idempotency_key: IdempotencyDep = None,
 ) -> PolicyOut:
-    return PolicyOut.model_validate(await create_policy(session, current.tenant_id, data))
+    return PolicyOut.model_validate(
+        await create_policy(session, current.tenant_id, data, actor_user_id=current.user.id)
+    )
 
 
 @router.post("/overrides", response_model=PolicyOverrideOut, status_code=status.HTTP_201_CREATED)
@@ -77,8 +90,9 @@ async def list_policy_duplicates_endpoint(
     session: SessionDep,
     current: Annotated[CurrentUser, Depends(require_permission("policy.master.read"))],
 ) -> list[PolicyDuplicateGroup]:
-    rows = await list_policies(session, current.tenant_id)
-    return list_policy_duplicate_groups(rows)
+    rows = await list_policies(session, current.tenant_id, is_active=True)
+    active_rows = [row for row in rows if row.deleted_at is None]
+    return list_policy_duplicate_groups(active_rows)
 
 
 @router.get("/effective-config", response_model=EffectivePolicyConfig)
@@ -86,8 +100,9 @@ async def preview_effective_config_endpoint(
     session: SessionDep,
     current: Annotated[CurrentUser, Depends(require_permission("policy_override:read", "policy.override.read", "policy.master.read"))],
     employee_id: Annotated[UUID, Query()],
+    as_of_date: Annotated[date | None, Query()] = None,
 ) -> EffectivePolicyConfig:
-    return await get_effective_config(session, current.tenant_id, employee_id)
+    return await get_effective_config(session, current.tenant_id, employee_id, as_of_date=as_of_date)
 
 
 @router.get("/overrides/{override_id}", response_model=PolicyOverrideOut)
@@ -120,6 +135,16 @@ async def delete_override_endpoint(
     await delete_override(session, current.tenant_id, override_id)
 
 
+@router.get("/{policy_id}/versions", response_model=list[PolicyVersionOut])
+async def list_policy_versions_endpoint(
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("policy.master.read"))],
+    policy_id: UUID,
+) -> list[PolicyVersionOut]:
+    rows = await list_versions(session, current.tenant_id, policy_id)
+    return [PolicyVersionOut.model_validate(row) for row in rows]
+
+
 @router.get("/{policy_id}", response_model=PolicyOut)
 async def get_policy_endpoint(
     session: SessionDep,
@@ -136,7 +161,9 @@ async def update_policy_endpoint(
     policy_id: UUID,
     data: PolicyUpdate,
 ) -> PolicyOut:
-    return PolicyOut.model_validate(await update_policy(session, current.tenant_id, policy_id, data))
+    return PolicyOut.model_validate(
+        await update_policy(session, current.tenant_id, policy_id, data, actor_user_id=current.user.id)
+    )
 
 
 @router.delete("/{policy_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -231,6 +231,19 @@ async def create_employee(
             "An employee with this code or linked user already exists in this tenant.",
         ) from exc
 
+    if payload.policy_id is not None:
+        from app.modules.policies.service import assign_policy_with_effective_date
+
+        await assign_policy_with_effective_date(
+            session,
+            tenant_id,
+            emp,
+            payload.policy_id,
+            effective_from=payload.policy_effective_from or payload.date_of_joining,
+            reason=payload.policy_reason or "Initial assignment on employee creation",
+            actor_user_id=actor_user_id,
+        )
+
     if payload.biometric_consent:
         await insert_consent_event(session, tenant_id, emp.id, "GRANTED", actor_user_id)
 
@@ -320,7 +333,20 @@ async def update_employee(
     if "user_id" in payload.model_fields_set:
         emp.user_id = payload.user_id
     if "policy_id" in payload.model_fields_set:
-        emp.policy_id = payload.policy_id
+        if payload.policy_id is not None:
+            from app.modules.policies.service import assign_policy_with_effective_date
+
+            await assign_policy_with_effective_date(
+                session,
+                tenant_id,
+                emp,
+                payload.policy_id,
+                effective_from=payload.policy_effective_from,
+                reason=payload.policy_reason,
+                actor_user_id=actor_user_id,
+            )
+        else:
+            emp.policy_id = None
 
     if payload.full_name is not None:
         emp.full_name = payload.full_name.strip()
@@ -530,7 +556,7 @@ async def bulk_assign_policy(
     payload: BulkAssignPolicyRequest,
     actor_user_id: UUID | None = None,
 ) -> int:
-    """Assign a policy to multiple employees. Returns count of updated employees."""
+    """Assign a policy to multiple employees with effective date & overlap enforcement."""
     await _require_policy(session, tenant_id, payload.policy_id)
 
     employee_ids = await emp_repo.list_active_employee_ids(
@@ -545,18 +571,25 @@ async def bulk_assign_policy(
     if not employee_ids:
         return 0
 
-    from sqlalchemy import update
+    from app.modules.policies.service import assign_policy_with_effective_date
 
-    stmt = (
-        update(Employee)
-        .where(Employee.tenant_id == tenant_id, Employee.id.in_(list(employee_ids)))
-        .values(policy_id=payload.policy_id, updated_at=datetime.now(UTC))
-        .execution_options(synchronize_session="fetch")
+    stmt = select(Employee).where(
+        Employee.tenant_id == tenant_id,
+        Employee.id.in_(list(employee_ids)),
     )
-    await session.execute(stmt)
-    await session.flush()
+    employees = list((await session.scalars(stmt)).all())
+    for emp in employees:
+        await assign_policy_with_effective_date(
+            session,
+            tenant_id,
+            emp,
+            payload.policy_id,
+            effective_from=payload.effective_from,
+            reason=payload.reason,
+            actor_user_id=actor_user_id,
+        )
 
-    return len(employee_ids)
+    return len(employees)
 
 
 def _generate_temp_password() -> str:
@@ -1077,6 +1110,18 @@ async def _create_employee_record(
         updated_at=now,
     )
     await emp_repo.insert_employee(session, emp)
+    if payload.policy_id is not None:
+        from app.modules.policies.service import assign_policy_with_effective_date
+
+        await assign_policy_with_effective_date(
+            session,
+            tenant_id,
+            emp,
+            payload.policy_id,
+            effective_from=payload.policy_effective_from or payload.date_of_joining,
+            reason=payload.policy_reason or "Initial assignment on import",
+            actor_user_id=actor_user_id,
+        )
     if payload.biometric_consent:
         await insert_consent_event(session, tenant_id, emp.id, "GRANTED", actor_user_id)
     return emp

@@ -230,12 +230,12 @@ async def test_wfh_additive_quota_increases_allowance(seeded_tenants: tuple[Tena
                 wfh_quota_mode="ADDITIVE",
             ),
         )
-        await session.commit()
-        await set_tenant(session, tenant.id)
+        await session.flush()
 
         eff = await resolve_effective_policy(session, tenant.id, emp.id, base_policy=base_pol)
         assert eff.wfh_monthly_auto_quota == 8
         assert "EMPLOYEE(+4)" in eff.sources["wfh_monthly_quota"]
+        await session.rollback()
 
 
 @pytest.mark.asyncio

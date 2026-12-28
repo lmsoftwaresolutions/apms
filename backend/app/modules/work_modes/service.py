@@ -82,16 +82,30 @@ async def resolve_employee_policy(
     calendar_date: date,
 ) -> PolicyMaster | None:
     from app.modules.employees.repository import get_employee_by_id
-    from app.modules.policies.repository import get_policy
+    from app.modules.policies.repository import (
+        get_policy,
+        get_policy_assignment_for_date,
+    )
+    from app.modules.policies.service import resolve_policy_snapshot_for_date
 
-    # Base policy now comes from employee's policy_id (active policy)
-    employee = await get_employee_by_id(session, tenant_id, employee_id)
-    if employee is not None and employee.policy_id is not None:
-        policy = await get_policy(session, tenant_id, employee.policy_id)
-        if policy is not None and policy.is_active:
-            return policy
+    # 1. Prefer effective-dated assignment for calendar_date
+    assignment = await get_policy_assignment_for_date(session, tenant_id, employee_id, calendar_date)
+    policy_id = assignment.policy_id if assignment is not None else None
 
-    return None
+    # 2. Fallback to employee.policy_id if no assignment covers calendar_date
+    if policy_id is None:
+        employee = await get_employee_by_id(session, tenant_id, employee_id)
+        if employee is not None:
+            policy_id = employee.policy_id
+
+    if policy_id is None:
+        return None
+
+    policy = await get_policy(session, tenant_id, policy_id)
+    if policy is None or not policy.is_active or policy.deleted_at is not None:
+        return None
+
+    return await resolve_policy_snapshot_for_date(session, tenant_id, policy, calendar_date)  # type: ignore[return-value]
 
 
 async def get_wfh_quota_summary(

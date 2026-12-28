@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { Pencil, Plus, Search, SlidersHorizontal, Trash2, Users } from "lucide-react";
+import { History, Pencil, Plus, Search, SlidersHorizontal, Trash2, Users } from "lucide-react";
 import {
   api,
   AttendancePolicy,
@@ -21,7 +21,9 @@ import { LoadingRow } from "../../components/common/Spinner";
 import { Modal } from "../../components/common/Modal";
 import { useAuth } from "../../context/AuthContext";
 import { PolicyFormModal } from "./PolicyFormModal";
+import { PolicyVersionHistoryModal } from "./PolicyVersionHistoryModal";
 import { BulkAssignPolicyModal } from "../employees/BulkAssignPolicyModal";
+import { EmployeePolicyHistoryModal } from "../employees/EmployeePolicyHistoryModal";
 
 const SCOPE_RANK: Record<PolicyScopeType, string> = {
   EMPLOYEE: "1 · Employee",
@@ -89,10 +91,12 @@ export function PoliciesPage() {
   const [policyEmployeesOpen, setPolicyEmployeesOpen] = useState(false);
   const [selectedPolicy, setSelectedPolicy] = useState<AttendancePolicy | null>(null);
   const [policyEmployeeSearch, setPolicyEmployeeSearch] = useState("");
+  const [historyPolicy, setHistoryPolicy] = useState<AttendancePolicy | null>(null);
+  const [historyEmployee, setHistoryEmployee] = useState<Employee | null>(null);
   const [isBulkAssignOpen, setIsBulkAssignOpen] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ACTIVE");
   const [editing, setEditing] = useState<AttendancePolicy | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [deactivateTarget, setDeactivateTarget] = useState<AttendancePolicy | null>(null);
@@ -105,6 +109,13 @@ export function PoliciesPage() {
   const [removeOverrideTarget, setRemoveOverrideTarget] = useState<PolicyOverride | null>(null);
   const [removeOverrideSaving, setRemoveOverrideSaving] = useState(false);
   const [previewEmployeeId, setPreviewEmployeeId] = useState("");
+  const [previewDate, setPreviewDate] = useState(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  });
   const [preview, setPreview] = useState<EffectivePolicy | null>(null);
   const [previewError, setPreviewError] = useState("");
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -165,8 +176,9 @@ export function PoliciesPage() {
   }, []);
 
   const filtered = policies.filter((policy) => {
-    if (statusFilter === "ACTIVE" && !policy.is_active) return false;
-    if (statusFilter === "INACTIVE" && policy.is_active) return false;
+    const isDeleted = policy.deleted_at != null;
+    if (statusFilter === "ACTIVE" && (!policy.is_active || isDeleted)) return false;
+    if (statusFilter === "INACTIVE" && (policy.is_active || isDeleted)) return false;
     if (search.trim()) {
       const query = search.trim().toLowerCase();
       if (!policy.code.toLowerCase().includes(query) && !policy.name.toLowerCase().includes(query)) return false;
@@ -400,7 +412,7 @@ export function PoliciesPage() {
     setPreviewLoading(true);
     setPreviewError("");
     try {
-      setPreview(await api.effectivePolicy(previewEmployeeId));
+      setPreview(await api.effectivePolicy(previewEmployeeId, previewDate || undefined));
     } catch (err) {
       setPreview(null);
       setPreviewError(err instanceof Error ? err.message : "Could not resolve the policy");
@@ -427,7 +439,7 @@ export function PoliciesPage() {
 
       {duplicateGroups.length > 0 ? (
         <div className="alert alert-error" style={{ marginBottom: "1rem" }}>
-          Duplicate rules: {duplicateGroups.map((group) => group.codes.join(" and ")).join("; ")}. Keep one policy and assign employees to it.
+          Duplicate rules: {duplicateGroups.map((group) => group.codes.join(", ")).join("; ")}. Keep one policy and assign employees to it.
         </div>
       ) : null}
 
@@ -458,9 +470,9 @@ export function PoliciesPage() {
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as "ALL" | "ACTIVE" | "INACTIVE")}
         >
-          <option value="ALL">All statuses</option>
           <option value="ACTIVE">Active</option>
           <option value="INACTIVE">Inactive</option>
+          <option value="ALL">All statuses</option>
         </select>
       </div>
 
@@ -509,23 +521,49 @@ export function PoliciesPage() {
                   </td>
                   <td>
                     <div style={{ display: "flex", gap: "0.35rem", justifyContent: "flex-end" }}>
-                      {canUpdate ? (
+                      <Button variant="ghost" icon={<History size={14} />} onClick={() => setHistoryPolicy(policy)}>
+                        History
+                      </Button>
+                      {canUpdate && policy.deleted_at == null ? (
                         <Button variant="secondary" icon={<Pencil size={14} />} onClick={() => openEdit(policy)}>
                           Edit
                         </Button>
                       ) : null}
-                      {canUpdate && policy.is_active ? (
-                        <Button variant="secondary" onClick={() => setDeactivateTarget(policy)}>
+                      {canUpdate && policy.is_active && policy.deleted_at == null ? (
+                        <Button
+                          variant="secondary"
+                          disabled={(employeesByPolicy.get(policy.id) ?? []).length > 0}
+                          title={
+                            (employeesByPolicy.get(policy.id) ?? []).length > 0
+                              ? "Reassign assigned employees before deactivating this policy."
+                              : undefined
+                          }
+                          onClick={() => setDeactivateTarget(policy)}
+                        >
                           Deactivate
                         </Button>
                       ) : null}
                       {canUpdate && !policy.is_active ? (
                         <Button variant="secondary" onClick={() => void activate(policy)}>
-                          Activate
+                          {policy.deleted_at != null ? "Restore" : "Activate"}
                         </Button>
                       ) : null}
                       {canDelete && policy.deleted_at == null ? (
-                        <Button variant="secondary" icon={<Trash2 size={14} />} onClick={() => setDeleteTarget(policy)}>
+                        <Button
+                          variant="secondary"
+                          icon={<Trash2 size={14} />}
+                          disabled={
+                            Boolean(policy.has_assignment_history) ||
+                            (employeesByPolicy.get(policy.id) ?? []).length > 0
+                          }
+                          title={
+                            Boolean(policy.has_assignment_history) ||
+                            (employeesByPolicy.get(policy.id) ?? []).length > 0
+                              ? "Cannot delete a policy that has been assigned to employees. Deactivate it after reassigning instead."
+                              : undefined
+                          }
+                          onClick={() => setDeleteTarget(policy)}
+                        >
                           Delete
                         </Button>
                       ) : null}
@@ -639,6 +677,14 @@ export function PoliciesPage() {
                 ))}
               </select>
             </Field>
+            <Field label="As of date">
+              <input
+                type="date"
+                className="input"
+                value={previewDate}
+                onChange={(e) => setPreviewDate(e.target.value)}
+              />
+            </Field>
             <Button type="button" variant="secondary" loading={previewLoading} onClick={() => void showPreview()}>
               Show resolved rules
             </Button>
@@ -646,6 +692,14 @@ export function PoliciesPage() {
           {previewError ? <div className="alert alert-error">{previewError}</div> : null}
           {preview ? (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "0.75rem" }}>
+              <div>
+                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>Policy version</div>
+                <div>
+                  {preview.policy_version_number != null
+                    ? `v${preview.policy_version_number}${preview.policy_effective_from ? ` (from ${preview.policy_effective_from})` : ""}`
+                    : "—"}
+                </div>
+              </div>
               <div>
                 <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>Work from home</div>
                 <div>{preview.effective_allow_wfh ? "Allowed" : "Not allowed"}</div>
@@ -711,7 +765,7 @@ export function PoliciesPage() {
         title="Delete policy"
         message={
           deleteTarget
-            ? `${deleteTarget.name} stays in the database. Employees who use it keep that link, and attendance audit records keep pointing at it. It will not decide new attendance days until you activate it again.`
+            ? `Delete ${deleteTarget.name}? Only unused policies with no employee assignment history can be deleted.`
             : ""
         }
         confirmText="Delete"
@@ -922,6 +976,17 @@ export function PoliciesPage() {
                     {branchName.get(emp.branch_id) ?? "—"} /
                     {emp.department_id ? departmentName.get(emp.department_id) ?? "—" : "—"}
                   </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<History size={13} />}
+                    onClick={() => {
+                      setPolicyEmployeesOpen(false);
+                      setHistoryEmployee(emp);
+                    }}
+                  >
+                    History
+                  </Button>
                 </div>
               ))}
             </>
@@ -939,6 +1004,21 @@ export function PoliciesPage() {
         departments={departments}
         designations={designations}
         policies={policies}
+      />
+
+      <PolicyVersionHistoryModal
+        isOpen={historyPolicy !== null}
+        policy={historyPolicy}
+        onClose={() => setHistoryPolicy(null)}
+      />
+
+      <EmployeePolicyHistoryModal
+        isOpen={historyEmployee !== null}
+        employee={historyEmployee}
+        onClose={() => {
+          setHistoryEmployee(null);
+          if (selectedPolicy) setPolicyEmployeesOpen(true);
+        }}
       />
     </div>
   );

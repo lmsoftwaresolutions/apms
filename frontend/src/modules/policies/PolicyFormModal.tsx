@@ -6,6 +6,7 @@ import {
   LatePenaltyAction,
   LeaveType,
   OtApprovalMode,
+  PolicyVersion,
   PolicyWriteInput,
 } from "../../api";
 import { Button } from "../../components/common/Button";
@@ -244,6 +245,14 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+function todayLocalDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 export function PolicyFormModal({
   isOpen,
   policy,
@@ -256,15 +265,28 @@ export function PolicyFormModal({
   onSaved: () => Promise<void>;
 }) {
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+  const [effectiveFrom, setEffectiveFrom] = useState(todayLocalDate);
+  const [changeReason, setChangeReason] = useState("");
   const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
+  const [scheduledVersions, setScheduledVersions] = useState<PolicyVersion[]>([]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
     setError("");
+    const today = todayLocalDate();
+    setEffectiveFrom(today);
+    setChangeReason("");
+    setScheduledVersions([]);
     setDraft(policy ? fromPolicy(policy) : EMPTY_DRAFT);
     void api.leaveTypes().then(setLeaveTypes).catch(() => setLeaveTypes([]));
+    if (policy) {
+      void api
+        .policyVersions(policy.id)
+        .then((rows) => setScheduledVersions(rows.filter((v) => v.effective_from > today)))
+        .catch(() => setScheduledVersions([]));
+    }
   }, [isOpen, policy]);
 
   function set<K extends keyof Draft>(key: K, value: Draft[K]) {
@@ -277,8 +299,15 @@ export function PolicyFormModal({
     setError("");
     try {
       const payload = buildPayload(draft, policy === null);
-      if (policy) await api.updatePolicy(policy.id, payload);
-      else await api.createPolicy(payload);
+      if (policy) {
+        await api.updatePolicy(policy.id, {
+          ...payload,
+          effective_from: effectiveFrom || undefined,
+          change_reason: changeReason.trim() || undefined,
+        });
+      } else {
+        await api.createPolicy(payload);
+      }
       await onSaved();
       onClose();
     } catch (err) {
@@ -308,6 +337,49 @@ export function PolicyFormModal({
     >
       <form id="policy-form" onSubmit={handleSubmit} style={{ display: "grid", gap: "1.25rem" }}>
         {error ? <div className="alert alert-error">{error}</div> : null}
+        {policy && scheduledVersions.length > 0 ? (
+          <div
+            style={{
+              padding: "0.7rem 0.9rem",
+              borderRadius: "0.5rem",
+              border: "1px solid var(--border-default)",
+              background: "var(--bg-active)",
+              fontSize: "0.85rem",
+              color: "var(--text-primary)",
+            }}
+          >
+            Scheduled future version
+            {scheduledVersions.length > 1 ? "s" : ""}:{" "}
+            {scheduledVersions
+              .map((v) => `v${v.version_number} (from ${v.effective_from})`)
+              .join(", ")}
+            . The form below shows today&apos;s active rules.
+          </div>
+        ) : null}
+        {policy ? (
+          <Section title="Version effective date">
+            <Field label="Effective from" required>
+              <input
+                type="date"
+                className="input"
+                value={effectiveFrom}
+                onChange={(e) => setEffectiveFrom(e.target.value)}
+                required
+              />
+            </Field>
+            <Field label="Change reason">
+              <input
+                className="input"
+                placeholder="Optional note for version history"
+                value={changeReason}
+                onChange={(e) => setChangeReason(e.target.value)}
+              />
+            </Field>
+            <div style={{ gridColumn: "1 / -1", fontSize: "0.8rem", color: "var(--text-muted)" }}>
+              Rule changes create a new version starting on this date; the previous version closes the day before. For past dates, recalculate attendance manually.
+            </div>
+          </Section>
+        ) : null}
         <Section title="Identity">
           <Field label="Code" required>
             <input
@@ -391,6 +463,23 @@ export function PolicyFormModal({
           </Field>
         </Section>
         <Section title="Overtime and comp-off">
+          {draft.allowOvertime &&
+          !(Number(draft.otMultiplier) > 0) &&
+          !(Number(draft.extraAmount) > 0 && draft.extraUnit) ? (
+            <div
+              style={{
+                gridColumn: "1 / -1",
+                padding: "0.65rem 0.85rem",
+                borderRadius: "0.5rem",
+                border: "1px solid var(--border-default)",
+                background: "var(--bg-active)",
+                fontSize: "0.82rem",
+                color: "var(--text-primary)",
+              }}
+            >
+              No overtime pay rate is set — extra hours will still show on attendance records, but no overtime approval request will be created until you set a multiplier or an extra-hours amount with a unit.
+            </div>
+          ) : null}
           <Field label="Minimum overtime (minutes)" help="Blank uses 30 minutes, the existing policy default.">
             <input className="input" inputMode="numeric" value={draft.otMinimum} onChange={(e) => set("otMinimum", e.target.value)} />
           </Field>

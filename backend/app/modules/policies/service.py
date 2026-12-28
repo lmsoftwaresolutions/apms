@@ -1,22 +1,44 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
+
+IST = ZoneInfo("Asia/Kolkata")
+EPOCH_POLICY_DATE = date(2000, 1, 1)
+
+
+def _today_ist() -> date:
+    return datetime.now(IST).date()
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ProblemError
-from app.models.policy import PolicyMaster, PolicyScopeOverride
-from app.modules.policies.duplicates import duplicate_policy_groups, rule_signature
+from app.models.employee import Employee
+from app.models.policy import (
+    EmployeePolicyAssignment,
+    PolicyMaster,
+    PolicyScopeOverride,
+    PolicyVersion,
+)
+from app.modules.policies.duplicates import RULE_FIELDS, duplicate_policy_groups, rule_signature
 from app.modules.policies.schemas import PolicyDuplicateGroup
 from app.modules.policies.repository import (
+    count_employees_using_policy,
+    count_overrides_using_policy,
+    count_policy_assignment_history,
     delete_override as repo_delete_override,
     get_override as repo_get_override,
     get_override_by_scope as repo_get_override_by_scope,
     get_policy as repo_get_policy,
+    get_policy_assignment_for_date,
     get_policy_by_code,
+    get_policy_version_for_date,
     insert_override as repo_insert_override,
     insert_policy,
     list_overrides as repo_list_overrides,
     list_policies as repo_list_policies,
+    list_policy_assignments,
+    list_policy_versions,
 )
 from app.modules.policies.schemas import (
     EffectivePolicyConfig,
@@ -27,7 +49,136 @@ from app.modules.policies.schemas import (
 )
 
 
-async def create_policy(session: AsyncSession, tenant_id: UUID, data: PolicyCreate) -> PolicyMaster:
+def _copy_rule_fields(source: object, target: object) -> None:
+    for field_name in RULE_FIELDS:
+        setattr(target, field_name, getattr(source, field_name))
+
+
+def _rule_field_values(source: object) -> dict[str, object]:
+    return {field_name: getattr(source, field_name) for field_name in RULE_FIELDS}
+
+
+def _build_versioned_policy_snapshot(policy: PolicyMaster, version: PolicyVersion) -> SimpleNamespace:
+    values: dict[str, object] = {
+        "id": policy.id,
+        "tenant_id": policy.tenant_id,
+        "code": policy.code,
+        "name": policy.name,
+        "description": policy.description,
+        "is_active": policy.is_active,
+        "deleted_at": policy.deleted_at,
+        "created_at": policy.created_at,
+        "updated_at": policy.updated_at,
+        "version_id": version.id,
+        "version_number": version.version_number,
+        "effective_from": version.effective_from,
+        "effective_to": version.effective_to,
+    }
+    values.update(_rule_field_values(version))
+    return SimpleNamespace(**values)
+
+
+async def resolve_policy_snapshot_for_date(
+    session: AsyncSession,
+    tenant_id: UUID,
+    policy: PolicyMaster,
+    as_of_date: date,
+) -> PolicyMaster | SimpleNamespace:
+    version = await get_policy_version_for_date(session, tenant_id, policy.id, as_of_date)
+    if version is None:
+        return policy
+    return _build_versioned_policy_snapshot(policy, version)
+
+
+def _close_overlapping_ranges(
+    existing_rows: list[object],
+    new_effective_from: date,
+) -> date | None:
+    """Apply overlap enforcement in-place.
+
+    Any existing row starting before ``new_effective_from`` that overlaps it is
+    closed at ``new_effective_from - 1 day``. Returns ``new_effective_to``
+    (``next_row.effective_from - 1 day`` if a later row exists, else ``None``).
+    """
+    next_start: date | None = None
+    for row in existing_rows:
+        row_from = row.effective_from  # type: ignore[attr-defined]
+        row_to = row.effective_to  # type: ignore[attr-defined]
+        if row_from < new_effective_from:
+            if row_to is None or row_to >= new_effective_from:
+                row.effective_to = new_effective_from - timedelta(days=1)  # type: ignore[attr-defined]
+        elif row_from > new_effective_from:
+            if next_start is None or row_from < next_start:
+                next_start = row_from
+    return (next_start - timedelta(days=1)) if next_start is not None else None
+
+
+async def assign_policy_with_effective_date(
+    session: AsyncSession,
+    tenant_id: UUID,
+    employee: Employee,
+    policy_id: UUID,
+    *,
+    effective_from: date | None = None,
+    reason: str | None = None,
+    actor_user_id: UUID | None = None,
+) -> EmployeePolicyAssignment:
+    eff_from = effective_from or _today_ist()
+    now = datetime.now(UTC)
+
+    existing = await list_policy_assignments(session, tenant_id, employee.id, for_update=True)
+    same_date = [row for row in existing if row.effective_from == eff_from]
+    if same_date:
+        # Same effective_from: latest wins
+        target = same_date[-1]
+        target.policy_id = policy_id
+        target.reason = reason.strip() if reason else target.reason
+        target.assigned_by_user_id = actor_user_id
+        target.updated_at = now
+        result = target
+    else:
+        new_effective_to = _close_overlapping_ranges(existing, eff_from)
+        result = EmployeePolicyAssignment(
+            id=uuid4(),
+            tenant_id=tenant_id,
+            employee_id=employee.id,
+            policy_id=policy_id,
+            effective_from=eff_from,
+            effective_to=new_effective_to,
+            assigned_by_user_id=actor_user_id,
+            reason=reason.strip() if reason else None,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(result)
+
+    await session.flush()
+
+    # Keep employees.policy_id synced to the assignment active today (if any)
+    today = _today_ist()
+    if eff_from <= today and (result.effective_to is None or result.effective_to >= today):
+        employee.policy_id = policy_id
+        employee.updated_at = now
+    await session.flush()
+    return result
+
+
+async def list_versions(
+    session: AsyncSession,
+    tenant_id: UUID,
+    policy_id: UUID,
+) -> list[PolicyVersion]:
+    await get_policy(session, tenant_id, policy_id)
+    return await list_policy_versions(session, tenant_id, policy_id)
+
+
+async def create_policy(
+    session: AsyncSession,
+    tenant_id: UUID,
+    data: PolicyCreate,
+    *,
+    actor_user_id: UUID | None = None,
+) -> PolicyMaster:
     existing = await get_policy_by_code(session, tenant_id, data.code)
     if existing is not None:
         raise ProblemError(409, "Policy code already exists", f"Policy with code '{data.code}' already exists.")
@@ -73,7 +224,22 @@ async def create_policy(session: AsyncSession, tenant_id: UUID, data: PolicyCrea
         created_at=now,
         updated_at=now,
     )
-    return await insert_policy(session, policy)
+    saved = await insert_policy(session, policy)
+    version = PolicyVersion(
+        id=uuid4(),
+        tenant_id=tenant_id,
+        policy_id=saved.id,
+        version_number=1,
+        effective_from=EPOCH_POLICY_DATE,
+        effective_to=None,
+        change_reason="Initial version",
+        created_by_user_id=actor_user_id,
+        created_at=now,
+        **_rule_field_values(saved),
+    )
+    session.add(version)
+    await session.flush()
+    return saved
 
 
 async def _reject_duplicate_rules(
@@ -82,12 +248,14 @@ async def _reject_duplicate_rules(
     candidate: object,
     ignore_id: UUID | None = None,
 ) -> None:
-    rows = await repo_list_policies(session, tenant_id)
+    if not getattr(candidate, "is_active", True) or getattr(candidate, "deleted_at", None) is not None:
+        return
+    rows = await repo_list_policies(session, tenant_id, is_active=True)
     signature = rule_signature(candidate)
     matches = [
         row
         for row in rows
-        if row.id != ignore_id and rule_signature(row) == signature
+        if row.id != ignore_id and row.is_active and row.deleted_at is None and rule_signature(row) == signature
     ]
     if not matches:
         return
@@ -132,10 +300,14 @@ async def update_policy(
     tenant_id: UUID,
     policy_id: UUID,
     data: PolicyUpdate,
+    *,
+    actor_user_id: UUID | None = None,
 ) -> PolicyMaster:
     policy = await get_policy(session, tenant_id, policy_id)
 
     updates = data.model_dump(exclude_unset=True)
+    effective_from = updates.pop("effective_from", None)
+    change_reason = updates.pop("change_reason", None)
     if not updates:
         return policy
 
@@ -161,29 +333,106 @@ async def update_policy(
             "Set the extra-hours unit (minute, hour, or day) when an amount is entered.",
         )
 
+    if updates.get("is_active") is False and policy.is_active:
+        assigned_count = await count_employees_using_policy(session, tenant_id, policy.id)
+        if assigned_count > 0:
+            raise ProblemError(
+                409,
+                "Policy is in use",
+                f"Cannot deactivate '{policy.name}' while {assigned_count} employee(s) are assigned to it. Reassign them first.",
+            )
+
+    rule_changed = any(
+        field in RULE_FIELDS and updates[field] != getattr(policy, field)
+        for field in updates
+    )
+    now = datetime.now(UTC)
+    today = _today_ist()
+    eff_from = effective_from or today
+
+    # Apply metadata and status changes directly to policy_master
     for field, val in updates.items():
-        setattr(policy, field, val)
+        if field not in RULE_FIELDS:
+            setattr(policy, field, val)
     if updates.get("is_active") is True:
         policy.deleted_at = None
-    await _reject_duplicate_rules(session, tenant_id, policy, ignore_id=policy.id)
 
-    policy.updated_at = datetime.now(UTC)
+    # Build candidate rule values (merge updates onto current policy)
+    candidate_rules = SimpleNamespace(**_rule_field_values(policy))
+    for field, val in updates.items():
+        if field in RULE_FIELDS:
+            setattr(candidate_rules, field, val)
+    candidate_rules.is_active = policy.is_active
+    candidate_rules.deleted_at = policy.deleted_at
+
+    await _reject_duplicate_rules(session, tenant_id, candidate_rules, ignore_id=policy.id)
+
+    if rule_changed:
+        versions = await list_policy_versions(session, tenant_id, policy.id, for_update=True)
+        assigned_count = await count_employees_using_policy(session, tenant_id, policy.id)
+        same_date_versions = [v for v in versions if v.effective_from == eff_from]
+
+        if len(versions) == 1 and assigned_count == 0 and effective_from is None:
+            # Unassigned single-version draft policy: update v1 in place
+            _copy_rule_fields(candidate_rules, versions[0])
+            if change_reason is not None:
+                versions[0].change_reason = change_reason.strip() or None
+            _copy_rule_fields(candidate_rules, policy)
+        elif same_date_versions:
+            # Same effective_from: latest wins
+            target_v = same_date_versions[-1]
+            _copy_rule_fields(candidate_rules, target_v)
+            if change_reason is not None:
+                target_v.change_reason = change_reason.strip() or None
+            target_v.created_by_user_id = actor_user_id
+            if eff_from <= today and (target_v.effective_to is None or target_v.effective_to >= today):
+                _copy_rule_fields(candidate_rules, policy)
+        else:
+            new_effective_to = _close_overlapping_ranges(versions, eff_from)
+            next_number = max((v.version_number for v in versions), default=0) + 1
+            new_version = PolicyVersion(
+                id=uuid4(),
+                tenant_id=tenant_id,
+                policy_id=policy.id,
+                version_number=next_number,
+                effective_from=eff_from,
+                effective_to=new_effective_to,
+                change_reason=change_reason.strip() if change_reason else None,
+                created_by_user_id=actor_user_id,
+                created_at=now,
+                **_rule_field_values(candidate_rules),
+            )
+            session.add(new_version)
+            if eff_from <= today and (new_effective_to is None or new_effective_to >= today):
+                _copy_rule_fields(candidate_rules, policy)
+    elif updates.keys() & set(RULE_FIELDS):
+        # No actual value diff, but ensure sync stays intact
+        pass
+
+    policy.updated_at = now
     await session.flush()
     return policy
 
 
 async def delete_policy(session: AsyncSession, tenant_id: UUID, policy_id: UUID) -> None:
-    """Retire a policy without removing the row.
-
-    Employees keep policy_id, and attendance traces keep the same id, so a
-    deleted policy can still be read from the audit log. It stops deciding
-    new attendance days until an admin activates it again.
-    """
+    """Permanently delete a policy only if it has never been assigned or linked to overrides."""
     policy = await get_policy(session, tenant_id, policy_id)
-    now = datetime.now(UTC)
-    policy.is_active = False
-    policy.deleted_at = now
-    policy.updated_at = now
+    assigned_count = await count_employees_using_policy(session, tenant_id, policy.id)
+    history_count = await count_policy_assignment_history(session, tenant_id, policy.id)
+    if assigned_count > 0 or history_count > 0:
+        raise ProblemError(
+            409,
+            "Policy has assignment history",
+            f"Cannot delete '{policy.name}' because employees have been assigned to it. Deactivate it after reassigning instead.",
+        )
+    override_count = await count_overrides_using_policy(session, tenant_id, policy.id)
+    if override_count > 0:
+        raise ProblemError(
+            409,
+            "Policy is linked to overrides",
+            f"Cannot delete '{policy.name}' while {override_count} scoped override(s) reference it. Remove those overrides first.",
+        )
+    await session.delete(policy)
     await session.flush()
 
 
@@ -320,14 +569,16 @@ async def delete_override(session: AsyncSession, tenant_id: UUID, override_id: U
 
 
 async def get_effective_config(
-    session: AsyncSession, tenant_id: UUID, employee_id: UUID
+    session: AsyncSession,
+    tenant_id: UUID,
+    employee_id: UUID,
+    as_of_date: date | None = None,
 ) -> EffectivePolicyConfig:
     from app.modules.policies.resolver import resolve_effective_policy
     from app.modules.work_modes.service import resolve_employee_policy
-    from datetime import date
 
-    today = date.today()
-    base_policy = await resolve_employee_policy(session, tenant_id, employee_id, today)
+    target_date = as_of_date or _today_ist()
+    base_policy = await resolve_employee_policy(session, tenant_id, employee_id, target_date)
     effective = await resolve_effective_policy(
         session, tenant_id, employee_id, base_policy=base_policy
     )
@@ -344,6 +595,8 @@ async def get_effective_config(
         effective_ot_approval_mode=effective.ot_approval_mode,
         effective_allow_wfh_overtime=effective.allow_wfh_overtime,
         effective_wfh_ot_requires_approval=effective.wfh_ot_requires_approval,
+        policy_version_number=getattr(base_policy, "version_number", None),
+        policy_effective_from=getattr(base_policy, "effective_from", None),
         sources=effective.sources,
     )
 

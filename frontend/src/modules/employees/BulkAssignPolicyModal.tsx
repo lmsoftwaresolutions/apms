@@ -19,6 +19,14 @@ export interface BulkAssignPolicyModalProps {
   policies: PolicySummary[];
 }
 
+function todayLocalDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 export function BulkAssignPolicyModal({
   isOpen,
   onClose,
@@ -31,6 +39,8 @@ export function BulkAssignPolicyModal({
   policies,
 }: BulkAssignPolicyModalProps) {
   const [policyId, setPolicyId] = useState("");
+  const [effectiveFrom, setEffectiveFrom] = useState(todayLocalDate);
+  const [reason, setReason] = useState("");
   const [selectedBranchIds, setSelectedBranchIds] = useState<Set<string>>(new Set());
   const [selectedDepartmentIds, setSelectedDepartmentIds] = useState<Set<string>>(new Set());
   const [selectedDesignationIds, setSelectedDesignationIds] = useState<Set<string>>(new Set());
@@ -99,6 +109,8 @@ export function BulkAssignPolicyModal({
   useEffect(() => {
     if (!isOpen) return;
     setPolicyId(defaultPolicyId ?? "");
+    setEffectiveFrom(todayLocalDate());
+    setReason("");
     setSelectedBranchIds(new Set());
     setSelectedDepartmentIds(new Set());
     setSelectedDesignationIds(new Set());
@@ -193,6 +205,8 @@ export function BulkAssignPolicyModal({
     try {
       const result = await api.assignEmployeesPolicy({
         policy_id: policyId,
+        effective_from: effectiveFrom || undefined,
+        reason: reason.trim() || undefined,
         employee_ids,
         branch_ids,
         department_ids,
@@ -281,6 +295,25 @@ export function BulkAssignPolicyModal({
                 </option>
               ))}
             </select>
+          </Field>
+          <Field label="Effective From *" required>
+            <input
+              type="date"
+              className="input"
+              value={effectiveFrom}
+              onChange={(e) => setEffectiveFrom(e.target.value)}
+              disabled={submitting}
+              required
+            />
+          </Field>
+          <Field label="Reason">
+            <input
+              className="input"
+              placeholder="Optional note"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              disabled={submitting}
+            />
           </Field>
         </div>
 

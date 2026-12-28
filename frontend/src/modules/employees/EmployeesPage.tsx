@@ -11,6 +11,7 @@ import {
   AlertCircle,
   Eye,
   Edit2,
+  History,
   Power,
   RotateCw,
   X,
@@ -43,6 +44,7 @@ import { Field } from "../../components/common/Field";
 import { Employee360Modal } from "./Employee360Modal";
 import { EmployeeFormModal } from "./EmployeeFormModal";
 import { BulkAssignPolicyModal } from "./BulkAssignPolicyModal";
+import { EmployeePolicyHistoryModal } from "./EmployeePolicyHistoryModal";
 import { BulkUploadEmployeesModal } from "./BulkUploadEmployeesModal";
 
 export function EmployeesPage() {
@@ -72,6 +74,7 @@ export function EmployeesPage() {
   const [drawerEmployee, setDrawerEmployee] = useState<Employee | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
+  const [policyHistoryEmployee, setPolicyHistoryEmployee] = useState<Employee | null>(null);
   const [toggleTarget, setToggleTarget] = useState<Employee | null>(null);
   const [toggleLoading, setToggleLoading] = useState(false);
   
@@ -847,6 +850,27 @@ export function EmployeesPage() {
                             <Eye size={14} />
                           </button>
 
+                          <button
+                            type="button"
+                            onClick={() => setPolicyHistoryEmployee(emp)}
+                            title="Policy History"
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              width: 30,
+                              height: 30,
+                              borderRadius: "0.375rem",
+                              border: "1px solid var(--border-default)",
+                              backgroundColor: "var(--bg-surface)",
+                              color: "var(--text-secondary)",
+                              cursor: "pointer",
+                              transition: "all 0.15s ease",
+                            }}
+                          >
+                            <History size={14} />
+                          </button>
+
                           {can("employee.employee.update") && (
                             <button
                               type="button"
@@ -1052,6 +1076,12 @@ export function EmployeesPage() {
         isOpen={isBulkUploadOpen}
         onClose={() => setIsBulkUploadOpen(false)}
         onImported={handleBulkImported}
+      />
+
+      <EmployeePolicyHistoryModal
+        isOpen={policyHistoryEmployee !== null}
+        employee={policyHistoryEmployee}
+        onClose={() => setPolicyHistoryEmployee(null)}
       />
     </div>
   );
