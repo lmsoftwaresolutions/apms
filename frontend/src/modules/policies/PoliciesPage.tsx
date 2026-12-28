@@ -36,6 +36,27 @@ function minutesLabel(value: number | null | undefined): string {
   return `${value} min`;
 }
 
+function otSummaryChip(policy: AttendancePolicy): { label: string; variant: "success" | "warning" | "neutral" } {
+  if (!policy.allow_overtime) return { label: "OT Off", variant: "neutral" };
+  if (policy.extra_hours_amount && Number(policy.extra_hours_amount) > 0 && policy.extra_hours_amount_unit) {
+    return {
+      label: `OT ${policy.extra_hours_amount}/${policy.extra_hours_amount_unit.toLowerCase()}`,
+      variant: "success",
+    };
+  }
+  if (policy.ot_multiplier && Number(policy.ot_multiplier) > 0) {
+    return { label: `OT ${policy.ot_multiplier}x (${policy.ot_minimum_minutes}m+)`, variant: "success" };
+  }
+  return { label: "OT rate not set", variant: "warning" };
+}
+
+function wfhSummaryLabel(policy: AttendancePolicy): string {
+  if (!policy.allow_wfh) return "WFH Off";
+  if (policy.wfh_weekly_auto_quota != null) return `WFH ${policy.wfh_weekly_auto_quota}/wk`;
+  if (policy.wfh_monthly_auto_quota != null) return `WFH ${policy.wfh_monthly_auto_quota}/mo`;
+  return "WFH On";
+}
+
 function flagLabel(value: boolean | null): string {
   if (value === null) return "Inherit";
   return value ? "Yes" : "No";
@@ -95,6 +116,7 @@ export function PoliciesPage() {
   const [historyEmployee, setHistoryEmployee] = useState<Employee | null>(null);
   const [isBulkAssignOpen, setIsBulkAssignOpen] = useState(false);
   const [error, setError] = useState("");
+  const [activeTab, setActiveTab] = useState<"policies" | "overrides" | "preview">("policies");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ACTIVE");
   const [editing, setEditing] = useState<AttendancePolicy | null>(null);
@@ -449,6 +471,52 @@ export function PoliciesPage() {
         </div>
       ) : null}
 
+      <div
+        role="tablist"
+        aria-label="Policy sections"
+        style={{
+          display: "flex",
+          gap: "0.25rem",
+          borderBottom: "1px solid var(--border-default)",
+          marginBottom: "1.25rem",
+          overflowX: "auto",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {(
+          [
+            { id: "policies", label: `Policies (${policies.filter((p) => p.is_active && p.deleted_at == null).length})` },
+            { id: "overrides", label: `Scoped Overrides (${overrides.length})` },
+            { id: "preview", label: "Effective Rules Preview" },
+          ] as const
+        ).map((tab) => {
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setActiveTab(tab.id)}
+              style={{
+                padding: "0.65rem 1rem",
+                fontSize: "0.875rem",
+                fontWeight: isActive ? 600 : 500,
+                border: "none",
+                borderBottom: isActive ? "2px solid var(--color-primary)" : "2px solid transparent",
+                background: "transparent",
+                color: isActive ? "var(--color-primary)" : "var(--text-muted)",
+                cursor: "pointer",
+              }}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {activeTab === "policies" ? (
+      <>
       <div style={{ marginBottom: "0.875rem", display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
         <div style={{ position: "relative", flex: "1 1 260px", maxWidth: "340px" }}>
           <Search
@@ -474,13 +542,16 @@ export function PoliciesPage() {
           <option value="INACTIVE">Inactive</option>
           <option value="ALL">All statuses</option>
         </select>
+        <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginLeft: "auto" }}>
+          Delete is enabled only for policies never assigned to any employee.
+        </div>
       </div>
 
       {loading ? (
         <div className="table-container">
           <table className="data-table">
             <tbody>
-              <LoadingRow cols={6} />
+              <LoadingRow cols={5} />
             </tbody>
           </table>
         </div>
@@ -497,22 +568,39 @@ export function PoliciesPage() {
             <thead>
               <tr>
                 <th>Policy</th>
-                <th>Late grace</th>
-                <th>Pairing</th>
-                <th>Assigned to</th>
+                <th>Rules summary</th>
+                <th>Assigned</th>
                 <th>Status</th>
                 <th />
               </tr>
             </thead>
             <tbody>
-              {filtered.map((policy) => (
+              {filtered.map((policy) => {
+                const otChip = otSummaryChip(policy);
+                return (
                 <tr key={policy.id}>
                   <td>
                     <div style={{ fontWeight: 600 }}>{policy.name}</div>
                     <div style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>{policy.code}</div>
                   </td>
-                  <td>{minutesLabel(policy.late_arrival_allow_minutes)}</td>
-                  <td>{policy.in_out_rule === "ALL_IN_OUT" ? "All pairs" : "First in, last out"}</td>
+                  <td>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
+                      <Badge variant="neutral" size="sm">
+                        {minutesLabel(policy.late_arrival_allow_minutes)} grace
+                      </Badge>
+                      <Badge variant={otChip.variant} size="sm">
+                        {otChip.label}
+                      </Badge>
+                      <Badge variant={policy.allow_wfh ? "info" : "neutral"} size="sm">
+                        {wfhSummaryLabel(policy)}
+                      </Badge>
+                      {!policy.has_assignment_history && (employeesByPolicy.get(policy.id) ?? []).length === 0 ? (
+                        <Badge variant="neutral" size="sm">
+                          Never assigned
+                        </Badge>
+                      ) : null}
+                    </div>
+                  </td>
                   <td>{assignedToCell(policy)}</td>
                   <td>
                     <Badge variant={policy.is_active ? "success" : "neutral"} size="sm">
@@ -570,18 +658,22 @@ export function PoliciesPage() {
                     </div>
                   </td>
                 </tr>
-              ))}
+              );
+              })}
             </tbody>
           </table>
         </div>
       )}
+      </>
+      ) : null}
 
-      <div className="card-panel" style={{ marginTop: "1.25rem" }}>
+      {activeTab === "overrides" ? (
+      <div className="card-panel">
         <div className="card-header" style={{ flexWrap: "wrap", gap: "0.75rem" }}>
           <div>
             <h3 className="card-title">Scoped overrides</h3>
             <p style={{ margin: "0.25rem 0 0", fontSize: "0.875rem", color: "var(--text-muted)" }}>
-              Employee overrides win over designation, then department. A blank choice inherits the employee policy.
+              Priority: Employee &gt; Designation &gt; Department &gt; Base Policy. Blank fields inherit each employee&apos;s own policy.
             </p>
           </div>
           {canCreateOverride ? (
@@ -599,7 +691,6 @@ export function PoliciesPage() {
                 <tr>
                   <th>Priority</th>
                   <th>Applies to</th>
-                  <th>Policy</th>
                   <th>WFH</th>
                   <th>Overtime</th>
                   <th>Status</th>
@@ -609,9 +700,19 @@ export function PoliciesPage() {
               <tbody>
                 {overrides.map((override) => (
                   <tr key={override.id}>
-                    <td>{SCOPE_RANK[override.scope_type] ?? override.scope_type}</td>
-                    <td>{scopeLabel(override)}</td>
-                    <td>{override.policy_id ? policyName.get(override.policy_id) ?? "Linked policy" : "Employee policy"}</td>
+                    <td>
+                      <Badge variant="neutral" size="sm">
+                        {SCOPE_RANK[override.scope_type] ?? override.scope_type}
+                      </Badge>
+                    </td>
+                    <td>
+                      <div style={{ fontWeight: 500 }}>{scopeLabel(override)}</div>
+                      {override.scope_type !== "EMPLOYEE" ? (
+                        <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                          Applies to all employees in scope
+                        </div>
+                      ) : null}
+                    </td>
                     <td>
                       <div>{flagLabel(override.allow_wfh)}</div>
                       <div style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.15rem" }}>
@@ -664,11 +765,26 @@ export function PoliciesPage() {
             </table>
           </div>
         )}
-        <div style={{ marginTop: "1rem", display: "grid", gap: "0.75rem" }}>
-          <h3 className="card-title">What applies to one employee</h3>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.75rem", alignItems: "end" }}>
+      </div>
+      ) : null}
+
+      {activeTab === "preview" ? (
+      <div className="card-panel" style={{ display: "grid", gap: "1rem" }}>
+        <div>
+          <h3 className="card-title">Effective rules preview</h3>
+          <p style={{ margin: "0.25rem 0 0", fontSize: "0.875rem", color: "var(--text-muted)" }}>
+            Check which policy version and override rules apply to an employee on any specific date.
+          </p>
+        </div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "flex-end" }}>
+          <div style={{ flex: "1.4 1 240px", minWidth: 220 }}>
             <Field label="Employee">
-              <select className="select" value={previewEmployeeId} onChange={(e) => setPreviewEmployeeId(e.target.value)}>
+              <select
+                className="select"
+                style={{ height: "42px" }}
+                value={previewEmployeeId}
+                onChange={(e) => setPreviewEmployeeId(e.target.value)}
+              >
                 <option value="">Choose</option>
                 {employees.map((employee) => (
                   <option key={employee.id} value={employee.id}>
@@ -677,65 +793,109 @@ export function PoliciesPage() {
                 ))}
               </select>
             </Field>
+          </div>
+          <div style={{ flex: "1 1 180px", minWidth: 180 }}>
             <Field label="As of date">
               <input
                 type="date"
                 className="input"
+                style={{ height: "42px" }}
                 value={previewDate}
                 onChange={(e) => setPreviewDate(e.target.value)}
               />
             </Field>
-            <Button type="button" variant="secondary" loading={previewLoading} onClick={() => void showPreview()}>
-              Show resolved rules
-            </Button>
           </div>
-          {previewError ? <div className="alert alert-error">{previewError}</div> : null}
-          {preview ? (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "0.75rem" }}>
-              <div>
-                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>Policy version</div>
-                <div>
-                  {preview.policy_version_number != null
-                    ? `v${preview.policy_version_number}${preview.policy_effective_from ? ` (from ${preview.policy_effective_from})` : ""}`
-                    : "—"}
-                </div>
-              </div>
-              <div>
-                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>Work from home</div>
-                <div>{preview.effective_allow_wfh ? "Allowed" : "Not allowed"}</div>
-              </div>
-              <div>
-                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>WFH auto-approval</div>
-                <div>{preview.effective_wfh_auto_approval_enabled ? "Enabled" : "Off"}</div>
-              </div>
-              <div>
-                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>WFH weekly quota</div>
-                <div>
-                  {preview.effective_wfh_weekly_quota == null
-                    ? "None"
-                    : `${preview.effective_wfh_weekly_quota} / week (starts ${preview.effective_wfh_week_start_day})`}
-                </div>
-              </div>
-              <div>
-                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>WFH monthly quota</div>
-                <div>{preview.effective_wfh_quota == null ? "None" : `${preview.effective_wfh_quota} / month`}</div>
-              </div>
-              <div>
-                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>WFH location</div>
-                <div>{preview.effective_wfh_require_location ? "Required" : "Optional"}</div>
-              </div>
-              <div>
-                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>Overtime</div>
-                <div>{preview.effective_allow_overtime ? "Allowed" : "Not allowed"}</div>
-              </div>
-              <div>
-                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>Approval</div>
-                <div>{preview.effective_ot_approval_mode.replaceAll("_", " ").toLowerCase()}</div>
-              </div>
-            </div>
-          ) : null}
+          <div style={{ flex: "0 0 auto" }}>
+            <Field label={<span>&nbsp;</span>}>
+              <Button
+                type="button"
+                variant="primary"
+                loading={previewLoading}
+                style={{ height: "42px", whiteSpace: "nowrap" }}
+                onClick={() => void showPreview()}
+              >
+                Show resolved rules
+              </Button>
+            </Field>
+          </div>
         </div>
+        {previewError ? <div className="alert alert-error">{previewError}</div> : null}
+        {preview ? (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "0.75rem" }}>
+            {[
+              {
+                label: "Policy version",
+                value:
+                  preview.policy_version_number != null
+                    ? `v${preview.policy_version_number}${preview.policy_effective_from ? ` (from ${preview.policy_effective_from})` : ""}`
+                    : "—",
+                source: "ASSIGNMENT",
+              },
+              {
+                label: "Work from home",
+                value: preview.effective_allow_wfh ? "Allowed" : "Not allowed",
+                source: preview.sources?.allow_wfh,
+              },
+              {
+                label: "WFH auto-approval",
+                value: preview.effective_wfh_auto_approval_enabled ? "Enabled" : "Off",
+                source: preview.sources?.wfh_auto_approval_enabled,
+              },
+              {
+                label: "WFH weekly quota",
+                value:
+                  preview.effective_wfh_weekly_quota == null
+                    ? "None"
+                    : `${preview.effective_wfh_weekly_quota} / week (${preview.effective_wfh_week_start_day})`,
+                source: preview.sources?.wfh_weekly_quota,
+              },
+              {
+                label: "WFH monthly quota",
+                value: preview.effective_wfh_quota == null ? "None" : `${preview.effective_wfh_quota} / month`,
+                source: preview.sources?.wfh_monthly_quota,
+              },
+              {
+                label: "WFH location",
+                value: preview.effective_wfh_require_location ? "Required" : "Optional",
+                source: preview.sources?.wfh_require_location,
+              },
+              {
+                label: "Overtime",
+                value: preview.effective_allow_overtime ? "Allowed" : "Not allowed",
+                source: preview.sources?.allow_overtime,
+              },
+              {
+                label: "OT approval",
+                value: preview.effective_ot_approval_mode.replaceAll("_", " ").toLowerCase(),
+                source: preview.sources?.ot_approval_mode,
+              },
+            ].map((item) => (
+              <div
+                key={item.label}
+                style={{
+                  padding: "0.75rem 0.9rem",
+                  borderRadius: "0.5rem",
+                  border: "1px solid var(--border-default)",
+                  background: "var(--bg-surface)",
+                  display: "grid",
+                  gap: "0.3rem",
+                }}
+              >
+                <div style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>{item.label}</div>
+                <div style={{ fontWeight: 500, fontSize: "0.9rem" }}>{item.value}</div>
+                {item.source ? (
+                  <div>
+                    <Badge variant="neutral" size="sm">
+                      {item.source}
+                    </Badge>
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
+      ) : null}
 
       <PolicyFormModal
         isOpen={formOpen}
