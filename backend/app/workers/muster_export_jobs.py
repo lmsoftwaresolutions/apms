@@ -37,14 +37,22 @@ def enqueue_muster_export(job_id: str) -> bool:
     from collections.abc import Callable
     from typing import cast
 
-    from kombu.exceptions import OperationalError
+    from kombu.exceptions import KombuError
 
     from app.workers.celery_app import celery_app
+
+    broker_errors: list[type[BaseException]] = [KombuError, OSError, ConnectionError, RuntimeError]
+    try:
+        from redis.exceptions import RedisError
+
+        broker_errors.append(RedisError)
+    except ImportError:
+        pass
 
     send = cast(Callable[..., object], celery_app.send_task)  # type: ignore[attr-defined]
     try:
         send("muster.export_file", args=[job_id])
-    except (OperationalError, OSError, ConnectionError):
+    except tuple(broker_errors):
         logger.exception("muster export was not queued for job %s", job_id)
         return False
     return True

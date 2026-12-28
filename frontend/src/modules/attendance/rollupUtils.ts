@@ -322,20 +322,18 @@ export function exportRecordsToCsv(records: DailyAttendanceRecord[], filename: s
 /* ------------------------------------------------------------------ */
 
 export function exportSummariesToCsv(summaries: EmployeeSummary[], filename: string): void {
-  const headers = [
-    "employee_code",
-    "full_name",
-    "department",
-    "designation",
-    "days",
-    "present",
-    "half_day",
-    "absent",
-    "anomaly",
-    "worked_minutes",
-    "ot_minutes",
-    "late_minutes",
-    "early_minutes",
+  const columns: { header: string; value: (s: EmployeeSummary) => unknown }[] = [
+    { header: "employee_code", value: (s) => s.employee_code },
+    { header: "full_name", value: (s) => s.full_name },
+    { header: "department", value: (s) => s.department },
+    { header: "designation", value: (s) => s.designation },
+    { header: "days", value: (s) => s.days },
+    { header: "present", value: (s) => s.present },
+    { header: "half_day", value: (s) => s.halfDay },
+    { header: "absent", value: (s) => s.absent },
+    { header: "anomaly", value: (s) => s.anomaly },
+    { header: "worked", value: (s) => formatDuration(s.workedMinutes) },
+    { header: "ot", value: (s) => formatDuration(s.otMinutes) },
   ];
 
   const escapeCsv = (val: unknown): string => {
@@ -345,10 +343,8 @@ export function exportSummariesToCsv(summaries: EmployeeSummary[], filename: str
   };
 
   const lines = [
-    headers.join(","),
-    ...summaries.map((s) =>
-      headers.map((h) => escapeCsv((s as any)[h])).join(","),
-    ),
+    columns.map((c) => c.header).join(","),
+    ...summaries.map((s) => columns.map((c) => escapeCsv(c.value(s))).join(",")),
   ];
   const csvContent = lines.join("\n");
 

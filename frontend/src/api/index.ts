@@ -420,6 +420,56 @@ export type PaginatedUnassignedPunches = {
   page_size: number;
 };
 
+export type EmployeeSummaryItem = {
+  employee_id: string;
+  employee_code: string;
+  full_name: string;
+  is_active: boolean;
+  branch_id: string;
+  department_name: string | null;
+  designation_name: string | null;
+  days: number;
+  present: number;
+  half_day: number;
+  absent: number;
+  anomalies: number;
+  worked_minutes: number;
+  overtime_minutes: number;
+};
+
+export type PaginatedEmployeeSummary = {
+  items: EmployeeSummaryItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  last_calculated_at?: string | null;
+};
+
+export type DailyRollupCounts = {
+  present: number;
+  half_day: number;
+  absent: number;
+  anomaly: number;
+  total: number;
+};
+
+export type PaginatedDailyAttendance = {
+  items: DailyAttendanceRecord[];
+  total: number;
+  counts: DailyRollupCounts;
+  page: number;
+  page_size: number;
+  last_calculated_at?: string | null;
+};
+
+export type RecalculateRangeJobStatus = {
+  job_id: string;
+  status: string;
+  evaluated?: number | null;
+  errors?: number | null;
+  error?: string | null;
+};
+
 export type DeviceFleetRow = {
   device_identifier: string;
   source: string;
@@ -1364,6 +1414,27 @@ export const api = {
     const qs = query.toString();
     return request<PaginatedAnomalies>(`/api/v1/attendance/anomalies${qs ? `?${qs}` : ""}`);
   },
+  employeeSummary: (params: {
+    start_date: string;
+    end_date: string;
+    branch_id?: string;
+    department_id?: string;
+    search?: string;
+    employee_status?: "active" | "all" | "inactive";
+    page?: number;
+    page_size?: number;
+  }) => {
+    const query = new URLSearchParams();
+    query.set("start_date", params.start_date);
+    query.set("end_date", params.end_date);
+    if (params.branch_id) query.set("branch_id", params.branch_id);
+    if (params.department_id) query.set("department_id", params.department_id);
+    if (params.search) query.set("search", params.search);
+    if (params.employee_status) query.set("employee_status", params.employee_status);
+    if (params.page) query.set("page", String(params.page));
+    if (params.page_size) query.set("page_size", String(params.page_size));
+    return request<PaginatedEmployeeSummary>(`/api/v1/attendance/summary?${query.toString()}`);
+  },
   deviceFleet: () => request<DeviceFleetRow[]>("/api/v1/devices/fleet"),
   dailyAttendance: (params?: {
     employee_id?: string;
@@ -1378,6 +1449,36 @@ export const api = {
     if (params?.anomalies_only) query.set("anomalies_only", "true");
     const qs = query.toString();
     return request<DailyAttendanceRecord[]>(`/api/v1/attendance/daily${qs ? `?${qs}` : ""}`);
+  },
+  dailyAttendancePaged: (params?: {
+    start_date?: string;
+    end_date?: string;
+    branch_id?: string;
+    department_id?: string;
+    designation_id?: string;
+    shift_template_id?: string;
+    search?: string;
+    status?: string;
+    exception_only?: boolean;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const query = new URLSearchParams();
+    if (params?.start_date) query.set("start_date", params.start_date);
+    if (params?.end_date) query.set("end_date", params.end_date);
+    if (params?.branch_id) query.set("branch_id", params.branch_id);
+    if (params?.department_id) query.set("department_id", params.department_id);
+    if (params?.designation_id) query.set("designation_id", params.designation_id);
+    if (params?.shift_template_id) query.set("shift_template_id", params.shift_template_id);
+    if (params?.search) query.set("search", params.search);
+    if (params?.status) query.set("status", params.status);
+    if (params?.exception_only) query.set("exception_only", "true");
+    if (params?.page) query.set("page", String(params.page));
+    if (params?.page_size) query.set("page_size", String(params.page_size));
+    const qs = query.toString();
+    return request<PaginatedDailyAttendance>(
+      `/api/v1/attendance/daily/paged${qs ? `?${qs}` : ""}`,
+    );
   },
   attendanceTrace: (recordId: string) =>
     request<AttendanceTrace>(`/api/v1/attendance/${recordId}/trace`),
@@ -1400,6 +1501,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  recalculateAttendanceRangeStatus: (jobId: string) =>
+    request<RecalculateRangeJobStatus>(`/api/v1/attendance/recalculate-range/${jobId}`),
   attendanceRollupFailures: () =>
     request<RollupFailure[]>("/api/v1/attendance/rollup/failures"),
   musterRegister: (params: {
