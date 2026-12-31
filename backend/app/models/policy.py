@@ -48,9 +48,12 @@ class PolicyMaster(Base):
     in_out_rule: Mapped[str] = mapped_column(String(30), default="FIRST_IN_LAST_OUT")
 
     # Work Modes & Mode-Gated Controls
-    allow_wfh: Mapped[bool] = mapped_column(Boolean, default=True)
+    allow_wfh: Mapped[bool] = mapped_column(Boolean, default=False)
     wfh_auto_approval_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    wfh_weekly_auto_quota: Mapped[int | None] = mapped_column(Integer, default=None)
     wfh_monthly_auto_quota: Mapped[int | None] = mapped_column(Integer, default=None)
+    wfh_week_start_day: Mapped[str] = mapped_column(String(12), default="MONDAY")
+    wfh_require_location: Mapped[bool] = mapped_column(Boolean, default=False)
     allow_overtime: Mapped[bool] = mapped_column(Boolean, default=True)
     overtime_auto_approval_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     allow_wfh_overtime: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -90,8 +93,12 @@ class PolicyScopeOverride(Base):
     scope_type: Mapped[str] = mapped_column(String(20))  # 'EMPLOYEE', 'DEPARTMENT', 'DESIGNATION'
     scope_id: Mapped[UUID]
     allow_wfh: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    wfh_auto_approval_enabled: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    wfh_weekly_quota: Mapped[int | None] = mapped_column(Integer, default=None)
+    wfh_weekly_quota_mode: Mapped[str] = mapped_column(String(20), default="ABSOLUTE")
     wfh_monthly_quota: Mapped[int | None] = mapped_column(Integer, default=None)
     wfh_quota_mode: Mapped[str] = mapped_column(String(20), default="ABSOLUTE")  # 'ABSOLUTE', 'ADDITIVE'
+    wfh_require_location: Mapped[bool | None] = mapped_column(Boolean, default=None)
     allow_overtime: Mapped[bool | None] = mapped_column(Boolean, default=None)
     ot_approval_mode: Mapped[str | None] = mapped_column(String(30), default=None)
     allow_wfh_overtime: Mapped[bool | None] = mapped_column(Boolean, default=None)

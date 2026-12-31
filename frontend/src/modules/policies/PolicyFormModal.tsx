@@ -40,7 +40,10 @@ type Draft = {
   inOutRule: "FIRST_IN_LAST_OUT" | "ALL_IN_OUT";
   allowWfh: boolean;
   wfhAuto: boolean;
+  wfhWeeklyQuota: string;
   wfhQuota: string;
+  wfhWeekStartDay: "MONDAY" | "TUESDAY" | "WEDNESDAY" | "THURSDAY" | "FRIDAY" | "SATURDAY" | "SUNDAY";
+  wfhRequireLocation: boolean;
   allowOvertime: boolean;
   overtimeAuto: boolean;
   allowWfhOvertime: boolean;
@@ -71,9 +74,12 @@ const EMPTY_DRAFT: Draft = {
   extraUnit: "",
   maxOtPerDay: "",
   inOutRule: "FIRST_IN_LAST_OUT",
-  allowWfh: true,
+  allowWfh: false,
   wfhAuto: false,
+  wfhWeeklyQuota: "",
   wfhQuota: "",
+  wfhWeekStartDay: "MONDAY",
+  wfhRequireLocation: false,
   allowOvertime: true,
   overtimeAuto: false,
   allowWfhOvertime: false,
@@ -112,7 +118,10 @@ function fromPolicy(policy: AttendancePolicy): Draft {
     inOutRule: policy.in_out_rule,
     allowWfh: policy.allow_wfh,
     wfhAuto: policy.wfh_auto_approval_enabled,
+    wfhWeeklyQuota: textOf(policy.wfh_weekly_auto_quota),
     wfhQuota: textOf(policy.wfh_monthly_auto_quota),
+    wfhWeekStartDay: policy.wfh_week_start_day ?? "MONDAY",
+    wfhRequireLocation: policy.wfh_require_location ?? false,
     allowOvertime: policy.allow_overtime,
     overtimeAuto: policy.overtime_auto_approval_enabled,
     allowWfhOvertime: policy.allow_wfh_overtime,
@@ -195,7 +204,10 @@ function buildPayload(draft: Draft, includeCode: boolean): PolicyWriteInput {
     in_out_rule: draft.inOutRule,
     allow_wfh: draft.allowWfh,
     wfh_auto_approval_enabled: draft.wfhAuto,
+    wfh_weekly_auto_quota: optionalMinutes("WFH weekly auto quota", draft.wfhWeeklyQuota),
     wfh_monthly_auto_quota: optionalMinutes("Work-from-home quota", draft.wfhQuota),
+    wfh_week_start_day: draft.wfhWeekStartDay,
+    wfh_require_location: draft.wfhRequireLocation,
     allow_overtime: draft.allowOvertime,
     overtime_auto_approval_enabled: draft.overtimeAuto,
     allow_wfh_overtime: draft.allowWfhOvertime,
@@ -463,8 +475,36 @@ export function PolicyFormModal({
               Enabled
             </label>
           </Field>
-          <Field label="WFH monthly auto quota" help="Optional. Leave blank for no automatic quota.">
+          <Field label="WFH weekly auto quota" help="Optional. Leave blank for no weekly automatic quota.">
+            <input className="input" inputMode="numeric" value={draft.wfhWeeklyQuota} onChange={(e) => set("wfhWeeklyQuota", e.target.value)} />
+          </Field>
+          <Field label="WFH monthly auto quota" help="Optional. If both weekly and monthly are set, both limits must have room.">
             <input className="input" inputMode="numeric" value={draft.wfhQuota} onChange={(e) => set("wfhQuota", e.target.value)} />
+          </Field>
+          <Field label="WFH week start day" help="Start day used to calculate the weekly WFH quota window.">
+            <select
+              className="select"
+              value={draft.wfhWeekStartDay}
+              onChange={(e) => set("wfhWeekStartDay", e.target.value as Draft["wfhWeekStartDay"])}
+            >
+              <option value="MONDAY">Monday</option>
+              <option value="TUESDAY">Tuesday</option>
+              <option value="WEDNESDAY">Wednesday</option>
+              <option value="THURSDAY">Thursday</option>
+              <option value="FRIDAY">Friday</option>
+              <option value="SATURDAY">Saturday</option>
+              <option value="SUNDAY">Sunday</option>
+            </select>
+          </Field>
+          <Field label="Require location for WFH punch" help="When enabled, GPS coordinates are required on remote WFH check-in/out.">
+            <label style={{ display: "flex", gap: "0.5rem", alignItems: "center", minHeight: "2.4rem" }}>
+              <input
+                type="checkbox"
+                checked={draft.wfhRequireLocation}
+                onChange={(e) => set("wfhRequireLocation", e.target.checked)}
+              />
+              Required
+            </label>
           </Field>
           <Field label="Free lates per month" help="Blank uses 3, the existing policy default.">
             <input className="input" inputMode="numeric" value={draft.freeLates} onChange={(e) => set("freeLates", e.target.value)} />

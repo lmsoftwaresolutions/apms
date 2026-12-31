@@ -40,9 +40,14 @@ class PolicyBase(BaseModel):
     in_out_rule: Literal["FIRST_IN_LAST_OUT", "ALL_IN_OUT"] = "FIRST_IN_LAST_OUT"
 
     # Work Modes & Mode-Gated Controls
-    allow_wfh: bool = True
+    allow_wfh: bool = False
     wfh_auto_approval_enabled: bool = False
+    wfh_weekly_auto_quota: int | None = Field(default=None, ge=0)
     wfh_monthly_auto_quota: int | None = Field(default=None, ge=0)
+    wfh_week_start_day: Literal[
+        "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"
+    ] = "MONDAY"
+    wfh_require_location: bool = False
     allow_overtime: bool = True
     overtime_auto_approval_enabled: bool = False
     allow_wfh_overtime: bool = False
@@ -99,7 +104,12 @@ class PolicyUpdate(BaseModel):
 
     allow_wfh: bool | None = None
     wfh_auto_approval_enabled: bool | None = None
+    wfh_weekly_auto_quota: int | None = Field(default=None, ge=0)
     wfh_monthly_auto_quota: int | None = Field(default=None, ge=0)
+    wfh_week_start_day: Literal[
+        "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"
+    ] | None = None
+    wfh_require_location: bool | None = None
     allow_overtime: bool | None = None
     overtime_auto_approval_enabled: bool | None = None
     allow_wfh_overtime: bool | None = None
@@ -141,8 +151,12 @@ class PolicyOverrideCreate(BaseModel):
     scope_type: Literal["EMPLOYEE", "DEPARTMENT", "DESIGNATION"]
     scope_id: UUID
     allow_wfh: bool | None = None
+    wfh_auto_approval_enabled: bool | None = None
+    wfh_weekly_quota: int | None = Field(default=None, ge=0)
+    wfh_weekly_quota_mode: Literal["ABSOLUTE", "ADDITIVE"] = "ABSOLUTE"
     wfh_monthly_quota: int | None = Field(default=None, ge=0)
     wfh_quota_mode: Literal["ABSOLUTE", "ADDITIVE"] = "ABSOLUTE"
+    wfh_require_location: bool | None = None
     allow_overtime: bool | None = None
     ot_approval_mode: Literal[
         "ALWAYS_REQUIRE_APPROVAL",
@@ -160,8 +174,12 @@ class PolicyOverrideCreate(BaseModel):
 class PolicyOverrideUpdate(BaseModel):
     policy_id: UUID | None = None
     allow_wfh: bool | None = None
+    wfh_auto_approval_enabled: bool | None = None
+    wfh_weekly_quota: int | None = Field(default=None, ge=0)
+    wfh_weekly_quota_mode: Literal["ABSOLUTE", "ADDITIVE"] | None = None
     wfh_monthly_quota: int | None = Field(default=None, ge=0)
     wfh_quota_mode: Literal["ABSOLUTE", "ADDITIVE"] | None = None
+    wfh_require_location: bool | None = None
     allow_overtime: bool | None = None
     ot_approval_mode: Literal[
         "ALWAYS_REQUIRE_APPROVAL",
@@ -185,8 +203,12 @@ class PolicyOverrideOut(BaseModel):
     scope_type: str
     scope_id: UUID
     allow_wfh: bool | None = None
+    wfh_auto_approval_enabled: bool | None = None
+    wfh_weekly_quota: int | None = None
+    wfh_weekly_quota_mode: str = "ABSOLUTE"
     wfh_monthly_quota: int | None = None
     wfh_quota_mode: str = "ABSOLUTE"
+    wfh_require_location: bool | None = None
     allow_overtime: bool | None = None
     ot_approval_mode: str | None = None
     allow_wfh_overtime: bool | None = None
@@ -200,7 +222,10 @@ class EffectivePolicyConfig(BaseModel):
     employee_id: UUID
     effective_allow_wfh: bool
     effective_wfh_auto_approval_enabled: bool
+    effective_wfh_weekly_quota: int | None = None
     effective_wfh_quota: int | None
+    effective_wfh_week_start_day: str = "MONDAY"
+    effective_wfh_require_location: bool = False
     effective_allow_overtime: bool
     effective_overtime_auto_approval_enabled: bool
     effective_ot_approval_mode: str

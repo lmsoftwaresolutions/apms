@@ -55,6 +55,8 @@ class MobileGeoAdapter(BasePunchAdapter):
             "distance_m",
             "branch_id",
             "branch_radius_m",
+            "work_mode",
+            "geofence_bypass_reason",
         ):
             if raw_payload.get(key) is not None:
                 meta[key] = raw_payload[key]

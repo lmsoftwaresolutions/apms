@@ -34,6 +34,9 @@ class EffectivePolicy:
     allow_wfh_overtime: bool
     wfh_ot_requires_approval: bool
     ot_auto_approve_threshold_minutes: int | None
+    wfh_weekly_auto_quota: int | None = None
+    wfh_week_start_day: str = "MONDAY"
+    wfh_require_location: bool = False
     base_policy: Any = None
     sources: dict[str, str] = field(default_factory=dict)
 
@@ -90,9 +93,12 @@ async def resolve_effective_policy(
     sources: dict[str, str] = {}
 
     # Base defaults
-    base_allow_wfh = getattr(base_policy, "allow_wfh", True) if base_policy else True
+    base_allow_wfh = bool(getattr(base_policy, "allow_wfh", False)) if base_policy else False
     base_wfh_auto = bool(getattr(base_policy, "wfh_auto_approval_enabled", False)) if base_policy else False
+    base_wfh_weekly_quota = getattr(base_policy, "wfh_weekly_auto_quota", None) if base_policy else None
     base_wfh_quota = getattr(base_policy, "wfh_monthly_auto_quota", None) if base_policy else None
+    base_wfh_week_start = getattr(base_policy, "wfh_week_start_day", "MONDAY") if base_policy else "MONDAY"
+    base_wfh_require_loc = bool(getattr(base_policy, "wfh_require_location", False)) if base_policy else False
     base_allow_ot = getattr(base_policy, "allow_overtime", True) if base_policy else True
     base_ot_auto = bool(getattr(base_policy, "overtime_auto_approval_enabled", False)) if base_policy else False
     base_ot_approval_mode = getattr(base_policy, "ot_approval_mode", "ALWAYS_REQUIRE_APPROVAL") if base_policy else "ALWAYS_REQUIRE_APPROVAL"
@@ -106,8 +112,63 @@ async def resolve_effective_policy(
     wfh_choice = _matching_overrides(priority_chain, lambda item: item.allow_wfh is not None)
     if wfh_choice:
         scope_name, chosen = wfh_choice[0]
-        effective_allow_wfh = chosen.allow_wfh
+        effective_allow_wfh = bool(chosen.allow_wfh)
         sources["allow_wfh"] = scope_name
+
+    # A2. wfh_auto_approval_enabled
+    effective_wfh_auto = base_wfh_auto
+    sources["wfh_auto_approval_enabled"] = "BASE_POLICY"
+    wfh_auto_choice = _matching_overrides(
+        priority_chain, lambda item: item.wfh_auto_approval_enabled is not None
+    )
+    if wfh_auto_choice:
+        scope_name, chosen = wfh_auto_choice[0]
+        effective_wfh_auto = bool(chosen.wfh_auto_approval_enabled)
+        sources["wfh_auto_approval_enabled"] = scope_name
+
+    # A3. wfh_require_location
+    effective_wfh_require_loc = base_wfh_require_loc
+    sources["wfh_require_location"] = "BASE_POLICY"
+    wfh_loc_choice = _matching_overrides(
+        priority_chain, lambda item: item.wfh_require_location is not None
+    )
+    if wfh_loc_choice:
+        scope_name, chosen = wfh_loc_choice[0]
+        effective_wfh_require_loc = bool(chosen.wfh_require_location)
+        sources["wfh_require_location"] = scope_name
+
+    sources["wfh_week_start_day"] = "BASE_POLICY"
+
+    # B0. wfh_weekly_quota (supports ABSOLUTE and ADDITIVE)
+    starting_weekly_quota = base_wfh_weekly_quota
+    weekly_quota_source = "BASE_POLICY"
+    absolute_weekly_quota = _matching_overrides(
+        priority_chain,
+        lambda item: item.wfh_weekly_quota is not None and item.wfh_weekly_quota_mode == "ABSOLUTE",
+    )
+    if absolute_weekly_quota:
+        scope_name, chosen = absolute_weekly_quota[0]
+        starting_weekly_quota = chosen.wfh_weekly_quota
+        weekly_quota_source = scope_name
+
+    additive_weekly_total = 0
+    additive_weekly_scopes: list[str] = []
+    for scope_name, chosen in _matching_overrides(
+        priority_chain,
+        lambda item: item.wfh_weekly_quota is not None and item.wfh_weekly_quota_mode == "ADDITIVE",
+    ):
+        additive_weekly_total += chosen.wfh_weekly_quota or 0
+        additive_weekly_scopes.append(f"{scope_name}(+{chosen.wfh_weekly_quota})")
+
+    effective_wfh_weekly_quota: int | None
+    if starting_weekly_quota is None and additive_weekly_total == 0:
+        effective_wfh_weekly_quota = None
+    else:
+        effective_wfh_weekly_quota = max(0, (starting_weekly_quota or 0) + additive_weekly_total)
+    if additive_weekly_scopes:
+        sources["wfh_weekly_quota"] = f"{weekly_quota_source} + {', '.join(additive_weekly_scopes)}"
+    else:
+        sources["wfh_weekly_quota"] = weekly_quota_source
 
     # B. wfh_monthly_quota (supports ABSOLUTE and ADDITIVE)
     starting_quota = base_wfh_quota
@@ -181,8 +242,11 @@ async def resolve_effective_policy(
     return EffectivePolicy(
         employee_id=employee_id,
         allow_wfh=effective_allow_wfh,
-        wfh_auto_approval_enabled=base_wfh_auto,
+        wfh_auto_approval_enabled=effective_wfh_auto,
         wfh_monthly_auto_quota=effective_wfh_quota,
+        wfh_weekly_auto_quota=effective_wfh_weekly_quota,
+        wfh_week_start_day=base_wfh_week_start,
+        wfh_require_location=effective_wfh_require_loc,
         allow_overtime=effective_allow_ot,
         overtime_auto_approval_enabled=base_ot_auto,
         ot_approval_mode=effective_ot_mode,

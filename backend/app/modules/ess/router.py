@@ -1,11 +1,12 @@
 from datetime import UTC, date, datetime, time
 import math
 from typing import Annotated
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.api.deps import CurrentUser, SessionDep, require_permission
 from app.core.errors import ProblemError
@@ -30,8 +31,15 @@ from app.modules.punches.repository import list_punch_events
 from app.models.iam import Tenant
 from app.modules.punches.service import process_and_ingest_punches
 from app.modules.roster.repository import list_dated_shift_instances
+from app.modules.work_modes.repository import list_approved_work_modes, list_open_work_modes_for_date
 from app.modules.work_modes.schemas import WorkModeApply, WorkModeOut
-from app.modules.work_modes.service import apply_work_mode, list_requests
+from app.modules.work_modes.service import (
+    apply_work_mode,
+    cancel_work_mode_request,
+    get_wfh_quota_summary,
+    list_requests,
+    work_mode_coverage,
+)
 
 router = APIRouter(prefix="/ess", tags=["ess"])
 
@@ -248,6 +256,27 @@ async def ess_apply_work_mode(
     return WorkModeOut.model_validate(row)
 
 
+@router.get("/work-modes/quota")
+async def ess_work_mode_quota(
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("work_mode.request.read"))],
+    calendar_date: date | None = None,
+) -> dict[str, object]:
+    emp = await _own_employee(session, current)
+    day = calendar_date or ist_today(datetime.now(UTC))
+    return await get_wfh_quota_summary(session, current.tenant_id, emp.id, day)
+
+
+@router.delete("/work-modes/{request_id}", status_code=204)
+async def ess_cancel_work_mode(
+    request_id: UUID,
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("work_mode.request.create"))],
+) -> None:
+    emp = await _own_employee(session, current, require_active=True)
+    await cancel_work_mode_request(session, current.tenant_id, emp.id, request_id)
+
+
 @router.get("/work-modes/my-requests", response_model=list[WorkModeOut])
 async def ess_my_work_mode_requests(
     session: SessionDep,
@@ -308,6 +337,19 @@ class MobilePunchRequest(BaseModel):
     latitude: float = Field(ge=-90.0, le=90.0)
     longitude: float = Field(ge=-180.0, le=180.0)
     accuracy_m: float | None = Field(default=None, ge=0.0)
+
+
+class WfhPunchRequest(BaseModel):
+    punch_direction: str = Field(default="IN", pattern=r"^(IN|OUT)$")
+    latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
+    longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
+    accuracy_m: float | None = Field(default=None, ge=0.0)
+
+    @model_validator(mode="after")
+    def validate_coordinate_pair(self) -> "WfhPunchRequest":
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Provide both latitude and longitude, or neither.")
+        return self
 
 
 class FacePunchRequest(BaseModel):
@@ -378,6 +420,7 @@ async def ess_mobile_punch_context(
     )
     tenant = await session.get(Tenant, current.tenant_id)
     face_enabled = bool(tenant.android_face_terminal_enabled) if tenant is not None else False
+    wfh_summary = await get_wfh_quota_summary(session, current.tenant_id, emp.id, day)
     return {
         "employee_id": str(emp.id),
         "employee_code": emp.employee_code,
@@ -394,6 +437,7 @@ async def ess_mobile_punch_context(
             "geofence_applies": geofence_applies(branch, emp),
         },
         "android_face_terminal_enabled": face_enabled,
+        "wfh": wfh_summary,
         "today_punches": [
             {
                 "id": str(p.id),
@@ -453,6 +497,131 @@ async def ess_mobile_punch(
         "branch_radius_m": branch_radius_m,
         "geofence_verified": fence_applied,
         "geofence_applied": fence_applied,
+        "ingest": ingest_res.model_dump(mode="json"),
+    }
+
+
+@router.post("/wfh-punch")
+async def ess_wfh_punch(
+    payload: WfhPunchRequest,
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("ess.calendar.read"))],
+) -> dict[str, object]:
+    """Explicit remote WFH check-in / check-out, separate from geofenced office punches."""
+    emp = await _own_employee(session, current, require_active=True)
+    day = ist_today(datetime.now(UTC))
+    wfh_summary = await get_wfh_quota_summary(session, current.tenant_id, emp.id, day)
+
+    approved_today = await list_approved_work_modes(session, current.tenant_id, emp.id, day)
+    today_mode, _today_target = work_mode_coverage(approved_today)
+    bypass_reason = "APPROVED_WORK_MODE"
+
+    if today_mode == "ON_DUTY":
+        pass
+    elif not wfh_summary["allow_wfh"]:
+        raise ProblemError(
+            422,
+            "Work From Home disabled",
+            "Work From Home is disabled for your policy/department/role.",
+        )
+
+    if (
+        today_mode != "ON_DUTY"
+        and wfh_summary["require_location"]
+        and (payload.latitude is None or payload.longitude is None)
+    ):
+        raise ProblemError(
+            422,
+            "Location required for WFH check-in",
+            "Your policy requires sharing your location when checking in or out from home.",
+        )
+
+    if today_mode not in {"WFH", "ON_DUTY"}:
+        open_today = await list_open_work_modes_for_date(session, current.tenant_id, emp.id, day)
+        if any(row.status == "PENDING" for row in open_today):
+            raise ProblemError(
+                422,
+                "WFH request pending approval",
+                "Your WFH request for today is already pending manager approval.",
+            )
+        if not wfh_summary["can_auto_wfh_check_in"]:
+            raise ProblemError(
+                422,
+                "WFH approval required",
+                "No approved WFH request exists for today and your auto-approval quota is unavailable. Submit a WFH request for manager approval.",
+            )
+        created = await apply_work_mode(
+            session,
+            current.tenant_id,
+            emp.id,
+            WorkModeApply(
+                work_mode="WFH",
+                calendar_date=day,
+                session_target="FULL",
+                reason="Auto-approved from remote WFH check-in",
+            ),
+        )
+        if created.status != "APPROVED":
+            raise ProblemError(
+                422,
+                "WFH approval required",
+                "Your WFH request was submitted as PENDING and requires manager approval before checking in.",
+            )
+        today_mode = "WFH"
+        bypass_reason = "AUTO_WFH_QUOTA"
+
+    branch = (
+        await branch_repo.get_branch_by_id(session, current.tenant_id, emp.branch_id)
+        if emp.branch_id is not None
+        else None
+    )
+    distance_m: float | None = None
+    if (
+        payload.latitude is not None
+        and payload.longitude is not None
+        and branch is not None
+        and branch.geofence_latitude is not None
+        and branch.geofence_longitude is not None
+    ):
+        distance_m = round(
+            _haversine_distance_m(
+                payload.latitude,
+                payload.longitude,
+                float(branch.geofence_latitude),
+                float(branch.geofence_longitude),
+            ),
+            2,
+        )
+
+    punch_time = datetime.now(UTC)
+    raw_payload: dict[str, object] = {
+        "employee_code": emp.employee_code,
+        "punch_time": punch_time.isoformat(),
+        "punch_direction": payload.punch_direction,
+        "latitude": payload.latitude,
+        "longitude": payload.longitude,
+        "accuracy_m": payload.accuracy_m,
+        "distance_m": distance_m,
+        "geofence_verified": False,
+        "geofence_applied": False,
+        "work_mode": today_mode,
+        "geofence_bypass_reason": bypass_reason,
+        "branch_id": str(branch.id) if branch else None,
+        "branch_radius_m": branch.geofence_radius_m if branch else None,
+    }
+    ingest_res = await process_and_ingest_punches(
+        session=session,
+        tenant_id=current.tenant_id,
+        source="MOBILE_GEO",
+        raw_payload=raw_payload,
+        device_identifier="ess_mobile_wfh",
+    )
+    return {
+        "punch_time": punch_time.isoformat(),
+        "punch_direction": payload.punch_direction,
+        "work_mode": today_mode,
+        "geofence_bypass_reason": bypass_reason,
+        "distance_m": distance_m,
         "ingest": ingest_res.model_dump(mode="json"),
     }
 

@@ -55,6 +55,31 @@ export type OtApprovalMode =
 
 export type LatePenaltyAction = "WARNING" | "DEDUCT_LEAVE_HALF_DAY" | "LOSS_OF_PAY";
 
+export type WfhWeekStartDay =
+  | "MONDAY"
+  | "TUESDAY"
+  | "WEDNESDAY"
+  | "THURSDAY"
+  | "FRIDAY"
+  | "SATURDAY"
+  | "SUNDAY";
+
+export type WfhQuotaSummary = {
+  allow_wfh: boolean;
+  auto_approval_enabled: boolean;
+  require_location: boolean;
+  week_start_day: WfhWeekStartDay | string;
+  week_start: string;
+  week_end: string;
+  weekly_used: number;
+  weekly_quota: number | null;
+  monthly_used: number;
+  monthly_quota: number | null;
+  today_approved_mode: string | null;
+  today_approved_target: string | null;
+  can_auto_wfh_check_in: boolean;
+};
+
 export type AttendancePolicy = PolicySummary & {
   tenant_id: string;
   description: string | null;
@@ -70,7 +95,10 @@ export type AttendancePolicy = PolicySummary & {
   in_out_rule: "FIRST_IN_LAST_OUT" | "ALL_IN_OUT";
   allow_wfh: boolean;
   wfh_auto_approval_enabled: boolean;
+  wfh_weekly_auto_quota: number | null;
   wfh_monthly_auto_quota: number | null;
+  wfh_week_start_day: WfhWeekStartDay;
+  wfh_require_location: boolean;
   allow_overtime: boolean;
   overtime_auto_approval_enabled: boolean;
   allow_wfh_overtime: boolean;
@@ -106,7 +134,10 @@ export type PolicyWriteInput = {
   in_out_rule: "FIRST_IN_LAST_OUT" | "ALL_IN_OUT";
   allow_wfh: boolean;
   wfh_auto_approval_enabled: boolean;
+  wfh_weekly_auto_quota?: number | null;
   wfh_monthly_auto_quota?: number | null;
+  wfh_week_start_day?: WfhWeekStartDay;
+  wfh_require_location?: boolean;
   allow_overtime: boolean;
   overtime_auto_approval_enabled: boolean;
   allow_wfh_overtime: boolean;
@@ -129,8 +160,12 @@ export type PolicyOverride = {
   scope_type: PolicyScopeType;
   scope_id: string;
   allow_wfh: boolean | null;
+  wfh_auto_approval_enabled: boolean | null;
+  wfh_weekly_quota: number | null;
+  wfh_weekly_quota_mode: "ABSOLUTE" | "ADDITIVE";
   wfh_monthly_quota: number | null;
   wfh_quota_mode: "ABSOLUTE" | "ADDITIVE";
+  wfh_require_location: boolean | null;
   allow_overtime: boolean | null;
   ot_approval_mode: OtApprovalMode | null;
   allow_wfh_overtime: boolean | null;
@@ -144,7 +179,10 @@ export type EffectivePolicy = {
   employee_id: string;
   effective_allow_wfh: boolean;
   effective_wfh_auto_approval_enabled: boolean;
+  effective_wfh_weekly_quota: number | null;
   effective_wfh_quota: number | null;
+  effective_wfh_week_start_day: string;
+  effective_wfh_require_location: boolean;
   effective_allow_overtime: boolean;
   effective_overtime_auto_approval_enabled: boolean;
   effective_ot_approval_mode: string;
@@ -158,8 +196,12 @@ export type PolicyOverrideWriteInput = {
   scope_type?: PolicyScopeType;
   scope_id?: string;
   allow_wfh?: boolean | null;
+  wfh_auto_approval_enabled?: boolean | null;
+  wfh_weekly_quota?: number | null;
+  wfh_weekly_quota_mode?: "ABSOLUTE" | "ADDITIVE";
   wfh_monthly_quota?: number | null;
   wfh_quota_mode?: "ABSOLUTE" | "ADDITIVE";
+  wfh_require_location?: boolean | null;
   allow_overtime?: boolean | null;
   ot_approval_mode?: OtApprovalMode | null;
   allow_wfh_overtime?: boolean | null;
@@ -726,6 +768,8 @@ export type EssShiftDay = {
 
 export type WorkModeRequest = {
   id: string;
+  employee_code?: string | null;
+  employee_name?: string | null;
   employee_id: string;
   work_mode: "WFH" | "ON_DUTY" | string;
   calendar_date: string;
@@ -1614,6 +1658,32 @@ export const api = {
     ),
   essMyWorkModeRequests: () =>
     request<WorkModeRequest[]>("/api/v1/ess/work-modes/my-requests"),
+  essWorkModeQuota: (calendar_date?: string) =>
+    request<WfhQuotaSummary>(
+      `/api/v1/ess/work-modes/quota${calendar_date ? `?calendar_date=${encodeURIComponent(calendar_date)}` : ""}`,
+    ),
+  workModeRequests: (params?: { status?: string; start_date?: string; end_date?: string }) => {
+    const query = new URLSearchParams();
+    if (params?.status && params.status !== "ALL") query.set("status", params.status);
+    if (params?.start_date) query.set("start_date", params.start_date);
+    if (params?.end_date) query.set("end_date", params.end_date);
+    const qs = query.toString();
+    return request<WorkModeRequest[]>(`/api/v1/work-modes/requests${qs ? `?${qs}` : ""}`);
+  },
+  approveWorkModeRequest: (id: string, decision_reason?: string) =>
+    request<WorkModeRequest>(`/api/v1/work-modes/requests/${encodeURIComponent(id)}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ decision_reason: decision_reason || null }),
+    }),
+  rejectWorkModeRequest: (id: string, decision_reason: string) =>
+    request<WorkModeRequest>(`/api/v1/work-modes/requests/${encodeURIComponent(id)}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ decision_reason }),
+    }),
+  essCancelWorkMode: (id: string) =>
+    request<void>(`/api/v1/ess/work-modes/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
   essApplyWorkMode: (payload: {
     work_mode: "WFH" | "ON_DUTY";
     calendar_date: string;
@@ -1769,6 +1839,7 @@ export const api = {
       employee_code: string;
       full_name: string;
       android_face_terminal_enabled: boolean;
+      wfh?: WfhQuotaSummary;
       branch: {
         id: string;
         name: string;
@@ -1786,6 +1857,22 @@ export const api = {
         location_meta?: Record<string, unknown> | null;
       }>;
     }>("/api/v1/ess/mobile-punch/context"),
+  essWfhPunch: (payload: {
+    punch_direction: "IN" | "OUT";
+    latitude?: number | null;
+    longitude?: number | null;
+    accuracy_m?: number | null;
+  }) =>
+    request<{
+      punch_time: string;
+      punch_direction: string;
+      work_mode: string;
+      geofence_bypass_reason: string;
+      distance_m: number | null;
+    }>("/api/v1/ess/wfh-punch", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   essMobilePunch: (payload: {
     punch_direction: "IN" | "OUT";
     latitude: number;

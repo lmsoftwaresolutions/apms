@@ -27,6 +27,7 @@ import {
   LeaveType,
   RegularizationItem,
   WorkModeRequest,
+  WfhQuotaSummary,
 } from "../../api";
 import { Badge } from "../../components/common/Badge";
 import { Button } from "../../components/common/Button";
@@ -62,6 +63,8 @@ export function EssPortalPage() {
   const [leaveRequests, setLeaveRequests] = useState<LeaveRequestItem[]>([]);
   const [regRequests, setRegRequests] = useState<RegularizationItem[]>([]);
   const [workModeRequests, setWorkModeRequests] = useState<WorkModeRequest[]>([]);
+  const [wfhQuota, setWfhQuota] = useState<WfhQuotaSummary | null>(null);
+  const [cancellingWmId, setCancellingWmId] = useState<string | null>(null);
 
   // Modals
   const [leaveModalOpen, setLeaveModalOpen] = useState(false);
@@ -94,7 +97,7 @@ export function EssPortalPage() {
       const monthStart = `${y}-${mm}-01`;
       const monthEnd = `${y}-${mm}-${String(new Date(y, m + 1, 0).getDate()).padStart(2, "0")}`;
 
-      const [cal, shf, lt, lb, lr, reg, wm, prof, hols, ot] = await Promise.all([
+      const [cal, shf, lt, lb, lr, reg, wm, wmQuota, prof, hols, ot] = await Promise.all([
         api.essCalendar(monthStart, monthEnd),
         api.essShifts(todayRes.calendar_date, monthEnd),
         api.leaveTypes().catch(() => [] as LeaveType[]),
@@ -102,6 +105,7 @@ export function EssPortalPage() {
         api.leaveRequests().catch(() => [] as LeaveRequestItem[]),
         api.regularizations().catch(() => [] as RegularizationItem[]),
         api.essMyWorkModeRequests().catch(() => [] as WorkModeRequest[]),
+        api.essWorkModeQuota().catch(() => null),
         api.essProfile().catch(() => null),
         api.essHolidays(monthStart, `${y}-12-31`).catch(() => [] as EssHoliday[]),
         api.essMyOvertimeRecords().catch(() => [] as EssOvertimeRecord[]),
@@ -114,6 +118,7 @@ export function EssPortalPage() {
       setLeaveRequests(lr.filter((r) => r.employee_id === todayRes.employee_id));
       setRegRequests(reg.filter((r) => r.employee_id === todayRes.employee_id));
       setWorkModeRequests(wm);
+      setWfhQuota(wmQuota);
       setProfile(prof);
       setHolidays(hols);
       setOvertimeRecords(ot);
@@ -501,19 +506,53 @@ export function EssPortalPage() {
             <div style={{ fontSize: "0.8rem", fontWeight: 600, textTransform: "uppercase", color: "var(--text-muted)", marginBottom: "0.65rem" }}>
               Recent Requests
             </div>
+            {wfhQuota?.allow_wfh ? (
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
+                  gap: "0.5rem",
+                  marginBottom: "0.75rem",
+                  padding: "0.6rem 0.7rem",
+                  background: "var(--bg-subtle)",
+                  borderRadius: "6px",
+                  fontSize: "0.78rem",
+                }}
+              >
+                <div>
+                  <div style={{ color: "var(--text-muted)", fontWeight: 600 }}>WFH Week</div>
+                  <div style={{ fontWeight: 600 }}>
+                    {wfhQuota.weekly_used} / {wfhQuota.weekly_quota ?? "∞"}d
+                  </div>
+                  <div style={{ color: "var(--text-muted)", fontSize: "0.7rem" }}>
+                    {wfhQuota.week_start} – {wfhQuota.week_end}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ color: "var(--text-muted)", fontWeight: 600 }}>WFH Month</div>
+                  <div style={{ fontWeight: 600 }}>
+                    {wfhQuota.monthly_used} / {wfhQuota.monthly_quota ?? "∞"}d
+                  </div>
+                  <div style={{ color: "var(--text-muted)", fontSize: "0.7rem" }}>
+                    GPS: {wfhQuota.require_location ? "Required" : "Optional"}
+                  </div>
+                </div>
+              </div>
+            ) : null}
             {leaveRequests.length === 0 && regRequests.length === 0 && workModeRequests.length === 0 ? (
               <div style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
                 No leave, regularization, or WFH/OD requests submitted yet.
               </div>
             ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-                {workModeRequests.slice(0, 5).map((r) => (
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", maxHeight: "340px", overflowY: "auto" }}>
+                {workModeRequests.map((r) => (
                   <div
                     key={r.id}
                     style={{
                       display: "flex",
                       justifyContent: "space-between",
                       alignItems: "center",
+                      gap: "0.5rem",
                       fontSize: "0.85rem",
                       padding: "0.45rem 0",
                       borderBottom: "1px solid var(--border-subtle)",
@@ -522,9 +561,30 @@ export function EssPortalPage() {
                     <span>
                       <strong>{r.work_mode}</strong> ({r.calendar_date} • {r.session_target})
                     </span>
-                    <Badge variant={r.status === "APPROVED" ? "success" : r.status === "REJECTED" ? "danger" : "warning"}>
-                      {r.status}
-                    </Badge>
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                      <Badge variant={r.status === "APPROVED" ? "success" : r.status === "REJECTED" ? "danger" : "warning"}>
+                        {r.status}
+                      </Badge>
+                      {r.status === "PENDING" ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          loading={cancellingWmId === r.id}
+                          onClick={() => {
+                            setCancellingWmId(r.id);
+                            void api
+                              .essCancelWorkMode(r.id)
+                              .then(() => loadPortal())
+                              .catch((err) =>
+                                setError(err instanceof Error ? err.message : "Could not cancel WFH request"),
+                              )
+                              .finally(() => setCancellingWmId(null));
+                          }}
+                        >
+                          Cancel
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
                 ))}
                 {leaveRequests.slice(0, 5).map((r) => (
