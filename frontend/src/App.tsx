@@ -3,6 +3,7 @@ import { Routes, Route, Navigate } from "react-router-dom";
 import { ProtectedRoute, useAuth } from "./context/AuthContext";
 import { AppShell } from "./components/layouts/AppShell";
 import { SignInPage } from "./modules/auth/SignInPage";
+import { SetupPasswordPage } from "./modules/auth/SetupPasswordPage";
 import { BranchesPage } from "./modules/org/BranchesPage";
 import { DepartmentsPage } from "./modules/org/DepartmentsPage";
 import { DesignationsPage } from "./modules/org/DesignationsPage";
@@ -62,6 +63,7 @@ export function App() {
     <Routes>
       {/* Public Route */}
       <Route path="/login" element={<SignInPage />} />
+      <Route path="/setup-password" element={<SetupPasswordPage />} />
 
       {/* Protected Layout Routes */}
       <Route element={<ProtectedRoute />}>

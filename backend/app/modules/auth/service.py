@@ -1,15 +1,21 @@
+import hashlib
+from datetime import UTC, datetime
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import MigrateSession
 from app.core.errors import ProblemError
 from app.core.security import create_access_token, hash_password, verify_password
+from app.models.iam import PasswordSetupToken, User
 from app.modules.auth import repository as auth_repo
 from app.modules.auth.schemas import (
     ChangePasswordIn,
     EmployeeLoginIn,
     LoginIn,
     MeOut,
+    SetupPasswordIn,
     TenantOut,
     TenantUpdate,
     TokenOut,
@@ -29,12 +35,18 @@ async def _issue_token_for_lookup(
 
     user = await iam_repo.get_user_by_id(session, lookup.user_id)
     tenant = await iam_repo.get_tenant(session, lookup.tenant_id)
+    if tenant is not None and tenant.is_suspended:
+        raise ProblemError(
+            403,
+            "Account suspended",
+            "This account is suspended. Please contact support.",
+        )
     if user is None or tenant is None or not tenant.is_active or not user.is_active:
         raise ProblemError(401, "Sign-in failed", error_detail)
     if not verify_password(password, lookup.hashed_password):
         raise ProblemError(401, "Sign-in failed", error_detail)
 
-    token = create_access_token(user.id, user.tenant_id)
+    token = create_access_token(user.id, user.tenant_id, int(user.token_version))
     return TokenOut(access_token=token, must_change_password=bool(user.must_change_password))
 
 
@@ -74,6 +86,31 @@ async def change_password(
     user.hashed_password = hash_password(payload.new_password)
     user.must_change_password = False
     await session.flush()
+
+
+async def setup_password(payload: SetupPasswordIn) -> None:
+    token_hash = hashlib.sha256(payload.token.encode("utf-8")).hexdigest()
+    now = datetime.now(UTC)
+    async with MigrateSession() as session:
+        record = await session.scalar(
+            select(PasswordSetupToken).where(PasswordSetupToken.token_hash == token_hash)
+        )
+        if record is None or record.used_at is not None or record.expires_at <= now:
+            raise ProblemError(
+                400,
+                "Invalid or expired link",
+                "This password setup link is invalid or has expired. Ask support for a new link.",
+            )
+        user = await session.scalar(
+            select(User).where(User.id == record.user_id, User.tenant_id == record.tenant_id)
+        )
+        if user is None or not user.is_active:
+            raise ProblemError(404, "User not found", "The account for this link is no longer active.")
+        user.hashed_password = hash_password(payload.new_password)
+        user.must_change_password = False
+        user.token_version = int(user.token_version) + 1
+        record.used_at = now
+        await session.commit()
 
 
 async def get_current_user_profile(

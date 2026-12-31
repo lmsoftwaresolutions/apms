@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import SessionLocal, set_tenant
 from app.core.errors import ProblemError
-from app.core.security import decode_access_token
+from app.core.security import decode_access_token_with_version
 from app.models.iam import User
 from app.modules.iam import repository as iam_repo
 
@@ -55,13 +55,22 @@ async def get_current_user(
     if credentials is None:
         raise ProblemError(401, "Sign-in required", "Send a bearer token.")
     try:
-        user_id, tenant_id = decode_access_token(credentials.credentials)
+        user_id, tenant_id, token_version = decode_access_token_with_version(credentials.credentials)
     except ValueError as exc:
         raise ProblemError(401, "Sign-in required", "The bearer token is invalid or expired.") from exc
     await set_tenant(session, tenant_id)
     user = await iam_repo.get_user_by_id(session, user_id)
     if user is None or not user.is_active or user.tenant_id != tenant_id:
         raise ProblemError(401, "Sign-in required", "The account is inactive or no longer exists.")
+    if int(user.token_version) != token_version:
+        raise ProblemError(401, "Sign-in required", "Your session has ended. Please sign in again.")
+    tenant = await iam_repo.get_tenant(session, tenant_id)
+    if tenant is None or not tenant.is_active or tenant.is_suspended:
+        raise ProblemError(
+            403,
+            "Account suspended",
+            "This account is suspended. Please contact support.",
+        )
     permissions = set(await iam_repo.get_user_permissions(session, tenant_id, user_id))
     return CurrentUser(user, permissions)
 
