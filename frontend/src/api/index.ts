@@ -547,12 +547,24 @@ export type RecalculateRangeJobStatus = {
 
 export type DeviceFleetRow = {
   device_identifier: string;
+  display_name?: string | null;
   source: string;
-  last_seen_at: string;
+  last_seen_at: string | null;
   last_punch_at: string | null;
   clock_drift: boolean;
   drift_seconds: number | null;
   status: string;
+  last_sync_at?: string | null;
+  last_sync_status?: string | null;
+  can_sync?: boolean;
+};
+
+export type DeviceSyncResult = {
+  device_identifier: string;
+  status: string;
+  accepted: number;
+  duplicates: number;
+  unmapped: number;
 };
 
 export type DailyAttendanceRecord = {
@@ -1522,6 +1534,10 @@ export const api = {
     return request<PaginatedEmployeeSummary>(`/api/v1/attendance/summary?${query.toString()}`);
   },
   deviceFleet: () => request<DeviceFleetRow[]>("/api/v1/devices/fleet"),
+  syncDevice: (deviceIdentifier: string) =>
+    request<DeviceSyncResult>(`/api/v1/devices/${encodeURIComponent(deviceIdentifier)}/sync`, {
+      method: "POST",
+    }),
   dailyAttendance: (params?: {
     employee_id?: string;
     start_date?: string;

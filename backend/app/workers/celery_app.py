@@ -14,6 +14,7 @@ from celery import Celery
 from app.core.config import settings
 
 CUTOFF_EVERY_SECONDS = 900.0
+ETIME_SYNC_EVERY_SECONDS = 300.0
 
 celery_app = Celery("apms", broker=settings.redis_url, backend=settings.redis_url)
 celery_app.conf.update(
@@ -31,7 +32,11 @@ celery_app.conf.update(
         "attendance-cutoff": {
             "task": "attendance.run_cutoff",
             "schedule": CUTOFF_EVERY_SECONDS,
-        }
+        },
+        "etimeoffice-sync": {
+            "task": "devices.sync_etime",
+            "schedule": ETIME_SYNC_EVERY_SECONDS,
+        },
     },
 )
 
@@ -93,6 +98,19 @@ def recalculate_range_task(
                 department_ids,
                 designation_ids,
             )
+        finally:
+            await close_worker_engines()
+
+    return asyncio.run(_run())
+
+
+@celery_app.task(name="devices.sync_etime")
+def sync_etime_task() -> dict[str, int]:
+    from app.modules.devices.etime_sync import sync_all_etime_devices
+
+    async def _run() -> dict[str, int]:
+        try:
+            return await sync_all_etime_devices()
         finally:
             await close_worker_engines()
 

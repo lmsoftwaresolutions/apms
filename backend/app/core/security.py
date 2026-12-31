@@ -21,15 +21,21 @@ def verify_password(password: str, password_hash: str | None) -> bool:
         return False
 
 
-def create_access_token(user_id: UUID, tenant_id: UUID) -> str:
+def create_access_token(user_id: UUID, tenant_id: UUID, token_version: int = 0) -> str:
     expires = datetime.now(UTC) + timedelta(minutes=settings.jwt_ttl_minutes)
-    payload = {"sub": str(user_id), "tid": str(tenant_id), "exp": expires}
+    payload = {"sub": str(user_id), "tid": str(tenant_id), "tv": token_version, "exp": expires}
     return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
 
 
 def decode_access_token(token: str) -> tuple[UUID, UUID]:
+    user_id, tenant_id, _ = decode_access_token_with_version(token)
+    return user_id, tenant_id
+
+
+def decode_access_token_with_version(token: str) -> tuple[UUID, UUID, int]:
     try:
         payload = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
-        return UUID(payload["sub"]), UUID(payload["tid"])
-    except (jwt.PyJWTError, KeyError, ValueError) as exc:
+        tv = int(payload.get("tv", 0))
+        return UUID(payload["sub"]), UUID(payload["tid"]), tv
+    except (jwt.PyJWTError, KeyError, ValueError, TypeError) as exc:
         raise ValueError("invalid token") from exc

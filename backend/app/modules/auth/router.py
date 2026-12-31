@@ -9,6 +9,7 @@ from app.modules.auth.schemas import (
     EmployeeLoginIn,
     LoginIn,
     MeOut,
+    SetupPasswordIn,
     TenantOut,
     TenantUpdate,
     TokenOut,
@@ -34,6 +35,11 @@ async def change_password(
     current: Annotated[CurrentUser, Depends(get_current_user)],
 ) -> None:
     await auth_service.change_password(session, current.tenant_id, current.user.id, payload)
+
+
+@router.post("/setup-password", status_code=204, summary="Set password from one-time invite link")
+async def setup_password(payload: SetupPasswordIn) -> None:
+    await auth_service.setup_password(payload)
 
 
 @router.get("/me", response_model=MeOut, summary="Current user, tenant, and permissions")

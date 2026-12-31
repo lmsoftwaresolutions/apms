@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.device import DeviceHeartbeat
+from app.models.device import DeviceHeartbeat, TenantDevice
 
 ONLINE_FOR = timedelta(minutes=15)
 DRIFT_LIMIT_SECONDS = 300
@@ -72,22 +72,64 @@ async def note_device(
 
 async def list_fleet(session: AsyncSession, tenant_id: UUID, now: datetime | None = None) -> list[dict[str, object]]:
     moment = now or datetime.now(UTC)
-    rows = list(
+    heartbeats = list(
         await session.scalars(
             select(DeviceHeartbeat)
             .where(DeviceHeartbeat.tenant_id == tenant_id)
             .order_by(DeviceHeartbeat.device_identifier)
         )
     )
-    return [
-        {
-            "device_identifier": row.device_identifier,
-            "source": row.source,
-            "last_seen_at": row.last_seen_at,
-            "last_punch_at": row.last_punch_at,
-            "clock_drift": row.clock_drift,
-            "drift_seconds": row.drift_seconds,
-            "status": fleet_status(row.last_seen_at, moment),
-        }
-        for row in rows
-    ]
+    registered = list(
+        await session.scalars(
+            select(TenantDevice)
+            .where(TenantDevice.tenant_id == tenant_id, TenantDevice.is_active.is_(True))
+            .order_by(TenantDevice.device_identifier)
+        )
+    )
+
+    hb_by_id = {row.device_identifier: row for row in heartbeats}
+    rows: list[dict[str, object]] = []
+    seen_ids: set[str] = set()
+
+    for dev in registered:
+        seen_ids.add(dev.device_identifier)
+        hb = hb_by_id.get(dev.device_identifier)
+        last_seen = hb.last_seen_at if hb is not None else dev.last_sync_at
+        status = fleet_status(last_seen, moment) if last_seen is not None else "PENDING"
+        rows.append(
+            {
+                "device_identifier": dev.device_identifier,
+                "display_name": dev.display_name,
+                "source": dev.provider,
+                "last_seen_at": last_seen,
+                "last_punch_at": hb.last_punch_at if hb is not None else None,
+                "clock_drift": hb.clock_drift if hb is not None else False,
+                "drift_seconds": hb.drift_seconds if hb is not None else None,
+                "status": status,
+                "last_sync_at": dev.last_sync_at,
+                "last_sync_status": dev.last_sync_status,
+                "can_sync": dev.provider.upper() == "ETIME_OFFICE",
+            }
+        )
+
+    for row in heartbeats:
+        if row.device_identifier in seen_ids:
+            continue
+        rows.append(
+            {
+                "device_identifier": row.device_identifier,
+                "display_name": None,
+                "source": row.source,
+                "last_seen_at": row.last_seen_at,
+                "last_punch_at": row.last_punch_at,
+                "clock_drift": row.clock_drift,
+                "drift_seconds": row.drift_seconds,
+                "status": fleet_status(row.last_seen_at, moment),
+                "last_sync_at": None,
+                "last_sync_status": None,
+                "can_sync": False,
+            }
+        )
+
+    rows.sort(key=lambda item: str(item["device_identifier"]).lower())
+    return rows

@@ -17,6 +17,9 @@ class Tenant(Base):
     display_name: Mapped[str]
     logo_url: Mapped[str | None]
     is_active: Mapped[bool]
+    is_suspended: Mapped[bool] = mapped_column(default=False, server_default="false")
+    suspended_reason: Mapped[str | None] = mapped_column(Text, default=None)
+    suspended_at: Mapped[datetime | None] = mapped_column(default=None)
     android_face_terminal_enabled: Mapped[bool] = mapped_column(default=False, server_default="false")
     created_at: Mapped[datetime]
 
@@ -43,6 +46,7 @@ class User(Base):
     hashed_password: Mapped[str]
     is_active: Mapped[bool]
     must_change_password: Mapped[bool] = mapped_column(default=False)
+    token_version: Mapped[int] = mapped_column(default=0, server_default="0")
     created_at: Mapped[datetime]
 
 
@@ -112,3 +116,15 @@ class IdempotencyKey(Base):
     response_body: Mapped[dict[str, object]] = mapped_column(JSONB)
     created_at: Mapped[datetime]
     path: Mapped[str] = mapped_column(Text)
+
+
+class PasswordSetupToken(Base):
+    __tablename__ = "password_setup_tokens"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    token_hash: Mapped[str] = mapped_column(Text, unique=True)
+    expires_at: Mapped[datetime]
+    used_at: Mapped[datetime | None] = mapped_column(default=None)
+    created_at: Mapped[datetime]
