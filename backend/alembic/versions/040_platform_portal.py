@@ -739,6 +739,13 @@ BEGIN
         REVOKE ALL ON TABLE platform_events FROM apms_app;
         REVOKE ALL ON TABLE password_setup_tokens FROM apms_app;
 
+        ALTER TABLE tenant_devices ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS tenant_devices_tenant_isolation ON tenant_devices;
+        CREATE POLICY tenant_devices_tenant_isolation ON tenant_devices
+            USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+            WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+        GRANT SELECT, UPDATE ON TABLE tenant_devices TO apms_app;
+
         GRANT EXECUTE ON FUNCTION platform_require_session(text) TO apms_app;
         GRANT EXECUTE ON FUNCTION platform_find_admin(text) TO apms_app;
         GRANT EXECUTE ON FUNCTION platform_create_session(uuid, text, timestamptz) TO apms_app;
