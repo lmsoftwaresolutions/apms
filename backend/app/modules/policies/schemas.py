@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -128,6 +128,68 @@ class PolicyUpdate(BaseModel):
     max_free_lates_per_month: int | None = Field(default=None, ge=0)
     late_penalty_action: Literal["WARNING", "DEDUCT_LEAVE_HALF_DAY", "LOSS_OF_PAY"] | None = None
     late_penalty_leave_type_id: UUID | None = None
+    effective_from: date | None = None
+    change_reason: str | None = None
+
+
+class PolicyVersionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    tenant_id: UUID
+    policy_id: UUID
+    version_number: int
+    effective_from: date
+    effective_to: date | None = None
+    late_arrival_allow_minutes: int
+    early_departure_allow_minutes: int
+    early_arrival_ignore_minutes: int
+    late_departure_ignore_minutes: int
+    half_day_late_cutoff_minutes: int | None = None
+    absent_late_cutoff_minutes: int | None = None
+    ot_minimum_minutes: int
+    ot_multiplier: Decimal | None = None
+    extra_hours_amount: Decimal | None = None
+    extra_hours_amount_unit: str | None = None
+    max_ot_minutes_per_day: int | None = None
+    in_out_rule: str
+    allow_wfh: bool
+    wfh_auto_approval_enabled: bool
+    wfh_weekly_auto_quota: int | None = None
+    wfh_monthly_auto_quota: int | None = None
+    wfh_week_start_day: str
+    wfh_require_location: bool
+    allow_overtime: bool
+    overtime_auto_approval_enabled: bool
+    allow_wfh_overtime: bool
+    wfh_ot_requires_approval: bool
+    ot_approval_mode: str
+    ot_auto_approve_threshold_minutes: int | None = None
+    quarterly_ot_cap_minutes: int | None = None
+    comp_off_minutes_per_day: int | None = None
+    max_free_lates_per_month: int
+    late_penalty_action: str
+    late_penalty_leave_type_id: UUID | None = None
+    change_reason: str | None = None
+    created_by_user_id: UUID | None = None
+    created_at: datetime
+
+
+class EmployeePolicyAssignmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    tenant_id: UUID
+    employee_id: UUID
+    policy_id: UUID
+    policy_code: str | None = None
+    policy_name: str | None = None
+    effective_from: date
+    effective_to: date | None = None
+    assigned_by_user_id: UUID | None = None
+    reason: str | None = None
+    created_at: datetime
+    updated_at: datetime
 
 
 class PolicyDuplicateGroup(BaseModel):
@@ -139,6 +201,7 @@ class PolicyDuplicateGroup(BaseModel):
 class PolicyOut(PolicyBase):
     id: UUID
     tenant_id: UUID
+    has_assignment_history: bool = False
     deleted_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
@@ -231,4 +294,6 @@ class EffectivePolicyConfig(BaseModel):
     effective_ot_approval_mode: str
     effective_allow_wfh_overtime: bool
     effective_wfh_ot_requires_approval: bool
+    policy_version_number: int | None = None
+    policy_effective_from: date | None = None
     sources: dict[str, str] = Field(default_factory=dict)

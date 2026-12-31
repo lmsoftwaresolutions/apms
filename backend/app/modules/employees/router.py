@@ -224,4 +224,32 @@ async def assign_policy_bulk(
     return {"updated": updated_count, "policy_id": str(payload.policy_id)}
 
 
+@router.get("/{employee_id}/policy-history", summary="List effective-dated policy assignments for an employee")
+async def get_employee_policy_history(
+    employee_id: UUID,
+    session: SessionDep,
+    current: Annotated[CurrentUser, Depends(require_permission("employee.employee.read"))],
+) -> list[dict[str, object]]:
+    from app.core.errors import ProblemError
+    from app.modules.employees.repository import get_employee_by_id
+    from app.modules.policies.repository import list_policies, list_policy_assignments
+    from app.modules.policies.schemas import EmployeePolicyAssignmentOut
+
+    employee = await get_employee_by_id(session, current.tenant_id, employee_id)
+    if employee is None:
+        raise ProblemError(404, "Employee not found", f"Employee with ID '{employee_id}' does not exist in this tenant.")
+
+    rows = await list_policy_assignments(session, current.tenant_id, employee_id)
+    policies = await list_policies(session, current.tenant_id)
+    by_id = {p.id: p for p in policies}
+    result: list[dict[str, object]] = []
+    for row in reversed(rows):
+        pol = by_id.get(row.policy_id)
+        out = EmployeePolicyAssignmentOut.model_validate(row)
+        out.policy_code = pol.code if pol else None
+        out.policy_name = pol.name if pol else None
+        result.append(out.model_dump(mode="json"))
+    return result
+
+
 

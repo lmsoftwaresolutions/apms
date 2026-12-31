@@ -110,6 +110,7 @@ export type AttendancePolicy = PolicySummary & {
   max_free_lates_per_month: number;
   late_penalty_action: LatePenaltyAction;
   late_penalty_leave_type_id: string | null;
+  has_assignment_history?: boolean;
   deleted_at: string | null;
   created_at: string;
   updated_at: string;
@@ -188,7 +189,39 @@ export type EffectivePolicy = {
   effective_ot_approval_mode: string;
   effective_allow_wfh_overtime: boolean;
   effective_wfh_ot_requires_approval: boolean;
+  policy_version_number?: number | null;
+  policy_effective_from?: string | null;
   sources: Record<string, string>;
+};
+
+export type PolicyVersion = {
+  id: string;
+  policy_id: string;
+  version_number: number;
+  effective_from: string;
+  effective_to: string | null;
+  ot_minimum_minutes: number;
+  ot_multiplier: string | null;
+  extra_hours_amount: string | null;
+  extra_hours_amount_unit: string | null;
+  late_arrival_allow_minutes: number;
+  early_departure_allow_minutes: number;
+  allow_wfh: boolean;
+  allow_overtime: boolean;
+  change_reason: string | null;
+  created_at: string;
+};
+
+export type EmployeePolicyAssignment = {
+  id: string;
+  employee_id: string;
+  policy_id: string;
+  policy_code: string | null;
+  policy_name: string | null;
+  effective_from: string;
+  effective_to: string | null;
+  reason: string | null;
+  created_at: string;
 };
 
 export type PolicyOverrideWriteInput = {
@@ -700,6 +733,8 @@ export type PortalAccessInput = {
 
 export type BulkAssignPolicyRequest = {
   policy_id: string;
+  effective_from?: string;
+  reason?: string;
   employee_ids?: string[] | null;
   branch_ids?: string[] | null;
   department_ids?: string[] | null;
@@ -1291,11 +1326,15 @@ export const api = {
       headers: { "Idempotency-Key": crypto.randomUUID() },
       body: JSON.stringify(payload),
     }),
-  updatePolicy: (id: string, payload: Partial<PolicyWriteInput>) =>
+  updatePolicy: (id: string, payload: Partial<PolicyWriteInput> & { effective_from?: string; change_reason?: string }) =>
     request<AttendancePolicy>(`/api/v1/policies/${id}`, {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+  policyVersions: (id: string) =>
+    request<PolicyVersion[]>(`/api/v1/policies/${id}/versions`),
+  employeePolicyHistory: (employeeId: string) =>
+    request<EmployeePolicyAssignment[]>(`/api/v1/employees/${employeeId}/policy-history`),
   deletePolicy: (id: string) => request<void>(`/api/v1/policies/${id}`, { method: "DELETE" }),
   policyOverrides: () => request<PolicyOverride[]>("/api/v1/policies/overrides"),
   createPolicyOverride: (payload: PolicyOverrideWriteInput) =>
@@ -1310,8 +1349,11 @@ export const api = {
     }),
   deletePolicyOverride: (id: string) =>
     request<void>(`/api/v1/policies/overrides/${id}`, { method: "DELETE" }),
-  effectivePolicy: (employeeId: string) =>
-    request<EffectivePolicy>(`/api/v1/policies/effective-config?employee_id=${encodeURIComponent(employeeId)}`),
+  effectivePolicy: (employeeId: string, asOfDate?: string) => {
+    const params = new URLSearchParams({ employee_id: employeeId });
+    if (asOfDate) params.set("as_of_date", asOfDate);
+    return request<EffectivePolicy>(`/api/v1/policies/effective-config?${params.toString()}`);
+  },
   shiftTemplates: (activeOnly = false) =>
     request<ShiftTemplate[]>(`/api/v1/shifts/templates?active_only=${String(activeOnly)}`),
   shiftTemplate: (id: string) => request<ShiftTemplate>(`/api/v1/shifts/templates/${id}`),

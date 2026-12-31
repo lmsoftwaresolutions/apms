@@ -207,15 +207,29 @@ async def calculate_and_save_daily_attendance(
             shift_contract.continuous_duty_hours = tpl.continuous_duty_hours
             shift_contract.half_day_minutes = tpl.half_day_minutes
 
-    # 0.05 Resolve base policy from employee's policy_id.
+    # 0.05 Resolve base policy from effective-dated assignment + version for calendar_date.
     # A deleted or inactive policy stays linked for the audit trace and does not decide the day.
     linked_policy = policy
     if policy is None:
         from app.modules.employees.repository import get_employee_by_id
-        from app.modules.policies.repository import get_policy
-        employee = await get_employee_by_id(session, tenant_id, employee_id)
-        if employee is not None and employee.policy_id is not None:
-            linked_policy = await get_policy(session, tenant_id, employee.policy_id)
+        from app.modules.policies.repository import (
+            get_policy,
+            get_policy_assignment_for_date,
+        )
+        from app.modules.policies.service import resolve_policy_snapshot_for_date
+
+        assignment = await get_policy_assignment_for_date(session, tenant_id, employee_id, calendar_date)
+        target_policy_id = assignment.policy_id if assignment is not None else None
+        if target_policy_id is None:
+            employee = await get_employee_by_id(session, tenant_id, employee_id)
+            if employee is not None:
+                target_policy_id = employee.policy_id
+        if target_policy_id is not None:
+            raw_policy = await get_policy(session, tenant_id, target_policy_id)
+            if raw_policy is not None:
+                linked_policy = await resolve_policy_snapshot_for_date(
+                    session, tenant_id, raw_policy, calendar_date
+                )
             policy = linked_policy if _policy_decides_day(linked_policy) else None
             shift_contract.policy = policy
     elif not _policy_decides_day(policy):
@@ -743,20 +757,29 @@ def _contract_from_roster(instance: Any, template: Any) -> ShiftInstanceContract
 
 
 async def _employee_active_policy(
-    session: AsyncSession, tenant_id: UUID, employee_id: UUID
+    session: AsyncSession, tenant_id: UUID, employee_id: UUID, as_of_date: date | None = None
 ) -> object | None:
-    """Resolve the employee's active policy, if any, that decides the day.
+    """Resolve the employee's active policy for a specific date (effective-dated)."""
+    from zoneinfo import ZoneInfo
 
-    Returns None when the employee has no policy or the policy is deleted/inactive.
-    """
     from app.modules.employees.repository import get_employee_by_id
-    from app.modules.policies.repository import get_policy
+    from app.modules.policies.repository import get_policy, get_policy_assignment_for_date
+    from app.modules.policies.service import resolve_policy_snapshot_for_date
 
-    employee = await get_employee_by_id(session, tenant_id, employee_id)
-    if employee is None or employee.policy_id is None:
+    target_date = as_of_date or datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    assignment = await get_policy_assignment_for_date(session, tenant_id, employee_id, target_date)
+    target_policy_id = assignment.policy_id if assignment is not None else None
+    if target_policy_id is None:
+        employee = await get_employee_by_id(session, tenant_id, employee_id)
+        if employee is not None:
+            target_policy_id = employee.policy_id
+    if target_policy_id is None:
         return None
-    policy = await get_policy(session, tenant_id, employee.policy_id)
-    return policy if _policy_decides_day(policy) else None
+    raw_policy = await get_policy(session, tenant_id, target_policy_id)
+    if raw_policy is None:
+        return None
+    snapshot = await resolve_policy_snapshot_for_date(session, tenant_id, raw_policy, target_date)
+    return snapshot if _policy_decides_day(snapshot) else None
 
 
 async def _next_shift_window_start(
@@ -796,7 +819,7 @@ async def _earlier_contracts(
     from app.modules.shifts.repository import get_shift_template_by_id
 
     found: list[ShiftInstanceContract] = []
-    policy = await _employee_active_policy(session, tenant_id, employee_id)
+    policy = await _employee_active_policy(session, tenant_id, employee_id, calendar_date)
     for days_back in range(1, 4):
         instance = await get_dated_shift_instance_by_employee_and_date(
             session,
